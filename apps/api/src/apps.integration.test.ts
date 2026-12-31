@@ -1,0 +1,206 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import pg from 'pg'
+import { appState } from './app-state.js'
+
+const container = (state: string, extra = {}, stale = false) => ({
+  stale,
+  data: { state, cpu: 0, memory: 0, memoryLimit: null, ...extra },
+})
+test('an app has one state word', () => {
+  assert.equal(appState(null, []), 'new')
+  assert.equal(appState('failed', []), 'failed')
+  assert.equal(appState('queued', [container('running')]), 'deploying')
+  // The previous version keeps running when a deployment fails.
+  assert.equal(appState('failed', [container('running')]), 'running')
+  assert.equal(appState('succeeded', [container('exited')]), 'stopped')
+  assert.equal(
+    appState('succeeded', [container('running', {}, true)]),
+    'unreachable',
+  )
+  assert.equal(
+    appState('succeeded', [container('running', { health: 'unhealthy' })]),
+    'failed',
+  )
+})
+
+test(
+  'the app list, activity and standalone apps stay within what a person may read',
+  { skip: !process.env.TEST_DATABASE_URL },
+  async () => {
+    const db = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL })
+    const schema = `apps_${randomUUID().replaceAll('-', '')}`
+    await db.query(`CREATE SCHEMA ${schema}`)
+    const url = new URL(process.env.TEST_DATABASE_URL!)
+    url.searchParams.set('options', `-c search_path=${schema}`)
+    process.env.DATABASE_URL = url.href
+    process.env.PLATFORM_ENCRYPTION_KEY = 'a'.repeat(64)
+    const { pool } = await import('./db.js'),
+      { migrate } = await import('./migrate.js'),
+      { app } = await import('./app.js'),
+      { sampleMemory } = await import('./apps.js'),
+      { seal } = await import('./platform-secrets.js'),
+      { token, digest, publicOrigin } = await import('./security.js')
+    const sessions = { admin: token(), member: token(), maker: token() }
+    const ids = {
+      admin: randomUUID(),
+      member: randomUUID(),
+      maker: randomUUID(),
+    }
+    const request = async (
+      who: keyof typeof ids,
+      path: string,
+      method = 'GET',
+      body?: unknown,
+    ) => {
+      const response = await app.request(path, {
+        method,
+        headers: {
+          origin: publicOrigin,
+          cookie: `session=${sessions[who]}`,
+          'content-type': 'application/json',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      return { status: response.status, body: (await response.json()) as any }
+    }
+    const names = (result: { body: any }) =>
+      result.body.apps
+        .map(
+          (item: { project: string; slug: string }) =>
+            `${item.project}/${item.slug}`,
+        )
+        .sort()
+    try {
+      await migrate()
+      await migrate()
+      for (const who of ['admin', 'member', 'maker'] as const) {
+        await pool.query(
+          'INSERT INTO users(id,username,admin,capabilities) VALUES($1,$2,$3,$4)',
+          [
+            ids[who],
+            who,
+            who === 'admin',
+            who === 'maker' ? ['projects.create'] : [],
+          ],
+        )
+        await pool.query(
+          "INSERT INTO sessions(token,user_id,expires) VALUES($1,$2,now()+interval '1 hour')",
+          [digest(sessions[who]), ids[who]],
+        )
+      }
+      const host = randomUUID(),
+        revision = randomUUID()
+      await pool.query(`
+        INSERT INTO projects(slug,name) VALUES('shop','Shop'),('secret','Secret');
+        INSERT INTO services(project_slug,slug,name,type) VALUES('shop','web','Web','application'),('shop','hidden','Hidden','application'),('secret','api','Api','application')`)
+      await pool.query(
+        "INSERT INTO connectors(id,name,token,docker_seen) VALUES($1,'cloud',$2,now())",
+        [host, digest(token())],
+      )
+      await pool.query(
+        "INSERT INTO memberships(user_id,project_slug,role) VALUES($1,'shop','member')",
+        [ids.member],
+      )
+      await pool.query(
+        "INSERT INTO service_grants(user_id,project_slug,capability,service) VALUES($1,'shop','read','web')",
+        [ids.member],
+      )
+      for (const [index, [project, application]] of [
+        ['shop', 'web'],
+        ['shop', 'hidden'],
+        ['secret', 'api'],
+      ].entries())
+        await pool.query(
+          'INSERT INTO inventory(connector_id,container_id,data) VALUES($1,$2,$3)',
+          [
+            host,
+            String(index).repeat(64),
+            {
+              name: `${application}-1`,
+              project,
+              application,
+              state: 'running',
+              cpu: 1,
+              memory: 1000,
+              memoryLimit: 4000,
+            },
+          ],
+        )
+      const config = {
+        connector_id: host,
+        source: { type: 'image', image: 'nginx:alpine' },
+        runtime: {
+          environment: { PASSWORD: 'do-not-show' },
+          ports: [{ host: 25565, container: 80, protocol: 'tcp' }],
+        },
+      }
+      const { platformConfigSchema } = await import('@kloud/protocol/platform')
+      await pool.query(
+        "INSERT INTO service_revisions(id,project,service,encrypted_config,source_label,connector_id) VALUES($1,'shop','web',$2,'nginx:alpine',$3)",
+        [revision, seal(platformConfigSchema.parse(config)), host],
+      )
+      await pool.query(
+        "INSERT INTO service_runs(id,revision,connector_id,request_key,status,requested_by) VALUES($1,$2,$3,$4,'succeeded',$5)",
+        [randomUUID(), revision, host, randomUUID(), ids.admin],
+      )
+      const client = await pool.connect()
+      await sampleMemory(client, host)
+      await sampleMemory(client, host)
+      client.release()
+
+      assert.deepEqual(names(await request('admin', '/apps')), [
+        'secret/api',
+        'shop/hidden',
+        'shop/web',
+      ])
+      const seen = await request('member', '/apps')
+      assert.deepEqual(names(seen), ['shop/web'])
+      assert.deepEqual(
+        seen.body.projects.map((p: any) => p.slug),
+        ['shop'],
+      )
+      assert.equal(JSON.stringify(seen.body).includes('do-not-show'), false)
+      const web = seen.body.apps[0]
+      assert.equal(web.state, 'running')
+      assert.equal(web.kind, 'Docker image')
+      assert.deepEqual(web.addresses, [{ label: 'Port 25565', url: null }])
+      assert.deepEqual(web.trend, [1000])
+      assert.equal(web.memory_limit, 4000)
+      assert.equal((await request('member', '/activity')).body.length, 1)
+      assert.equal((await request('maker', '/activity')).body.length, 0)
+
+      const body = { slug: 'shop', name: 'Little shop', type: 'application' }
+      assert.equal((await request('member', '/apps', 'POST', body)).status, 403)
+      const made = await request('maker', '/apps', 'POST', body)
+      assert.equal(made.status, 201)
+      assert.deepEqual(made.body, { project: 'shop-2', slug: 'shop' })
+      assert.deepEqual(names(await request('maker', '/apps')), ['shop-2/shop'])
+      assert.deepEqual(names(await request('member', '/apps')), ['shop/web'])
+      assert.equal(
+        (await request('maker', '/projects/shop-2/services/shop', 'DELETE'))
+          .status,
+        200,
+      )
+      assert.equal(
+        (await pool.query("SELECT 1 FROM projects WHERE slug='shop-2'"))
+          .rowCount,
+        0,
+      )
+      assert.equal(
+        (await request('admin', '/projects/shop/services/hidden', 'DELETE'))
+          .status,
+        200,
+      )
+      assert.equal(
+        (await pool.query("SELECT 1 FROM projects WHERE slug='shop'")).rowCount,
+        1,
+      )
+    } finally {
+      await pool.end()
+      await db.query(`DROP SCHEMA ${schema} CASCADE`)
+      await db.end()
+    }
+  },
+)

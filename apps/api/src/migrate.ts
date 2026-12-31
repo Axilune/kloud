@@ -1,3 +1,4 @@
+import { migrateApps } from './apps.js'
 import { migrateConnectorUpdates } from './migrations-connector-updates.js'
 import { migrateForwarding } from './forwarding.js'
 import { migrateMesh, migrateMeshDevices } from './mesh.js'
@@ -328,6 +329,7 @@ export async function migrateDatabase(db: PoolClient) {
     )
   await migrateCloudflareTunnels(db)
   await migrateMeshDevices(db)
+  await migrateApps(db)
 }
 export async function migrate() {
   await transaction(migrateDatabase)

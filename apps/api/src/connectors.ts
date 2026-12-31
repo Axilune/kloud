@@ -1,3 +1,4 @@
+import { sampleMemory } from './apps.js'
 import { connectorStatusSchema } from '@kloud/protocol/connector'
 import type { Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -62,6 +63,7 @@ export async function acceptSnapshot(
       'DELETE FROM assignments WHERE connector_id=$1 AND container_id NOT IN (SELECT container_id FROM inventory WHERE connector_id=$1)',
       [connector],
     )
+    await sampleMemory(db, connector)
     return true
   })
 }

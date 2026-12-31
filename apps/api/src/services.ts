@@ -173,6 +173,12 @@ services.delete(`${base}/:service`, async (c) => {
     )
     if (deployment)
       await db.query('DELETE FROM deployments WHERE id=$1', [deployment.id])
+    // An app without a project leaves nothing behind to manage.
+    await db.query(
+      `DELETE FROM projects p WHERE slug=$1 AND standalone AND NOT EXISTS(SELECT 1 FROM services WHERE project_slug=p.slug)
+        AND NOT EXISTS(SELECT 1 FROM database_resources WHERE project=p.slug)`,
+      [c.req.param('project')],
+    )
   })
   return c.json({ ok: true })
 })
