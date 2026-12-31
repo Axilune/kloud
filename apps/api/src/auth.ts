@@ -1002,6 +1002,7 @@ auth.get('/invitation', async (c) => {
       const org = await findOrganization(invite.organization)
       return c.json({
         email: invite.email,
+        username: invite.username,
         existing_account: invite.existing_account,
         organization: { slug: org.slug, name: org.name },
       })
@@ -1019,6 +1020,7 @@ auth.get('/invitation', async (c) => {
     })
   return c.json({
     email: legacy.email,
+    username: legacy.username,
     existing_account: false,
     organization: {
       slug: c.get('requestOrganization')?.slug ?? 'default',

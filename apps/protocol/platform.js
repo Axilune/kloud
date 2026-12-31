@@ -215,6 +215,14 @@ export const platformConfigSchema = z
           content: z.string().min(1).max(48000),
         })
         .strict(),
+      // Uploaded files are frozen into a release before they can be deployed.
+      z
+        .object({
+          type: z.literal('static'),
+          release: z.string().uuid(),
+          spa: z.boolean().default(false),
+        })
+        .strict(),
     ]),
     runtime: runtimeSchema,
   })
@@ -295,7 +303,8 @@ export const domainSchema = z
       .default('/'),
     port: z.number().int().min(1).max(65535),
     container: name,
-    network: name,
+    // Without a network the host uses one the container is already attached to.
+    network: name.optional(),
     https: z.boolean().default(false),
     redirect: z.boolean().default(true),
   })

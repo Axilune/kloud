@@ -1,9 +1,11 @@
+import { proxyRoutes } from './tunnels.js'
 import type { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { unseal } from './platform-secrets.js'
 import { pool, transaction } from './db.js'
+import { meshApplied } from './mesh.js'
 const stages = [
   'prepared',
   'dependency-restart',
@@ -47,17 +49,40 @@ const bodySchema = z
     compose: detailsSchema.optional(),
   })
   .strict()
+// The proxy reports this digest back, and a release waits until it matches.
+export const routesDigest = (
+  routes: { project: string; service: string; config: unknown }[],
+) =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(
+        routes.map(({ project, service, config }) => ({
+          project,
+          service,
+          config,
+        })),
+      ),
+    )
+    .digest('hex')
 export async function routesHash(
   db: Pick<typeof pool, 'query'>,
   connector: string,
 ) {
-  const routes = (
+  return routesDigest(await proxyRoutes(db, connector))
+}
+/** Routes to containers on this server, wherever their visitors arrive. */
+async function serviceRoutes(
+  db: Pick<typeof pool, 'query'>,
+  project: string,
+  service: string,
+  connector: string,
+) {
+  return (
     await db.query(
-      'SELECT project,service,config FROM service_domains WHERE connector_id=$1 ORDER BY id',
-      [connector],
+      'SELECT id,config,target_connector FROM service_domains WHERE project=$1 AND service=$2 AND COALESCE(target_connector,connector_id)=$3 FOR UPDATE',
+      [project, service, connector],
     )
-  ).rows
-  return createHash('sha256').update(JSON.stringify(routes)).digest('hex')
+  ).rows as { id: string; config: any; target_connector: string | null }[]
 }
 export function registerRolloutRoutes(
   worker: Hono<{ Variables: { connector: string } }>,
@@ -106,7 +131,7 @@ export function registerRolloutRoutes(
                   'Initial Compose candidate has no previous release to restore',
               })
             await db.query(
-              "UPDATE service_domains SET config=jsonb_set(config,'{container}',to_jsonb($1::text)) WHERE project=$2 AND service=$3 AND connector_id=$4 AND config->>'container'=$5",
+              "UPDATE service_domains SET config=jsonb_set(config,'{container}',to_jsonb($1::text)) WHERE project=$2 AND service=$3 AND COALESCE(target_connector,connector_id)=$4 AND config->>'container'=$5",
               [
                 target.previous,
                 row.project,
@@ -118,16 +143,26 @@ export function registerRolloutRoutes(
           }
         } else
           await db.query(
-            "UPDATE service_domains SET config=jsonb_set(config,'{container}',to_jsonb($1::text)) WHERE project=$2 AND service=$3 AND connector_id=$4",
+            "UPDATE service_domains SET config=jsonb_set(config,'{container}',to_jsonb($1::text)) WHERE project=$2 AND service=$3 AND COALESCE(target_connector,connector_id)=$4",
             [row.previous, row.project, row.service, c.get('connector')],
           )
         const desired = await routesHash(db, c.get('connector'))
-        const applied = !!(
-          await db.query(
-            'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-            [c.get('connector'), desired],
-          )
-        ).rowCount
+        const domains = await serviceRoutes(
+          db,
+          row.project,
+          row.service,
+          c.get('connector'),
+        )
+        const applied =
+          ((domains.length > 0 && domains.every((d) => d.target_connector)) ||
+            !!(
+              await db.query(
+                'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
+                [c.get('connector'), desired],
+              )
+            ).rowCount) &&
+          (!domains.some((d) => d.target_connector) ||
+            (await meshApplied(db, c.get('connector'))))
         if (applied) {
           await db.query(
             'UPDATE service_release_state SET serving=$3,paused=false,reason=NULL,updated=now() WHERE project=$1 AND service=$2',
@@ -309,12 +344,12 @@ export function registerRolloutRoutes(
           throw new HTTPException(409, {
             message: 'Candidate readiness must precede cutover',
           })
-        const domains = (
-          await db.query(
-            'SELECT id,config FROM service_domains WHERE project=$1 AND service=$2 AND connector_id=$3 FOR UPDATE',
-            [run.project, run.service, c.get('connector')],
-          )
-        ).rows
+        const domains = await serviceRoutes(
+          db,
+          run.project,
+          run.service,
+          c.get('connector'),
+        )
         if (
           body.previous &&
           !domains.length &&
@@ -360,13 +395,15 @@ export function registerRolloutRoutes(
             )
         const desired = await routesHash(db, c.get('connector'))
         applied =
-          !domains.length ||
-          !!(
-            await db.query(
-              'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-              [c.get('connector'), desired],
-            )
-          ).rowCount
+          (domains.every((d) => d.target_connector) ||
+            !!(
+              await db.query(
+                'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
+                [c.get('connector'), desired],
+              )
+            ).rowCount) &&
+          (!domains.some((d) => d.target_connector) ||
+            (await meshApplied(db, c.get('connector'))))
         await db.query('UPDATE service_rollouts SET desired=$1 WHERE run=$2', [
           desired,
           id,
@@ -384,20 +421,22 @@ export function registerRolloutRoutes(
         if (previous?.stage !== 'cutover' && previous?.stage !== 'serving')
           throw new HTTPException(409)
         const desired = await routesHash(db, c.get('connector'))
-        const count = (
-          await db.query(
-            'SELECT 1 FROM service_domains WHERE project=$1 AND service=$2 AND connector_id=$3',
-            [run.project, run.service, c.get('connector')],
-          )
-        ).rowCount
+        const domains = await serviceRoutes(
+          db,
+          run.project,
+          run.service,
+          c.get('connector'),
+        )
         if (
-          count &&
-          !(
-            await db.query(
-              'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-              [c.get('connector'), desired],
-            )
-          ).rowCount
+          (domains.some((d) => !d.target_connector) &&
+            !(
+              await db.query(
+                'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
+                [c.get('connector'), desired],
+              )
+            ).rowCount) ||
+          (domains.some((d) => d.target_connector) &&
+            !(await meshApplied(db, c.get('connector'))))
         )
           throw new HTTPException(409, {
             message: 'Managed proxy has not confirmed this release',

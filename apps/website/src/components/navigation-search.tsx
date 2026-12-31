@@ -179,6 +179,7 @@ export function NavigationSearch({
                   ['Projects', 'projects'],
                   ['Users', 'users'],
                   ['Connectors', 'connectors'],
+                  ['Private network', 'network'],
                   ['Inventory', 'containers'],
                   ['DNS providers', 'dns'],
                   ['Git connections', 'git-connections'],

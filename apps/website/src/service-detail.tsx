@@ -23,11 +23,13 @@ import {
   RuntimeFields,
   HostField,
   newConfig,
+  newGitSource,
   type Host,
 } from './service-configuration'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from './components/ui/tabs'
 import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
 import { Card } from './components/ui/card'
+import { SiteFiles } from './site-files'
 
 interface History {
   can_reveal: boolean
@@ -56,33 +58,17 @@ export function ServiceDetail({
   canDeploy: boolean
 }) {
   const { confirm, confirmationDialog } = useConfirmation()
-  const [tab, setTab] = useState(() =>
-      new URLSearchParams(window.location.search).has('setup')
-        ? 'Source'
-        : 'Overview',
+  const [setup] = useState(() =>
+    new URLSearchParams(window.location.search).get('setup'),
+  )
+  const [tab, setTab] = useState(
+      setup === 'upload' ? 'Files' : setup ? 'Source' : 'Overview',
     ),
     [legacyOpen, setLegacyOpen] = useState(false),
     [refresh, setRefresh] = useState(0),
     [config, setConfig] = useState<PlatformConfig>(() =>
-      new URLSearchParams(window.location.search).has('setup')
-        ? {
-            ...newConfig(),
-            source: {
-              type: 'github',
-              config: {
-                connector_id: '',
-                container_name: 'managed',
-                repository: '',
-                branch: 'main',
-                kind: type === 'compose' ? 'compose' : 'dockerfile',
-                build_file: type === 'compose' ? 'compose.yaml' : 'Dockerfile',
-                context: '.',
-                service: 'app',
-                enabled: true,
-                managed: true,
-              },
-            },
-          }
+      setup && setup !== 'upload'
+        ? { ...newConfig(), source: newGitSource() }
         : type === 'compose'
           ? { ...newConfig(), source: { type: 'compose', content: '' } }
           : newConfig(),
@@ -132,6 +118,34 @@ export function ServiceDetail({
       cancelled = true
     }
   }, [latest, canDeploy, base])
+  // A new service on an installation with one usable host needs no choice.
+  useEffect(() => {
+    if (latest || config.connector_id || !history) return
+    const usable = hosts?.filter((host) => host.capabilities.includes('deploy'))
+    if (usable?.length === 1)
+      setConfig((value) =>
+        value.connector_id
+          ? value
+          : {
+              ...value,
+              connector_id: usable[0]!.id,
+              source:
+                value.source.type === 'github'
+                  ? {
+                      ...value.source,
+                      config: {
+                        ...value.source.config,
+                        connector_id: usable[0]!.id,
+                      },
+                    }
+                  : value.source,
+            },
+      )
+  }, [hosts, latest, history, config.connector_id])
+  const hasFiles =
+    type === 'application' &&
+    canDeploy &&
+    (setup === 'upload' || config.source.type === 'static')
   const compose =
     config.source.type === 'compose' ||
     (config.source.type === 'github' && config.source.config.kind === 'compose')
@@ -197,7 +211,9 @@ export function ServiceDetail({
       await api(`${base}/deploy`, 'POST', {
         revision,
         request_key: crypto.randomUUID(),
-        ...(config.source.type === 'github' && !rollback ? { commit } : {}),
+        ...(config.source.type === 'github' && !rollback && commit
+          ? { commit }
+          : {}),
         ...(rollback ? { rollback } : {}),
       })
       setRefresh((n) => n + 1)
@@ -219,7 +235,7 @@ export function ServiceDetail({
           <p className="eyebrow">SERVICE</p>
           <h1>{name}</h1>
           <p className="text-muted-foreground">
-            {type === 'compose' ? 'Compose stack' : 'Application'} · {slug}
+            {compose ? 'Compose stack' : 'Application'} · {slug}
           </p>
         </div>
       </div>
@@ -234,6 +250,7 @@ export function ServiceDetail({
         <TabsList aria-label="Service sections">
           {[
             'Overview',
+            ...(hasFiles ? ['Files'] : []),
             'Source',
             'Configuration',
             'Deployments',
@@ -347,6 +364,24 @@ export function ServiceDetail({
                 deployment settings remain available under Deployments.
               </p>
             </>
+          </TabsContent>
+        )}
+        {tab === 'Files' && hasFiles && (
+          <TabsContent value={tab}>
+            <SiteFiles
+              project={project}
+              service={slug}
+              config={config}
+              previous={loaded}
+              hosts={hosts ?? []}
+              onChange={setConfig}
+              onPublished={() => {
+                setLoaded(undefined)
+                setRefresh((n) => n + 1)
+                setTab('Deployments')
+                setMessage('Deployment queued.')
+              }}
+            />
           </TabsContent>
         )}
         {(tab === 'Source' || tab === 'Configuration') && (
@@ -512,6 +547,11 @@ export function ServiceDetail({
                       <Field>
                         <FieldLabel>Commit SHA</FieldLabel>
                         <Input
+                          placeholder={
+                            config.source.config.connection_id
+                              ? `Newest commit on ${config.source.config.branch}`
+                              : '40-character commit SHA'
+                          }
                           pattern="[a-f0-9]{40}"
                           value={commit}
                           onChange={(e) => setCommit(e.target.value)}
@@ -523,7 +563,9 @@ export function ServiceDetail({
                       disabled={
                         busy ||
                         (config.source.type === 'github' &&
-                          !/^[a-f0-9]{40}$/.test(commit))
+                          !(commit
+                            ? /^[a-f0-9]{40}$/.test(commit)
+                            : config.source.config.connection_id))
                       }
                       onClick={() => void deploy(latest)}
                     >
@@ -739,6 +781,7 @@ function ServiceDomains({
       connector_id: string
       certificates?: Record<string, string>
       dns_status?: Record<string, { status: string; address: string }>
+      target_connector: string | null
       config: Domain
       desired: string | null
       applied: string | null
@@ -755,14 +798,18 @@ function ServiceDomains({
     )
     try {
       if (!target) throw new Error('Select a service container')
+      const entry = String(form.get('entry') || target.connector_id)
       await api(path, 'POST', {
-        connector_id: target.connector_id,
+        connector_id: entry,
+        ...(entry === target.connector_id
+          ? {}
+          : { target_connector: target.connector_id }),
         config: {
           hostname: form.get('hostname'),
           path: form.get('path'),
           port: Number(form.get('port')),
           container: target.data.name,
-          network: form.get('network'),
+          network: form.get('network') || undefined,
           https: form.get('https') === 'true',
           redirect: true,
         },
@@ -777,9 +824,9 @@ function ServiceDomains({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Managed NGINX routes to containers on the same host. Configure DNS
-        separately in Cloud DNS. HTTPS requires public port 80 for certificate
-        validation.
+        Managed NGINX routes visitors to your containers. Point the DNS record
+        at the server that receives them. HTTPS requires public port 80 there
+        for certificate validation.
       </p>
       <ErrorMessage message={error || loadError} />
       {data?.map((route) => (
@@ -789,6 +836,15 @@ function ServiceDomains({
               {route.config.hostname}
               {route.config.path}
             </p>
+            {route.target_connector && (
+              <p className="text-xs text-muted-foreground">
+                Received by{' '}
+                {hosts.find((h) => h.id === route.connector_id)?.name},
+                forwarded to{' '}
+                {hosts.find((h) => h.id === route.target_connector)?.name} over
+                the private network
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
               Routing:{' '}
               {route.error ||
@@ -892,13 +948,26 @@ function ServiceDomains({
                     ))}
                   </NativeSelect>
                 </Field>
+                {hosts.filter((h) => h.mesh).length > 1 && (
+                  <Field>
+                    <FieldLabel>Visitors arrive at</FieldLabel>
+                    <NativeSelect name="entry" aria-label="Visitors arrive at">
+                      <option value="">The server running the container</option>
+                      {hosts
+                        .filter(
+                          (h) => h.mesh && h.capabilities.includes('proxy'),
+                        )
+                        .map((h) => (
+                          <option key={h.id} value={h.id}>
+                            {h.name}
+                          </option>
+                        ))}
+                    </NativeSelect>
+                  </Field>
+                )}
                 <Field>
-                  <FieldLabel>Docker network</FieldLabel>
-                  <Input
-                    name="network"
-                    required
-                    placeholder="service-network"
-                  />
+                  <FieldLabel>Docker network (optional)</FieldLabel>
+                  <Input name="network" placeholder="Chosen automatically" />
                 </Field>
                 <Field>
                   <FieldLabel>Protocol</FieldLabel>

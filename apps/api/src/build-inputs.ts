@@ -54,11 +54,11 @@ export function getBuildSecrets(config: PlatformConfig): string[] {
 
 export function dispatchSecrets(
   config: PlatformConfig,
-  source?: { token: string; username?: string },
+  source?: { token?: string; username?: string },
 ) {
   return [
     ...getBuildSecrets(config),
-    ...(source
+    ...(source?.token
       ? [
           source.token,
           Buffer.from(

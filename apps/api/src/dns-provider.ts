@@ -43,6 +43,7 @@ export function decryptDnsToken(value: string) {
 export interface ProviderZone {
   id: string
   name: string
+  account?: { id: string }
 }
 export interface DnsProvider {
   check(): Promise<void>

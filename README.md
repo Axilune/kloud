@@ -1,6 +1,10 @@
 # Kloud
 
-A pnpm workspaces monorepo for an authenticated Docker compute dashboard:
+Self-hosted deployments for your own servers. Install the dashboard with one Compose
+file and add servers with another, then deploy Compose stacks, Dockerfiles, images and
+static sites from GitHub, Forgejo or an upload. Start with [installation](docs/INSTALL.md).
+
+This is a pnpm workspaces monorepo:
 
 - `apps/website`: Vite, React, TypeScript, and TanStack Router (file-based routes).
 - `apps/api`: Hono, TypeScript, and `@hono/zod-openapi` for Zod schemas and OpenAPI generation.
@@ -11,6 +15,9 @@ Services is the deployment workspace; Containers provides runtime operations.
 Compute / PM2 supports existing Node process manager applications, logs, project
 permissions, and lifecycle actions. See [PM2 setup](docs/PM2.md) for host and Docker
 connector configuration.
+Servers use one `compose.connector.yaml` plus `.env` for Docker, PM2,
+SSH, deployments, proxy management, backups, and forwarding. Automatic connector
+updates are included and enabled by default; see [container setup](docs/CONTAINER_IMAGES.md).
 See [service platform setup and limitations](docs/PLATFORM.md) for encrypted drafts,
 Git/image/Compose deployment, runtime permissions, rollback, and managed NGINX.
 

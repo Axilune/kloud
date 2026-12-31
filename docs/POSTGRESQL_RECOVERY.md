@@ -49,9 +49,14 @@ For disk backups create an existing administrator-controlled directory and set
 inside that root, including symlinks. The worker creates only
 `<destination>/kloud/<policy UUID>/<job UUID>.dump`. Policy pruning can remove only
 its own recorded artifacts; it never sweeps unrelated files. The connector
-requires write access to these directories. The optional `compose.recovery.yaml` overlay enables database work and mounts an administrator-prepared host directory as `/var/lib/kloud/backups`; ensure the connector's non-root user can write it. Optional `BACKUP_STAGING_ROOT` selects
+requires write access to these directories. The standalone `compose.connector.yaml`
+already mounts `BACKUP_DISK_ROOT` and `BACKUP_STAGING_ROOT` at their identical host
+paths; enable `DATABASES_ENABLED=true` in `.env` and prepare both directories for
+the connector's UID/GID. No overlay is needed. The full development stack can
+still use `compose.recovery.yaml`. Optional `BACKUP_STAGING_ROOT` selects
 local temporary staging; the default is the connector deployment directory's
-`database-staging` child.
+`database-staging` child for native installations. Standalone Compose explicitly
+defaults to `/var/lib/kloud/database-staging`.
 
 S3 destinations use HTTPS, encrypted credentials, path-style S3 requests and
 AWS Signature V4. Configure endpoint, region, bucket, key prefix and credentials.

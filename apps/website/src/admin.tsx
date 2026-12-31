@@ -43,6 +43,7 @@ import { Users } from './components/users'
 import { DnsProviders } from './dns'
 import { Pm2Inventory } from './pm2'
 import { GitConnectionsAdmin } from './git-connections-admin'
+import { MeshAdmin } from './mesh-admin'
 export function Admin({
   user,
   projects,
@@ -112,6 +113,7 @@ export function Admin({
     projects: 'Projects',
     users: 'Users',
     connectors: 'Connectors',
+    network: 'Private network',
     containers: 'Runtime inventory',
     dns: 'DNS providers',
   }
@@ -141,7 +143,9 @@ export function Admin({
           </Alert>
         )}
         <FieldSet className="admin-controls" disabled={busy}>
-          {section === 'git-connections' ? (
+          {section === 'network' ? (
+            <MeshAdmin />
+          ) : section === 'git-connections' ? (
             <GitConnectionsAdmin user={user} />
           ) : section === 'dns' ? (
             <DnsProviders projects={projectList} />

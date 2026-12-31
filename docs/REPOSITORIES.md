@@ -10,7 +10,7 @@ Open **Administration / Git connections** to prepare a shared GitHub App, GitHub
 
 In **Administration / Users**, Organization Administrators can grant or remove **Create Git connections** (`git.create`) independently from **Manage all Git connections** (`git.manage`). Non-administrators are denied creation by default, including existing users after migration. Organization Administrators retain all permissions. Managing connections does not itself grant creation permission. Creating a personal connection during service setup also requires deployment access to that service. Creating one in advance requires both Git permissions. Creation permission is checked again when completing GitHub setup, so removing it blocks an in-progress setup.
 
-For shared connections, **Project and team availability** selects any number of projects whose service deployers may browse and select repositories authorized by the saved connection. **All projects and teams, including future projects** is an explicit server-wide option. Both require Git management permission; personal connections cannot grant broad project availability. Changing broad availability does not revoke existing explicit service repository bindings; remove those separately when access must end. No sharing setting exposes credentials, grants deployment permission, or bypasses provider repository access. Revocation blocks subsequent credential use, including queued builds. Users denied creation can still select authorized prepared or delegated connections in service setup. Repository and branch selection remain in the service's **Source** screen.
+For shared connections, **Project and team availability** selects any number of projects whose service deployers may browse and select repositories authorized by the saved connection. **All projects and teams, including future projects** is an explicit server-wide option. Both require Git management permission. The person who created a personal connection can share it with projects they belong to under **Connection access and revocation**, without Git management permission; only they can change that list, and never to all projects. Deployers in a shared project can use every repository the connection reaches. Changing broad availability does not revoke existing explicit service repository bindings; remove those separately when access must end. No sharing setting exposes credentials, grants deployment permission, or bypasses provider repository access. Revocation blocks subsequent credential use, including queued builds. Users denied creation can still select authorized prepared or delegated connections in service setup. Repository and branch selection remain in the service's **Source** screen.
 
 ## Connect an app
 
@@ -29,6 +29,31 @@ Personal connections retain their owner and may be reused in projects where that
 
 Existing manually configured GitHub sources remain supported through compatibility mode. They retain the connector-level source credential model. Migration preserves existing repository/host approvals; only organization administrators may approve new or changed legacy repository/host pairs. App deployers may retain those exact approved sources. Selecting a scoped connection retires the app’s legacy approvals, so removing its connection ID cannot bypass delegation. Administrators can revoke an old repository/host approval through the legacy-source panel or DELETE `/projects/:project/git-connections/legacy/authorization`. Revocation blocks queued claims using that authorization. Prefer scoped connections for new apps.
 
+## Repositories by address or SSH key
+
+Choose **SSH key or repository address** for any Git server, without an App or provider API:
+
+- **SSH**, such as `git@github.com:owner/repo.git`. Leave the key empty and Kloud creates one and shows its public half to register as a deploy key. You can also paste an existing private key without a passphrase. The server's SSH host key is saved when you add the connection. If it changes later, Kloud refuses to connect until you add the connection again.
+- **HTTPS**, such as `https://username:token@github.com/owner/repo.git`. The username and token are removed from the address and stored encrypted. Public repositories need neither.
+
+These repositories are never deployed automatically. Start each deployment yourself. The same connection works for other repositories on that server that the key or token can read.
+
+Servers on a private network must be listed in `GIT_PROVIDER_ORIGINS`, as `https://git.example.com` or `ssh://git.example.com:2222`.
+
+## Repositories without a Dockerfile
+
+When no Dockerfile is found, Kloud offers short ones for Next.js, SvelteKit, Vite and plain Node.js (including Discord bots), each for pnpm or npm. You can:
+
+- **Use it for this service.** The file is saved in Kloud and written into the build. The repository is not changed. A `.dockerignore` from the repository still applies.
+- **Commit it** to the selected branch. Kloud adds a new file and never replaces an existing one. The token or key needs write access, and only the owner of the connection can commit with it. With a GitHub App, which only has read access, the button opens GitHub with the file filled in.
+- **Copy an AI prompt** for a coding agent, to write one that fits the repository.
+
+SvelteKit needs `@sveltejs/adapter-node`. Nixpacks and Railpack are not supported.
+
+## Choosing what to deploy
+
+After you select a repository, Kloud reads the file list at the newest commit of the branch and offers every Compose file, Dockerfile and static site it finds, up to four folders deep. The first match is selected for you: Compose, then Dockerfile, then static. Choose another, or set **Deploy as** and the paths yourself under **Build settings**. Static generators such as Vite, Astro, Docusaurus, Eleventy and Gatsby get a suggested build command and output folder; review both. Very large repositories may only be searched at the top level. A service can change between types until its first deployment.
+
 ## Reproducible build settings
 
 Set these repository-relative POSIX paths separately:
@@ -39,7 +64,7 @@ Set these repository-relative POSIX paths separately:
 
 Build paths must remain inside the checked-out repository, including after resolving symlinks. A missing configured build file blocks deployment. Existing prebuilt-image and image-only Compose sources do not require a Dockerfile.
 
-**Inspect build inputs / suggest Dockerfile** reads selected app/root package metadata and lockfile evidence at the selected branch. pnpm alone is not treated as evidence of Next.js. Review and edit the suggestion, add an appropriate `.dockerignore`, and commit the Dockerfile yourself at the configured path. Kloud never commits a suggestion or deploys it as a dashboard-only override. Suggestions are starting points and may require production command, adapter, platform or dependency changes. Workspace suggestions require root context. The deployed build always uses the committed exact-commit contents.
+**Check repository** reads selected app/root package metadata and lockfile evidence at the selected branch. pnpm alone is not treated as evidence of Next.js. Review and edit the suggestion and add an appropriate `.dockerignore`. Suggestions are starting points and may require production command, adapter, platform or dependency changes. Workspace suggestions require root context. The build uses the exact commit, plus a Dockerfile saved in Kloud when you chose one.
 
 Public build arguments are separate from runtime variables and private build secrets. Use them for intended public framework inputs such as `NEXT_PUBLIC_*` or `VITE_*`. The Dockerfile must declare/use the corresponding `ARG`; rebuild to change baked-in values. For Compose, declare nonsecret build arguments in the committed Compose definition.
 

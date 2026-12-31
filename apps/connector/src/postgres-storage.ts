@@ -1,8 +1,10 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { stat, rm } from 'node:fs/promises'
-import { request } from 'node:https'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { pipeline } from 'node:stream/promises'
+import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 
 export interface RetainedPoint {
   id: string
@@ -61,13 +63,7 @@ export function signedS3Request(
   extra: Record<string, string> = {},
 ) {
   const url = new URL(config.endpoint)
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
+  if (!storageEndpointAllowed(config.endpoint))
     throw new Error(
       'S3 requires an HTTPS endpoint without embedded credentials',
     )
@@ -136,7 +132,8 @@ export async function s3Transfer(
   const size = method === 'PUT' ? (await stat(path!)).size : undefined
   return await new Promise<import('node:http').IncomingHttpHeaders>(
     (resolve, reject) => {
-      const req = request(
+      const send = signed.url.protocol === 'http:' ? httpRequest : httpsRequest
+      const req = send(
         signed.url,
         {
           method,

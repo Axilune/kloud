@@ -8,6 +8,15 @@ import { Card } from './components/ui/card'
 export function defaultDeploymentPolicy(): DeploymentPolicy {
   return deploymentPolicySchema.parse({})
 }
+/** New services replace the running version, which works for any container.
+ * Blue/green needs a health check and no published ports, so it is a choice. */
+export function newServicePolicy(): DeploymentPolicy {
+  return {
+    ...defaultDeploymentPolicy(),
+    strategy: 'stop-first',
+    allowDowntime: true,
+  }
+}
 export function DeploymentPolicyFields({
   value,
   onChange,
@@ -44,10 +53,10 @@ export function DeploymentPolicyFields({
             }
           >
             <option value="blue-green">
-              Blue/green: verify candidate before switching traffic
+              Blue/green: no downtime, needs a health check
             </option>
             <option value="stop-first">
-              Stop before start (requires downtime permission)
+              Replace the running version (short downtime)
             </option>
           </NativeSelect>
         </Field>

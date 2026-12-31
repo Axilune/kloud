@@ -21,6 +21,7 @@ import {
   runComposeConfig,
   dockerHost,
 } from './deployment-process.js'
+import { downloadSite } from './static-site.js'
 import {
   replaceContainer,
   executeDeployment,
@@ -113,7 +114,8 @@ export async function executeServiceRun(
   if (job.reconcile)
     return reconcileServiceRun(job, config, rollout, signal, log)
   log('Preparing saved service revision.\n')
-  if (desired.source.type === 'github') {
+  if (desired.source.type === 'github' || desired.source.type === 'static') {
+    const upload = desired.source.type === 'static' ? desired.source : undefined
     const identity = createHash('sha256')
       .update(`${job.project}/${job.service}`)
       .digest('hex')
@@ -124,10 +126,24 @@ export async function executeServiceRun(
       deployment_id: stable,
       project: job.project,
       application: job.service,
-      commit: job.artifacts?.commit ?? job.commit,
+      // An upload has no commit; the digest of its files identifies it instead.
+      commit:
+        job.artifacts?.commit ??
+        (upload ? String(job.site?.digest).slice(0, 40) : job.commit),
       watch_baselines: job.compose_state?.commits,
       config: {
-        ...desired.source.config,
+        ...(desired.source.type === 'github'
+          ? desired.source.config
+          : {
+              repository: 'uploaded/site',
+              branch: 'main',
+              kind: 'static' as const,
+              static: { spa: desired.source.spa },
+              build_file: 'Dockerfile',
+              context: '.',
+              service: 'app',
+              enabled: false,
+            }),
         connector_id: desired.connector_id,
         managed: true,
         container_name: `kloud-${job.project}-${job.service}`,
@@ -148,6 +164,26 @@ export async function executeServiceRun(
         rollout,
       )
       return job.artifacts
+    }
+    if (upload) {
+      const files = resolve(config.deploymentsDir, 'sites', job.id)
+      try {
+        log(`Fetching ${job.site.manifest.length} uploaded files.\n`)
+        await downloadSite(config, job.id, job.site.manifest, files, signal)
+        return await executeDeployment(
+          gitJob,
+          config,
+          signal,
+          log,
+          desired.runtime,
+          rollout,
+          undefined,
+          desired.build_inputs,
+          files,
+        )
+      } finally {
+        await rm(files, { recursive: true, force: true })
+      }
     }
     return executeDeployment(
       gitJob,

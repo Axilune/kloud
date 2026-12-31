@@ -102,6 +102,7 @@ export const adminCapabilities: Record<string, ServerCapability> = {
   users: 'users.manage',
   projects: 'projects.manage',
   connectors: 'connectors.manage',
+  network: 'connectors.manage',
   containers: 'inventory.manage',
 }
 export const containerCapabilities = [
@@ -205,8 +206,10 @@ export async function api<T = unknown>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const timeout =
-    path.includes('/pm2/') && path.endsWith('/operation')
+  const raw = body instanceof Blob
+  const timeout = raw
+    ? 120000
+    : path.includes('/pm2/') && path.endsWith('/operation')
       ? 40000
       : ['/auth/factor/challenge', '/auth/security/enroll'].includes(path)
         ? 30000
@@ -220,9 +223,15 @@ export async function api<T = unknown>(
       headers: {
         'X-Kloud-Origin': location.origin,
         ...(!lookup ? { 'X-Kloud-Organization': selectedOrganization } : {}),
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(body !== undefined
+          ? {
+              'Content-Type': raw
+                ? 'application/octet-stream'
+                : 'application/json',
+            }
+          : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
       signal: signal
         ? AbortSignal.any([signal, AbortSignal.timeout(timeout)])
         : AbortSignal.timeout(timeout),
@@ -234,9 +243,18 @@ export async function api<T = unknown>(
     )
     throw new Error('Session expired')
   }
+  // A proxy answers without JSON while the API is down or restarting.
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null)
+    throw new ApiError(
+      failure?.error ??
+        (response.status >= 502
+          ? 'Kloud is not responding. Try again in a moment.'
+          : 'Request failed'),
+      response.status,
+    )
+  }
   const data = await response.json()
-  if (!response.ok)
-    throw new ApiError(data.error ?? 'Request failed', response.status)
   return data as T
 }
 export async function session() {

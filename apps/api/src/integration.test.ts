@@ -186,6 +186,9 @@ test(
             "INSERT INTO invitations(token,user_id,expires) VALUES($1,$2,now()+interval '24 hours')",
             [digest(invitation), adminID],
           )
+          const metadata = await request('/auth/invitation?token=' + invitation)
+          assert.equal(metadata.status, 200)
+          assert.equal((await metadata.json()).username, 'owner')
           const attempts = await Promise.all(
             [1, 2].map(() =>
               request('/auth/enroll', 'POST', {

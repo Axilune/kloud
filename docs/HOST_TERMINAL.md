@@ -44,12 +44,15 @@ For a containerized connector, `127.0.0.1` refers to the connector container.
 Set `HOST_SSH_HOST=host.docker.internal` to reach the Docker host and use:
 
 ```sh
-docker compose -f compose.connector.yaml -f compose.connector.ssh.yaml up -d
+docker compose -f compose.connector.yaml up -d
 ```
 
 Set `HOST_SSH_PRIVATE_KEY_PATH` in `.env` to the absolute path on the Docker host.
-The overlay mounts it read-only at `/run/secrets/host_ssh_key`. Ensure the
+The single Compose file mounts it read-only at `/run/secrets/host_ssh_key`. Ensure the
 connector's container user can read it and sshd/firewall permits access from the
 Docker network. You can instead specify a host address reachable from the
 connector. Keep SSH configuration scoped to this host; the browser cannot choose
 arbitrary SSH targets or credentials.
+
+With `CONNECTOR_NETWORK_MODE=host`, use `HOST_SSH_HOST=127.0.0.1` instead.
+Keep the existing Compose project name with `-p` when updating an installation.

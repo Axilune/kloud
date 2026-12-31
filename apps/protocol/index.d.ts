@@ -10,18 +10,40 @@ export interface DeploymentConfig {
   repository_id?: string
   provider_url?: string
   branch: string
-  kind: 'dockerfile' | 'compose'
+  kind: 'dockerfile' | 'compose' | 'static'
+  static?: { spa: boolean; build_command?: string }
   app_root?: string
   build_arguments?: Record<string, string>
   build_file: string
+  dockerfile?: string
   context: string
   service: string
   enabled: boolean
   managed?: boolean
 }
+export interface SiteFile {
+  path: string
+  sha256: string
+  size: number
+}
+export const repositorySchema: z.ZodType<string>
+export const branchSchema: z.ZodType<string>
+export const sitePathSchema: z.ZodType<string>
+export const siteManifestSchema: z.ZodType<SiteFile[]>
+export const siteLimits: {
+  fileBytes: number
+  totalBytes: number
+  files: number
+}
+export interface SourceAuth {
+  token?: string
+  url: string
+  username?: string
+  known_hosts?: string
+}
 export interface DeploymentJob {
   watch_baselines?: Record<string, string>
-  source_auth?: { token: string; url: string; username?: string }
+  source_auth?: SourceAuth
   id: string
   deployment_id: string
   project: string

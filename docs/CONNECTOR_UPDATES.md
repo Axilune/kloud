@@ -10,52 +10,42 @@ The executable must be owned and writable only by the trusted host operator. It 
 
 ### Single-file installation
 
-Use the recommended `compose.connector.auto.yaml` to run the connector and its embedded updater
-without downloading a separate script or update overlay. Requires Docker Compose
-2.23.1 or newer. Place it beside your existing `.env` and set:
+`compose.connector.yaml` includes all capability mounts and the embedded updater.
+No separate script or overlays are needed. Requires Docker Compose 2.23.1 or newer.
+Place it beside `.env` and run Compose from that folder. These settings are optional:
 
 ```dotenv
 CONNECTOR_IMAGE=ghcr.io/ashmwtech/kloud-connector:latest
 KLOUD_UPDATE_DIRECTORY=/absolute/path/to/your/kloud
-KLOUD_UPDATE_COMPOSE_FILES=compose.connector.auto.yaml
-CONNECTOR_AUTO_UPDATE=true
 ```
 
 Find the absolute directory with `pwd -P`; do not use `~` in `.env`. Keep your
-existing `API_URL`, `CONNECTOR_TOKEN`, `CONNECTOR_HOST`, and `DOCKER_GID` settings.
+existing API URL, token, host name, socket group, and capability settings. See
+[container setup](CONTAINER_IMAGES.md) for the complete `.env` capability list
+and storage permissions. Automatic updates are enabled by default.
+
 For an existing installation, find its project name with `docker compose ls` and
-reuse it when starting:
+reuse it:
 
 ```sh
-docker compose -p YOUR_EXISTING_PROJECT -f compose.connector.auto.yaml up -d
+docker compose -p YOUR_EXISTING_PROJECT -f compose.connector.yaml up -d
 ```
 
-The updater uses that same Compose project name automatically. If you rename the
-file, update `KLOUD_UPDATE_COMPOSE_FILES` to match. Include any additional required
-overlays in that colon-separated setting and pass them with `-f` when starting.
-The image must be anonymously pullable; private registry authentication requires
-the custom updater described below. This updates the connector image, not the
-host Compose file.
+The updater uses the same project name automatically. Remove old overlay filenames
+from `KLOUD_UPDATE_COMPOSE_FILES`, or remove that setting entirely. It defaults to
+`compose.connector.yaml`; if you rename the file, set it to the new filename.
+Keep all existing absolute storage and PM2 paths when migrating so the connector
+continues to use the same data. The former auto, PM2, SSH, and update connector
+Compose variants have been consolidated into this file.
 
-### Separate updater overlay
+The legacy `KLOUD_BACKUP_DIRECTORY` host backup location is still honored; its
+container destination remains `BACKUP_DISK_ROOT`. Preserve it when migrating a
+recovery installation so existing backup destination paths keep working.
 
-Use the supplied `compose.connector.updates.yaml` overlay and `scripts/update-connector-docker.sh`. Put the scripts and **all** selected Compose files plus `.env` in the same host directory. In `.env`, set:
-
-```dotenv
-KLOUD_UPDATE_DIRECTORY=/opt/kloud-connector
-KLOUD_UPDATE_PROJECT=kloud-connector
-KLOUD_UPDATE_COMPOSE_FILES=compose.connector.yaml:compose.connector.updates.yaml
-CONNECTOR_AUTO_UPDATE=true
-CONNECTOR_UPDATE_INTERVAL_MS=900000
-```
-
-Use the installation's existing Compose project name, visible with `docker compose ls`. Include any other overlays the installation requires (PM2, SSH, deployment mounts, ports, or networking) in `KLOUD_UPDATE_COMPOSE_FILES`, separated by colons, in their normal order. These paths are relative to `KLOUD_UPDATE_DIRECTORY`; paths must not contain colons. Keep `CONNECTOR_IMAGE` on the release channel you intend to follow, such as `ghcr.io/ashmwtech/kloud-connector:latest`; immutable digest references intentionally never advance. Pin `KLOUD_UPDATER_IMAGE` to an approved Docker CLI image digest if required by your host policy.
-
-Apply the overlays using the same project name:
-
-```sh
-docker compose -p kloud-connector -f compose.connector.yaml -f compose.connector.updates.yaml up -d
-```
+Keep `CONNECTOR_IMAGE` on the release channel you intend to follow, such as
+`ghcr.io/ashmwtech/kloud-connector:latest`. Immutable digests intentionally never
+advance. Updates refresh the image, not the host Compose file. Pin
+`KLOUD_UPDATER_IMAGE` to an approved Docker CLI digest if required by host policy.
 
 The trusted script launches an independent Docker CLI helper, pulls the configured connector image, then asks Compose to replace **only the connector** and wait for its health check. The helper continues running while the old connector exits. It uses the host Docker socket and a read-only bind mount of the configured host directory; that directory must exist on the same Docker daemon. Existing Compose environment, volumes, groups, and overlays are retained. A failed pull leaves the existing connector running. A failed replacement is reported in the helper logs and requires operator inspection; automatic rollback is not performed.
 

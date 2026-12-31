@@ -5,11 +5,23 @@ import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
 import { useEffect, useState, useRef } from 'react'
 import type { DeploymentConfig } from '@kloud/protocol'
+import type {
+  DockerfileFramework,
+  PackageManager,
+} from '@kloud/protocol/dockerfiles'
 import { api, hasServer, type User } from './api'
 import { ErrorMessage } from './components'
 import { Button, Input, NativeSelect, Textarea } from './components/ui/controls'
 import { Card } from './components/ui/card'
 import { GithubAppConnect } from './github-app-connect'
+import { GitAddressConnect } from './git-address-connect'
+import { DockerfileHelper } from './dockerfile-helper'
+import { ConnectionSharingFields } from './connection-sharing-fields'
+import {
+  RepositoryDeploymentOptions,
+  applyOption,
+  type DeploymentOption,
+} from './repository-deployment-options'
 
 interface Connection {
   id: string
@@ -18,6 +30,7 @@ interface Connection {
   origin: string
   owner: string | null
   identity: { account?: string; installation_id?: number }
+  shared_projects?: string[] | null
 }
 interface Repository {
   id: string
@@ -27,20 +40,34 @@ interface Repository {
   private: boolean
 }
 interface Inspection {
+  framework?: DockerfileFramework | null
+  manager?: PackageManager | null
   evidence: string[]
   warnings: string[]
   dockerfile: string | null
   committed: boolean
+  options?: DeploymentOption[]
   message: string
 }
+type Mode = 'app' | 'pat' | 'selfhost' | 'address' | 'legacy'
+const modeOf = (provider: string): Mode =>
+  provider === 'github_app'
+    ? 'app'
+    : provider === 'github'
+      ? 'pat'
+      : provider === 'git'
+        ? 'address'
+        : 'selfhost'
 export function RepositoryOnboarding({
   project,
   service,
   value,
   onChange,
+  onProvider,
 }: {
   project: string
   service: string
+  onProvider?: (provider?: string) => void
   value: DeploymentConfig
   onChange: (value: DeploymentConfig) => void
 }) {
@@ -49,7 +76,7 @@ export function RepositoryOnboarding({
   const [connections, setConnections] = useState<Connection[]>([])
   const [user, setUser] = useState<User>()
   const canCreate = !!user && hasServer(user, 'git.create')
-  const [mode, setMode] = useState<'app' | 'pat' | 'selfhost' | 'legacy'>('app')
+  const [mode, setMode] = useState<Mode>('app')
   const [connection, setConnection] = useState(value.connection_id ?? '')
   const [delegations, setDelegations] = useState(value.repository)
   useEffect(
@@ -82,16 +109,10 @@ export function RepositoryOnboarding({
     message: string | null
     instructions: string
   } | null>(null)
-  const [inspection, setInspection] = useState<Inspection | null>(null),
-    [suggestion, setSuggestion] = useState('')
+  const [inspection, setInspection] = useState<Inspection | null>(null)
   const selected = connections.find((item) => item.id === connection)
-  const available = connections.filter((item) =>
-    mode === 'app'
-      ? item.provider === 'github_app'
-      : mode === 'pat'
-        ? item.provider === 'github'
-        : ['forgejo', 'gitea'].includes(item.provider),
-  )
+  useEffect(() => onProvider?.(selected?.provider), [selected?.provider])
+  const available = connections.filter((item) => modeOf(item.provider) === mode)
   const initialized = useRef(false)
   async function refresh() {
     const values = await api<Connection[]>(
@@ -101,15 +122,9 @@ export function RepositoryOnboarding({
     if (!initialized.current) {
       initialized.current = true
       const current = values.find((item) => item.id === value.connection_id)
-      if (current)
-        setMode(
-          current.provider === 'github_app'
-            ? 'app'
-            : current.provider === 'github'
-              ? 'pat'
-              : 'selfhost',
-        )
+      if (current) setMode(modeOf(current.provider))
     }
+    return values
   }
   useEffect(() => {
     void refresh().catch((e) => setError(e.message))
@@ -123,14 +138,7 @@ export function RepositoryOnboarding({
       const current = connections.find(
         (item) => item.id === value.connection_id,
       )
-      if (current)
-        setMode(
-          current.provider === 'github_app'
-            ? 'app'
-            : current.provider === 'github'
-              ? 'pat'
-              : 'selfhost',
-        )
+      if (current) setMode(modeOf(current.provider))
     }
   }, [value.connection_id])
   useEffect(() => {
@@ -151,17 +159,39 @@ export function RepositoryOnboarding({
       setBusy(false)
     }
   }
-  async function select(repo: Repository) {
-    const current = connections.find((item) => item.id === connection)
+  /** Reads the branch. A newly picked repository also takes its best match. */
+  async function detect(next: DeploymentConfig, apply: boolean) {
+    const data = await api<Inspection>(
+      `${base}/${next.connection_id}/inspect`,
+      'POST',
+      {
+        service,
+        repository: next.repository,
+        ref: next.branch,
+        app_root: next.app_root ?? '.',
+        context: next.kind === 'static' ? '.' : next.context,
+        build_file: next.build_file,
+      },
+    )
+    setInspection(data)
+    const best = data.options?.[0]
+    if (apply && best) onChange(applyOption(next, best))
+  }
+  async function select(repo: Repository, current = selected) {
     if (!current) throw new Error('Select a connection first.')
-    onChange({
+    const next: DeploymentConfig = {
       ...value,
+      app_root: undefined,
       connection_id: current.id,
       repository_id: repo.id,
       provider_url: current.origin,
       repository: repo.name,
       branch: repo.default_branch,
-    })
+      dockerfile: undefined,
+      enabled: current.provider !== 'git',
+    }
+    onChange(next)
+    setInspection(null)
     setUrl(repo.url)
     const data = await api<{
       branches: { name: string; commit: string }[]
@@ -171,6 +201,7 @@ export function RepositoryOnboarding({
     )
     setBranches(data.branches)
     setBranchPage(data.next_page)
+    await detect(next, true)
   }
   return (
     <Card size="compact" className="flex min-w-0 flex-col gap-4">
@@ -202,6 +233,7 @@ export function RepositoryOnboarding({
             <option value="app">GitHub App installation</option>
             <option value="pat">Repository URL + personal access token</option>
             <option value="selfhost">Forgejo / Gitea access token</option>
+            <option value="address">SSH key or repository address</option>
             <option value="legacy">Existing manual GitHub configuration</option>
           </NativeSelect>
         </Field>
@@ -334,7 +366,29 @@ export function RepositoryOnboarding({
                 }}
               />
             )}
-            {canCreate && adding && mode !== 'app' && (
+            {canCreate && adding && mode === 'address' && (
+              <GitAddressConnect
+                path={base}
+                service={service}
+                allowShared={!!user && hasServer(user, 'git.manage')}
+                onConnected={async (created) => {
+                  const values = await refresh()
+                  setConnection(created.id)
+                  setUrl(created.url)
+                  const repo = await api<Repository>(
+                    `${base}/${created.id}/repository`,
+                    'POST',
+                    { service, url: created.url },
+                  )
+                  await select(
+                    repo,
+                    values.find((item) => item.id === created.id),
+                  )
+                  setAdding(false)
+                }}
+              />
+            )}
+            {canCreate && adding && mode !== 'app' && mode !== 'address' && (
               <FieldGroup className="flex flex-col gap-3 border border-border rounded-md p-3">
                 <Field>
                   <FieldLabel>Connection name</FieldLabel>
@@ -529,7 +583,11 @@ export function RepositoryOnboarding({
             {connection && mode !== 'app' && (
               <>
                 <Field>
-                  <FieldLabel>Repository HTTPS URL</FieldLabel>
+                  <FieldLabel>
+                    {mode === 'address'
+                      ? 'Repository address'
+                      : 'Repository HTTPS URL'}
+                  </FieldLabel>
                   <Input
                     value={url}
                     onChange={(e) => setUrl(e.target.value)}
@@ -554,9 +612,9 @@ export function RepositoryOnboarding({
                   Validate repository access and load branches
                 </Button>
                 <p className="text-xs text-muted-foreground">
-                  This checks the repository directly; GitHub App installation
-                  and repository-listing permission are not required.
-                  Organization approval and SSO rules still apply.
+                  {mode === 'address'
+                    ? 'The same key or token can be used for other repositories on this server that it has access to.'
+                    : 'This checks the repository directly; GitHub App installation and repository-listing permission are not required. Organization approval and SSO rules still apply.'}
                 </p>
               </>
             )}
@@ -565,9 +623,12 @@ export function RepositoryOnboarding({
                 <FieldLabel>Branch</FieldLabel>
                 <NativeSelect
                   value={value.branch}
-                  onChange={(e) =>
-                    onChange({ ...value, branch: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const next = { ...value, branch: e.target.value }
+                    onChange(next)
+                    setInspection(null)
+                    void run(() => detect(next, false))
+                  }}
                 >
                   {branches.map((branch) => (
                     <option key={branch.name}>{branch.name}</option>
@@ -598,6 +659,14 @@ export function RepositoryOnboarding({
             {connection && (
               <CollapsibleSection title="Connection access and revocation">
                 <FieldGroup className="mt-3 flex flex-col gap-3">
+                  {selected?.shared_projects && (
+                    <ConnectionSharingFields
+                      key={selected.id}
+                      path={`${base}/${selected.id}/sharing`}
+                      shared={selected.shared_projects}
+                      onSaved={async () => void (await refresh())}
+                    />
+                  )}
                   <p className="text-xs text-muted-foreground">
                     The owner or shared-connection administrator can delegate
                     repository names to this app. Other app deployers may then
@@ -674,77 +743,76 @@ export function RepositoryOnboarding({
                 <p className="text-sm text-muted-foreground">
                   Selected: {value.repository} · {value.branch}
                 </p>
+                {inspection?.options && (
+                  <RepositoryDeploymentOptions
+                    value={value}
+                    options={inspection.options}
+                    onChange={onChange}
+                  />
+                )}
                 <Button
                   type="button"
                   disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const data = await api<Inspection>(
-                        `${base}/${value.connection_id}/inspect`,
-                        'POST',
-                        {
-                          service,
-                          repository: value.repository,
-                          ref: value.branch,
-                          app_root: value.app_root ?? '.',
-                          context: value.context,
-                          build_file: value.build_file,
-                        },
-                      )
-                      setInspection(data)
-                      setSuggestion(data.dockerfile ?? '')
-                    })
-                  }
+                  onClick={() => void run(() => detect(value, false))}
                 >
-                  Inspect build inputs / suggest Dockerfile
+                  {inspection ? 'Check repository again' : 'Check repository'}
                 </Button>
-                <div className="flex flex-wrap gap-2">
-                  {(['automatic', 'manual', 'unavailable'] as const).map(
-                    (mode) => (
-                      <Button
-                        key={mode}
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            const status = await api<{
-                              mode: string
-                              url: string
-                              message: string | null
-                              instructions: string
-                            }>(
-                              `${base}/${value.connection_id}/webhook`,
-                              'POST',
-                              {
-                                service,
-                                repository: value.repository,
-                                mode,
-                              },
-                            )
-                            setHook(status)
-                            if (status.mode === 'unavailable')
-                              onChange({ ...value, enabled: false })
-                          })
-                        }
-                      >
-                        {mode === 'automatic'
-                          ? 'Set up automatic webhook'
-                          : mode === 'manual'
-                            ? 'Manual webhook instructions'
-                            : 'Use manual deployments only'}
-                      </Button>
-                    ),
-                  )}
-                </div>
+                {selected?.provider === 'git' ? (
+                  <p className="text-sm text-muted-foreground">
+                    This repository is deployed manually. Connect it through a
+                    GitHub App or a Forgejo token to deploy on every push.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {(['automatic', 'manual', 'unavailable'] as const).map(
+                      (mode) => (
+                        <Button
+                          key={mode}
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              const status = await api<{
+                                mode: string
+                                url: string
+                                message: string | null
+                                instructions: string
+                              }>(
+                                `${base}/${value.connection_id}/webhook`,
+                                'POST',
+                                {
+                                  service,
+                                  repository: value.repository,
+                                  mode,
+                                },
+                              )
+                              setHook(status)
+                              if (status.mode === 'unavailable')
+                                onChange({ ...value, enabled: false })
+                            })
+                          }
+                        >
+                          {mode === 'automatic'
+                            ? 'Set up automatic webhook'
+                            : mode === 'manual'
+                              ? 'Manual webhook instructions'
+                              : 'Use manual deployments only'}
+                        </Button>
+                      ),
+                    )}
+                  </div>
+                )}
                 {hook && (
                   <p className="text-xs text-muted-foreground">
                     Webhook: {hook.mode}. {hook.message} {hook.instructions}{' '}
                     Callback: {hook.url}
                   </p>
                 )}
-                {inspection && (
+                {inspection && value.kind === 'dockerfile' && (
                   <>
-                    <p className="text-sm">{inspection.message}</p>
+                    {!value.dockerfile && (
+                      <p className="text-sm">{inspection.message}</p>
+                    )}
                     <ul className="list-disc pl-5 text-xs text-muted-foreground">
                       {[...inspection.evidence, ...inspection.warnings].map(
                         (text) => (
@@ -752,20 +820,27 @@ export function RepositoryOnboarding({
                         ),
                       )}
                     </ul>
-                    {inspection.dockerfile && (
-                      <Field>
-                        <FieldLabel>
-                          Editable Dockerfile suggestion — copy and commit at{' '}
-                          {value.build_file}
-                        </FieldLabel>
-                        <Textarea
-                          rows={18}
-                          value={suggestion}
-                          onChange={(e) => setSuggestion(e.target.value)}
-                        />
-                      </Field>
-                    )}
                   </>
+                )}
+                {(value.dockerfile ||
+                  (inspection &&
+                    !inspection.options?.some(
+                      (option) => option.kind === 'dockerfile',
+                    ))) && (
+                  <DockerfileHelper
+                    key={`${value.connection_id}:${value.repository}:${inspection?.framework}:${inspection?.manager}`}
+                    commitPath={`${base}/${value.connection_id}/dockerfile`}
+                    service={service}
+                    provider={selected?.provider}
+                    framework={inspection?.framework ?? null}
+                    manager={inspection?.manager ?? null}
+                    value={value}
+                    onChange={onChange}
+                    onCommitted={async (next) => {
+                      onChange(next)
+                      await detect(next, false)
+                    }}
+                  />
                 )}
               </div>
             )}

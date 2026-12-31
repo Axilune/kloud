@@ -1,6 +1,12 @@
 import { createSign } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
+import {
+  parseRemote,
+  remoteBranches,
+  remoteCommit,
+  remoteRepository,
+} from './git-remote.js'
 
 export const repositoryName = z
   .string()
@@ -11,6 +17,8 @@ export const providerSchema = z.enum([
   'github_app',
   'forgejo',
   'gitea',
+  // Plain Git over SSH or HTTPS, without a provider API or webhooks.
+  'git',
 ])
 export type Provider = z.infer<typeof providerSchema>
 export interface Credentials {
@@ -18,6 +26,7 @@ export interface Credentials {
   token?: string
   app_id?: string
   private_key?: string
+  known_hosts?: string
   installation_id?: number
 }
 export interface GitConnection {
@@ -35,15 +44,11 @@ export interface Repository {
   default_branch: string
   private: boolean
 }
-export interface SourceAuth {
-  token: string
-  url: string
-  username?: string
-}
 
 export function providerOrigin(provider: Provider, raw?: string) {
   if (provider === 'github' || provider === 'github_app')
     return 'https://github.com'
+  if (provider === 'git') return z.string().parse(raw)
   let url: URL
   try {
     url = new URL(raw ?? '')
@@ -76,7 +81,24 @@ export function providerOrigin(provider: Provider, raw?: string) {
     })
   return url.origin
 }
-export function repositoryFromUrl(raw: string, origin: string) {
+export function repositoryFromUrl(
+  raw: string,
+  origin: string,
+  provider?: Provider,
+) {
+  if (provider === 'git') {
+    const remote = parseRemote(raw)
+    if (remote.token)
+      throw new HTTPException(400, {
+        message:
+          'Add a new connection for an address that contains a token, so it is stored encrypted.',
+      })
+    if (remote.origin !== origin)
+      throw new HTTPException(400, {
+        message: `This connection is for ${origin}. Add another one for a different server.`,
+      })
+    return remote.repository
+  }
   let url: URL
   try {
     url = new URL(raw)
@@ -203,6 +225,7 @@ export async function accessToken(
   connection: GitConnection,
   credentials: Credentials,
 ) {
+  if (connection.provider === 'git') return ''
   if (connection.provider !== 'github_app') return credentials.token!
   const data = await providerRequest(
     connection,
@@ -227,6 +250,7 @@ export async function getRepository(
   token: string,
   name: string,
 ) {
+  if (connection.provider === 'git') return remoteRepository(connection, name)
   return canonicalRepository(
     await providerRequest(
       connection,
@@ -235,6 +259,58 @@ export async function getRepository(
     ),
     connection.origin,
   )
+}
+/** Current commit of a branch, or null when the name is not a branch. */
+export async function branchCommit(
+  connection: GitConnection,
+  token: string,
+  name: string,
+  branch: string,
+) {
+  if (connection.provider === 'git')
+    return (
+      (await remoteBranches(connection, name)).branches.find(
+        (item) => item.name === branch,
+      )?.commit ?? null
+    )
+  try {
+    const data = await providerRequest(
+      connection,
+      token,
+      `/repos/${repositoryName.parse(name)}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`,
+    )
+    return z
+      .string()
+      .regex(/^[a-f0-9]{40}$/)
+      .parse(data.commit?.sha ?? data.commit?.id)
+  } catch (error) {
+    if (error instanceof HTTPException && error.status === 404) return null
+    throw error
+  }
+}
+/** File paths at a commit. Very large repositories return only the top level. */
+export async function repositoryPaths(
+  connection: GitConnection,
+  token: string,
+  name: string,
+  ref: string,
+): Promise<string[]> {
+  const endpoint = `/repos/${repositoryName.parse(name)}/git/trees/${encodeURIComponent(ref)}`
+  const query = connection.provider.startsWith('github')
+    ? '?recursive=1'
+    : '?recursive=true&per_page=1000'
+  const data = await providerRequest(connection, token, endpoint + query).catch(
+    (error) => {
+      if (error instanceof HTTPException && error.status === 502)
+        return providerRequest(connection, token, endpoint)
+      throw error
+    },
+  )
+  return z
+    .array(z.object({ path: z.string(), type: z.string() }))
+    .parse(data.tree)
+    .filter((item) => item.type === 'blob')
+    .map((item) => item.path)
 }
 export async function repositoryFile(
   connection: GitConnection,
@@ -259,4 +335,44 @@ export async function repositoryFile(
     if (error instanceof HTTPException && error.status === 404) return null
     throw error
   }
+}
+/** Adds a file that does not exist yet, using the provider's own API. */
+export async function commitFile(
+  connection: GitConnection,
+  token: string,
+  name: string,
+  branch: string,
+  path: string,
+  content: string,
+) {
+  if (connection.provider === 'git')
+    return remoteCommit(connection, name, branch, path, content)
+  if ((await repositoryFile(connection, token, name, path, branch)) !== null)
+    throw new HTTPException(409, {
+      message: `${path} already exists on this branch.`,
+    })
+  const data = await providerRequest(
+    connection,
+    token,
+    `/repos/${repositoryName.parse(name)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`,
+    {
+      method: connection.provider.startsWith('github') ? 'PUT' : 'POST',
+      body: {
+        message: `Add ${path}`,
+        content: Buffer.from(content).toString('base64'),
+        branch,
+      },
+    },
+  ).catch((error) => {
+    if (
+      error instanceof HTTPException &&
+      [401, 403, 404, 422].includes(error.status)
+    )
+      throw new HTTPException(409, {
+        message:
+          'The repository refused the commit. The token needs write access to its contents, and the branch must accept direct pushes.',
+      })
+    throw error
+  })
+  return z.string().parse(data.commit?.sha)
 }

@@ -91,7 +91,8 @@ export function assertOverlap(spec: any, reviewed: boolean) {
 }
 export function candidateSpec(spec: any, candidate: string) {
   const next = structuredClone(spec)
-  next.Hostname = candidate
+  // Linux allows 64 characters. The end holds the unique release id.
+  next.Hostname = candidate.slice(-63).replace(/^[^a-zA-Z0-9]+/, '')
   next.Labels = { ...next.Labels, 'kloud.release': candidate }
   for (const endpoint of Object.values(
     next.NetworkingConfig?.EndpointsConfig ?? {},

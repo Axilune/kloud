@@ -1,10 +1,27 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, X } from 'lucide-react'
 import { Alert, AlertTitle, AlertDescription } from './ui/alert'
-import { Button, Input } from './ui/controls'
+import { Button, Input, Textarea } from './ui/controls'
 import { Field, FieldLabel } from './ui/field'
 import { usePolling } from '../components'
 import type { Organization } from '../api'
+
+/** One paste on a new Linux server. The file comes from this dashboard. */
+export function connectorSetup(apiUrl: string, token: string, origin: string) {
+  const reachable = (value: string) => {
+    const url = new URL(value)
+    // Inside the container, localhost is the container itself.
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+      url.hostname = 'host.docker.internal'
+    return url.href
+  }
+  return [
+    'mkdir -p kloud && cd kloud',
+    `curl -fsSL ${origin}/install/compose.connector.yaml -o compose.connector.yaml`,
+    `(umask 077; printf 'API_URL=%s\\nCONNECTOR_TOKEN=%s\\n' '${reachable(apiUrl)}' '${token}' > .env)`,
+    'docker compose -f compose.connector.yaml up -d',
+  ].join('\n')
+}
 
 export function ConnectorToken({
   token,
@@ -103,6 +120,27 @@ export function ConnectorToken({
             <Input value={organization.api_url} readOnly />
             <p>
               Set API_URL to this organization-specific address on your host.
+            </p>
+          </Field>
+        )}
+        {organization?.api_url && !rotated && (
+          <Field className="mt-3">
+            <FieldLabel>Run this on the new server</FieldLabel>
+            <Textarea
+              readOnly
+              rows={5}
+              spellCheck={false}
+              className="font-mono text-xs"
+              value={connectorSetup(
+                organization.api_url,
+                token,
+                location.origin,
+              )}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <p>
+              The server needs Linux with Docker Engine and Docker Compose
+              2.23.1 or newer. It appears here as soon as it connects.
             </p>
           </Field>
         )}

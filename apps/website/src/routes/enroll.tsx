@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { KeyRound, ArrowRight } from 'lucide-react'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { Button, Input } from '../components/ui/controls'
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/card'
@@ -16,9 +16,11 @@ import {
   type User,
 } from '../api'
 import { ErrorMessage, Icon } from '../components'
+import { rememberLoginUsername } from '../login-username'
 export const Route = createFileRoute('/enroll')({ component: Enroll })
 type Invitation = {
   email: string | null
+  username: string
   existing_account: boolean
   organization: { slug: string; name: string }
 }
@@ -132,6 +134,7 @@ function Enroll() {
         token: invitation,
         password: form.get('password'),
       })
+      if (details?.username) rememberLoginUsername(details.username)
       finish()
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Enrollment failed')
@@ -165,6 +168,12 @@ function Enroll() {
                   ? 'Your account now has access to this organization. Your password and security settings are unchanged.'
                   : 'Your password is registered. Sign in to access your organization.'}
               </p>
+              {!existing && details?.username && (
+                <p>
+                  Sign in with username <strong>{details.username}</strong> and
+                  the password you just created.
+                </p>
+              )}
               {existing ? (
                 <Button
                   variant="primary"
@@ -233,6 +242,20 @@ function Enroll() {
                 {details?.organization.name ?? currentOrganization()}.
               </p>
               <Form onSubmit={(event) => void submit(event)}>
+                {details?.username && (
+                  <Field>
+                    <FieldLabel>Username</FieldLabel>
+                    <Input
+                      name="username"
+                      autoComplete="username"
+                      value={details.username}
+                      readOnly
+                    />
+                    <FieldDescription>
+                      Use this username to sign in after setting your password.
+                    </FieldDescription>
+                  </Field>
+                )}
                 <Field>
                   <FieldLabel>Password</FieldLabel>
                   <Input

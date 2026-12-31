@@ -11,12 +11,13 @@ import {
 } from '@kloud/protocol/environment'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { randomUUID, createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   platformConfigSchema,
   runtimeRequestSchema,
   domainSchema,
+  type PlatformConfig,
 } from '@kloud/protocol/platform'
 import { pool, transaction } from './db.js'
 import { requireUser, currentUser, type Env, type User } from './auth.js'
@@ -29,8 +30,20 @@ import { seal, unseal, redact } from './platform-secrets.js'
 import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
-import { registerRolloutRoutes } from './rollout-api.js'
-import { resolveGitSource } from './git-connections.js'
+import { proxyRoutes } from './tunnels.js'
+import { registerRolloutRoutes, routesDigest } from './rollout-api.js'
+import { reserveRoutePort } from './mesh.js'
+import { latestCommit, resolveGitSource } from './git-connections.js'
+import { requireSiteRelease, siteBlob } from './sites.js'
+
+// These sources need a connector release that advertises static-v1.
+const needsNewConnector = (source: PlatformConfig['source']) =>
+  source.type === 'static' ||
+  (source.type === 'github' &&
+    (source.config.kind === 'static' ||
+      !!source.config.dockerfile ||
+      !!source.config.provider_url?.startsWith('ssh:') ||
+      source.config.repository.split('/').length > 2))
 
 async function requireSingleQueuedHost(
   db: Pick<import('pg').PoolClient, 'query'>,
@@ -67,7 +80,7 @@ platform.get('/projects/:project/hosts', async (c) => {
   return c.json(
     (
       await pool.query(
-        'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses FROM connectors WHERE NOT revoked ORDER BY name',
+        'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh FROM connectors WHERE NOT revoked ORDER BY name',
       )
     ).rows,
   )
@@ -199,6 +212,21 @@ platform.put(`${base}/configuration`, async (c) => {
       throw new HTTPException(409, {
         message: 'Choose a host with deployment support enabled',
       })
+    if (
+      needsNewConnector(body.config.source) &&
+      !connector.capabilities.includes('static-v1')
+    )
+      throw new HTTPException(409, {
+        message:
+          'Update the connector on this host before deploying this source.',
+      })
+    if (body.config.source.type === 'static')
+      await requireSiteRelease(
+        db,
+        c.req.param('project'),
+        c.req.param('service'),
+        body.config.source.release,
+      )
     const service = (
       await db.query(
         'SELECT type FROM services WHERE project_slug=$1 AND slug=$2',
@@ -209,10 +237,28 @@ platform.put(`${base}/configuration`, async (c) => {
       body.config.source.type === 'compose' ||
       (body.config.source.type === 'github' &&
         body.config.source.config.kind === 'compose')
-    if ((service.type === 'compose') !== compose)
-      throw new HTTPException(400, {
-        message: 'Source must match the service type',
-      })
+    if ((service.type === 'compose') !== compose) {
+      // A new Git service learns what its repository contains during setup.
+      // Its type is fixed once anything was deployed.
+      const existing = await db.query(
+        `SELECT 1 FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2
+          UNION ALL SELECT 1 FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id WHERE d.project=$1 AND d.application=$2
+          UNION ALL SELECT 1 FROM site_files WHERE project=$1 AND service=$2 LIMIT 1`,
+        [c.req.param('project'), c.req.param('service')],
+      )
+      if (existing.rowCount || body.config.source.type !== 'github')
+        throw new HTTPException(400, {
+          message: 'Source must match the service type',
+        })
+      await db.query(
+        'UPDATE services SET type=$3 WHERE project_slug=$1 AND slug=$2',
+        [
+          c.req.param('project'),
+          c.req.param('service'),
+          compose ? 'compose' : 'application',
+        ],
+      )
+    }
     if (body.previous) {
       const old = (
         await db.query(
@@ -290,7 +336,9 @@ platform.put(`${base}/configuration`, async (c) => {
           ? body.config.source.image
           : body.config.source.type === 'compose'
             ? 'Pasted Compose'
-            : body.config.source.config.repository,
+            : body.config.source.type === 'static'
+              ? 'Uploaded site'
+              : body.config.source.config.repository,
         body.config.connector_id,
       ],
     )
@@ -551,10 +599,21 @@ platform.post(`${base}/deploy`, async (c) => {
         c.req.param('service'),
         config.source.config,
       )
-    if (config.source.type === 'github' && !body.commit && !body.rollback)
-      throw new HTTPException(400, {
-        message: 'Enter a full commit SHA for Git deployments',
+    if (
+      needsNewConnector(config.source) &&
+      !activeHost.capabilities.includes('static-v1')
+    )
+      throw new HTTPException(409, {
+        message:
+          'Update the connector on this host before deploying this source.',
       })
+    if (config.source.type === 'static' && !body.rollback)
+      await requireSiteRelease(
+        db,
+        c.req.param('project'),
+        c.req.param('service'),
+        config.source.release,
+      )
     if (body.rollback) {
       const old = (
         await db.query(
@@ -605,6 +664,17 @@ platform.post(`${base}/deploy`, async (c) => {
         [c.req.param('project'), c.req.param('service')],
       )
     }
+    const commit =
+      body.commit ??
+      (config.source.type === 'github' && !body.rollback
+        ? await latestCommit(db, c.req.param('project'), config.source.config)
+        : null)
+    if (config.source.type === 'github' && !commit && !body.rollback)
+      throw new HTTPException(400, {
+        message: config.source.config.connection_id
+          ? `The branch ${config.source.config.branch} no longer exists. Choose another branch or enter a commit.`
+          : 'Enter a full commit SHA for Git deployments',
+      })
     const run = randomUUID()
     const artifacts = body.rollback
       ? (
@@ -621,7 +691,7 @@ platform.post(`${base}/deploy`, async (c) => {
         config.connector_id,
         body.request_key,
         artifacts,
-        body.commit ?? null,
+        commit,
         actor.id,
       ],
     )
@@ -845,7 +915,7 @@ platform.get(`${base}/domains`, async (c) => {
   return c.json(
     (
       await pool.query(
-        "SELECT d.*,s.desired,s.applied,s.error,s.certificates FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'",
+        "SELECT d.*,s.desired,s.applied,COALESCE(s.error,n.status->>'error',n.status->'services'->>(d.id::text)) AS error,s.certificates FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'",
         [c.req.param('project'), c.req.param('service')],
       )
     ).rows,
@@ -853,9 +923,16 @@ platform.get(`${base}/domains`, async (c) => {
 })
 platform.post(`${base}/domains`, async (c) => {
   const body = z
-    .object({ connector_id: uuid, config: domainSchema })
+    .object({
+      connector_id: uuid,
+      // The server running the container, when another one receives visitors.
+      target_connector: uuid.optional(),
+      config: domainSchema,
+    })
     .strict()
     .parse(await c.req.json())
+  const runsOn = body.target_connector ?? body.connector_id
+  const remote = runsOn !== body.connector_id
   await permissionTransaction(c.get('user'), async (db, actor) => {
     await demandService(
       actor,
@@ -873,6 +950,24 @@ platform.post(`${base}/domains`, async (c) => {
     if (!host?.capabilities.includes('proxy'))
       throw new HTTPException(409, {
         message: 'Managed NGINX is not enabled on this host',
+      })
+    // The same connector release added static sites and automatic networks.
+    if (!body.config.network && !host.capabilities.includes('static-v1'))
+      throw new HTTPException(400, {
+        message:
+          'Enter the Docker network, or update the connector on this host.',
+      })
+    // Shared with tunnels, so a hostname cannot be claimed twice at once.
+    await db.query('SELECT pg_advisory_xact_lock(842196)')
+    if (
+      (
+        await db.query("SELECT 1 FROM tunnels WHERE entry->>'hostname'=$1", [
+          body.config.hostname,
+        ])
+      ).rowCount
+    )
+      throw new HTTPException(409, {
+        message: 'A tunnel already uses this domain',
       })
     const peers = (
       await db.query(
@@ -897,7 +992,7 @@ platform.post(`${base}/domains`, async (c) => {
         [
           c.req.param('project'),
           c.req.param('service'),
-          body.connector_id,
+          runsOn,
           body.config.container,
         ],
       )
@@ -906,14 +1001,19 @@ platform.post(`${base}/domains`, async (c) => {
       throw new HTTPException(400, {
         message: 'Choose a running container assigned to this service',
       })
+    const meshPort = remote
+      ? await reserveRoutePort(db, body.connector_id, runsOn)
+      : null
     await db.query(
-      'INSERT INTO service_domains(id,project,service,connector_id,config) VALUES($1,$2,$3,$4,$5)',
+      'INSERT INTO service_domains(id,project,service,connector_id,config,target_connector,mesh_port) VALUES($1,$2,$3,$4,$5,$6,$7)',
       [
         randomUUID(),
         c.req.param('project'),
         c.req.param('service'),
         body.connector_id,
         body.config,
+        remote ? runsOn : null,
+        meshPort,
       ],
     )
   })
@@ -1091,6 +1191,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
     const { encrypted_config, encrypted_dispatch_secrets, ...rest } = row
     const desired = unseal(encrypted_config)
     let source_auth
+    let site
     try {
       const actor = (
         await db.query(
@@ -1119,6 +1220,13 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
               desired.source.config,
             )
           : undefined
+      if (desired.source.type === 'static' && !row.artifacts)
+        site = await requireSiteRelease(
+          db,
+          row.project,
+          row.service,
+          desired.source.release,
+        )
       desired.build_inputs = await resolveRegistryInputs(
         db,
         row.project,
@@ -1127,8 +1235,13 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       )
     } catch {
       await db.query(
-        "UPDATE service_runs SET status='failed',finished=now(),log='Source connection authorization is no longer available; select an authorized connection before deploying again' WHERE id=$1",
-        [row.id],
+        "UPDATE service_runs SET status='failed',finished=now(),log=$2 WHERE id=$1",
+        [
+          row.id,
+          desired.source.type === 'static'
+            ? 'The uploaded files or deployment permission are no longer available. Publish the site again.'
+            : 'Source connection authorization is no longer available; select an authorized connection before deploying again',
+        ],
       )
       return null
     }
@@ -1146,11 +1259,34 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       ...rest,
       config: desired,
       source_auth,
+      site,
       serving: release?.serving,
       compose_state: release?.compose_state,
     }
   })
   return c.json({ job })
+})
+platformWorker.get('/connectors/platform/:id/site/:sha256', async (c) => {
+  const row = (
+    await pool.query(
+      "SELECT v.project,v.service,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE r.id=$1 AND r.connector_id=$2 AND r.status='running'",
+      [uuid.parse(c.req.param('id')), c.get('connector')],
+    )
+  ).rows[0]
+  const source = row ? unseal(row.encrypted_config).source : null
+  if (source?.type !== 'static') throw new HTTPException(404)
+  const content = await siteBlob(
+    row.project,
+    row.service,
+    source.release,
+    z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .parse(c.req.param('sha256')),
+  )
+  return c.body(new Uint8Array(content), 200, {
+    'Content-Type': 'application/octet-stream',
+  })
 })
 platformWorker.post('/connectors/platform/:id/result', async (c) => {
   const result = z
@@ -1205,15 +1341,8 @@ platformWorker.post('/connectors/platform/proxy', async (c) => {
     })
     .strict()
     .parse(await c.req.json())
-  const routes = (
-    await pool.query(
-      'SELECT project,service,config FROM service_domains WHERE connector_id=$1 ORDER BY id',
-      [connector],
-    )
-  ).rows
-  const desired = createHash('sha256')
-    .update(JSON.stringify(routes))
-    .digest('hex')
+  const routes = await proxyRoutes(pool, connector)
+  const desired = routesDigest(routes)
   await pool.query(
     'INSERT INTO proxy_status(connector_id,desired,applied,error,certificates) VALUES($1,$2,$3,$4,$5) ON CONFLICT(connector_id) DO UPDATE SET desired=$2,applied=$3,error=$4,certificates=$5,updated=now()',
     [

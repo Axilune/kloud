@@ -10,12 +10,18 @@ import { resolve, join } from 'node:path'
 import { createHash, X509Certificate } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { domainSchema, type Domain } from '@kloud/protocol/platform'
+import { meshName } from '@kloud/protocol/mesh'
 import type { ConnectorConfig } from './config.js'
 import { engine, dockerHost, runCommand } from './deployment-process.js'
 import { platformPost } from './platform.js'
 
 export function renderNginx(
-  routes: { config: Domain; address: string; certificate: boolean }[],
+  routes: {
+    config: Domain
+    address: string
+    certificate: boolean
+    external?: boolean
+  }[],
   revision: string,
 ) {
   if (!/^[a-f0-9]{64}$/.test(revision))
@@ -36,8 +42,8 @@ export function renderNginx(
       const tls = targets.every((t) => t.certificate)
       const locations = targets
         .map(
-          ({ config, address }) =>
-            `location ${config.path} { proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s; }`,
+          ({ config, address, external }) =>
+            `location ${config.path} { proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s;${external ? ' proxy_send_timeout 3600s; proxy_buffering off; proxy_request_buffering off; client_max_body_size 0;' : ''} }`,
         )
         .join('\n')
       const http =
@@ -67,6 +73,8 @@ export async function proxyWorker(
     error: string | null = null,
     activeHash = '',
     renewal = 0
+  const retry = new Map<string, number>(),
+    failing = new Set<string>()
   const run = async (args: string[]) => {
     let output = ''
     try {
@@ -217,27 +225,39 @@ export async function proxyWorker(
         config: Domain
         address: string
         certificate: boolean
+        external?: boolean
       }[] = []
       const nextCertificates: typeof certificates = {}
       const networks = new Set<string>()
       for (const route of state.routes) {
         const domain = domainSchema.parse(route.config)
+        // The container runs on another server. Its private network container
+        // checks ownership there; this one only hands over the traffic.
+        const remote = typeof route.mesh_port === 'number'
         const target = await engine(
           config.dockerSocket,
           'GET',
-          `/containers/${encodeURIComponent(domain.container)}/json`,
+          `/containers/${encodeURIComponent(remote ? meshName : domain.container)}/json`,
         )
         if (
-          target.Config.Labels?.['kloud.project'] !== route.project ||
-          target.Config.Labels?.['kloud.application'] !== route.service ||
-          target.Config.Labels?.['kloud.internal'] === 'true'
+          remote
+            ? target.Config.Labels?.['kloud.mesh'] !== 'true'
+            : target.Config.Labels?.['kloud.project'] !== route.project ||
+              target.Config.Labels?.['kloud.application'] !== route.service ||
+              target.Config.Labels?.['kloud.internal'] === 'true'
         )
           throw new Error('Route target is not owned by its service')
-        const address =
-          target.NetworkSettings.Networks?.[domain.network]?.IPAddress
+        const attached = target.NetworkSettings.Networks ?? {}
+        const network = remote
+          ? meshName
+          : (domain.network ??
+            Object.keys(attached)
+              .sort()
+              .find((key) => attached[key].IPAddress))
+        const address = network && attached[network]?.IPAddress
         if (!address)
           throw new Error('Route network is not attached to its container')
-        networks.add(domain.network)
+        networks.add(network)
         let certificate = false
         if (domain.https)
           try {
@@ -258,7 +278,12 @@ export async function proxyWorker(
           } catch {}
         if (domain.https)
           nextCertificates[domain.hostname] = certificate ? 'ready' : 'pending'
-        targets.push({ config: domain, address, certificate })
+        targets.push({
+          config: remote ? { ...domain, port: route.mesh_port } : domain,
+          address,
+          certificate,
+          ...(route.external ? { external: true } : {}),
+        })
       }
       certificates = nextCertificates
       const hash = createHash('sha256')
@@ -277,7 +302,8 @@ export async function proxyWorker(
           ))
             throw e
         }
-        if (!exists) {
+        // Ports 80 and 443 stay free on hosts that have no domains.
+        if (!exists && targets.length) {
           const containers = await engine(
             config.dockerSocket,
             'GET',
@@ -307,11 +333,17 @@ export async function proxyWorker(
               { Container: name },
             )
         }
-        await activate(renderNginx(targets, hash))
+        if (exists || targets.length) await activate(renderNginx(targets, hash))
         activeHash = hash
       }
       for (const target of targets)
-        if (target.config.https && !target.certificate) {
+        if (
+          target.config.https &&
+          !target.certificate &&
+          // Let's Encrypt blocks names that fail too often.
+          (retry.get(target.config.hostname) ?? 0) < Date.now()
+        ) {
+          retry.set(target.config.hostname, Date.now() + 15 * 60 * 1000)
           try {
             await run([
               'run',
@@ -334,10 +366,16 @@ export async function proxyWorker(
               target.config.hostname,
             ])
             activeHash = ''
+            retry.delete(target.config.hostname)
+            failing.delete(target.config.hostname)
           } catch {
-            certificates[target.config.hostname] = 'error'
+            failing.add(target.config.hostname)
           }
         }
+      for (const hostname of failing)
+        if (certificates[hostname] === 'pending')
+          certificates[hostname] = 'error'
+        else failing.delete(hostname)
       if (
         Date.now() - renewal > 12 * 60 * 60 * 1000 &&
         targets.some((t) => t.certificate)

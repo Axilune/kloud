@@ -117,4 +117,13 @@ export async function migrateGit(db: PoolClient) {
       INSERT INTO migrations(version) VALUES(30);
     `)
   }
+  if (
+    !(await db.query('SELECT version FROM migrations WHERE version=35'))
+      .rowCount
+  )
+    await db.query(`
+      ALTER TABLE git_connections DROP CONSTRAINT git_connections_provider_check;
+      ALTER TABLE git_connections ADD CONSTRAINT git_connections_provider_check CHECK(provider IN ('github','github_app','forgejo','gitea','git'));
+      INSERT INTO migrations(version) VALUES(35);
+    `)
 }

@@ -203,11 +203,18 @@ export function attachConnectors(server: Server) {
                     'host-terminal',
                     'postgres',
                     'forwarding',
+                    'static-v1',
+                    'mesh-v1',
                   ]
+                  // Connectors update on their own schedule, so a newer one may
+                  // offer features this API does not know. Ignore only those.
                   if (
                     !Array.isArray(message.capabilities) ||
+                    message.capabilities.length > 50 ||
                     message.capabilities.some(
-                      (v: unknown) => !allowed.includes(String(v)),
+                      (v: unknown) =>
+                        typeof v !== 'string' ||
+                        !/^[a-z][a-z0-9-]{0,49}$/.test(v),
                     )
                   ) {
                     ws.close(1008)
@@ -216,7 +223,13 @@ export function attachConnectors(server: Server) {
                   void pool
                     .query(
                       'UPDATE connectors SET capabilities=$2 WHERE id=$1 AND token=$3 AND NOT revoked RETURNING auto_update',
-                      [connector.id, message.capabilities, digest(value!)],
+                      [
+                        connector.id,
+                        message.capabilities.filter((v: string) =>
+                          allowed.includes(v),
+                        ),
+                        digest(value!),
+                      ],
                     )
                     .then((result) => {
                       const enabled = result.rows[0]?.auto_update

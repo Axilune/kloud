@@ -210,7 +210,9 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
                         {connection.identity.account || connection.origin} ·{' '}
                         {connection.provider === 'github_app'
                           ? 'GitHub App'
-                          : connection.provider}
+                          : connection.provider === 'git'
+                            ? 'SSH key or address'
+                            : connection.provider}
                       </p>
                     </TableCell>
                     <TableCell>

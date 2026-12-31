@@ -1,9 +1,12 @@
 import { migrateConnectorUpdates } from './migrations-connector-updates.js'
 import { migrateForwarding } from './forwarding.js'
+import { migrateMesh } from './mesh.js'
+import { migrateTunnels } from './tunnels.js'
 import { migrateRecovery } from './migrations-recovery.js'
 import { migrateGit } from './migrations-git.js'
 import { migrateGithubCallbacks } from './migrations-github-callbacks.js'
 import { migrateRollouts } from './migrations-rollouts.js'
+import { migrateSites } from './sites.js'
 import { pool, transaction } from './db.js'
 import { rpID } from './security.js'
 import type { PoolClient } from 'pg'
@@ -312,6 +315,16 @@ export async function migrateDatabase(db: PoolClient) {
         INSERT INTO migrations(version) VALUES(27);
       `)
   }
+  await migrateSites(db)
+  await migrateMesh(db)
+  await migrateTunnels(db)
+  if (
+    !(await db.query('SELECT version FROM migrations WHERE version=37'))
+      .rowCount
+  )
+    await db.query(
+      'ALTER TABLE dns_zones ADD COLUMN account_id text; INSERT INTO migrations(version) VALUES(37)',
+    )
 }
 export async function migrate() {
   await transaction(migrateDatabase)

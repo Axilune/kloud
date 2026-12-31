@@ -1,10 +1,10 @@
 import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
 import { RepositoryOnboarding } from './repository-onboarding'
 import { BuildInputsFields } from './build-inputs-fields'
-import { defaultDeploymentPolicy } from './deployment-policy-fields'
+import { newServicePolicy } from './deployment-policy-fields'
 import type { ServerAddresses } from './server-addresses'
 import { EnvironmentEditor } from './environment-editor'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, useState, type ReactNode } from 'react'
 import type { PlatformConfig, RuntimeConfig } from '@kloud/protocol/platform'
 import {
   Button,
@@ -21,6 +21,7 @@ export interface Host extends ServerAddresses {
   name: string
   capabilities: string[]
   seen: string | null
+  mesh?: boolean
 }
 export const emptyRuntime: RuntimeConfig = {
   environment: {},
@@ -32,10 +33,34 @@ export const emptyRuntime: RuntimeConfig = {
 export function newConfig(): PlatformConfig {
   return {
     connector_id: '',
-    deployment: defaultDeploymentPolicy(),
+    deployment: newServicePolicy(),
     source: { type: 'image', image: '' },
     runtime: { ...emptyRuntime },
   }
+}
+export function newGitSource(
+  connector_id = '',
+): Extract<PlatformConfig['source'], { type: 'github' }> {
+  return {
+    type: 'github',
+    config: {
+      connector_id,
+      container_name: 'managed',
+      repository: '',
+      branch: 'main',
+      kind: 'dockerfile',
+      build_file: 'Dockerfile',
+      context: '.',
+      service: 'app',
+      enabled: true,
+      managed: true,
+    },
+  }
+}
+const defaultFiles = {
+  dockerfile: 'Dockerfile',
+  compose: 'compose.yaml',
+  static: 'Dockerfile',
 }
 export function SourceFields({
   config,
@@ -52,6 +77,7 @@ export function SourceFields({
   service?: string
   mode?: 'create'
 }) {
+  const [provider, setProvider] = useState<string>()
   const source = config.source
   return (
     <div className="flex flex-col gap-4">
@@ -61,13 +87,7 @@ export function SourceFields({
           <Field>
             <FieldLabel>Deployment source</FieldLabel>
             <NativeSelect
-              value={
-                source.type === 'github'
-                  ? source.config.kind === 'compose'
-                    ? 'git-compose'
-                    : 'dockerfile'
-                  : source.type
-              }
+              value={source.type}
               onChange={(e) => {
                 const value = e.target.value
                 onChange({
@@ -77,45 +97,20 @@ export function SourceFields({
                       ? { type: 'image', image: '' }
                       : value === 'compose'
                         ? { type: 'compose', content: '' }
-                        : {
-                            type: 'github',
-                            config: {
-                              connector_id: config.connector_id,
-                              container_name: 'managed',
-                              repository: '',
-                              branch: 'main',
-                              kind:
-                                value === 'dockerfile'
-                                  ? 'dockerfile'
-                                  : 'compose',
-                              build_file:
-                                value === 'dockerfile'
-                                  ? 'Dockerfile'
-                                  : 'compose.yaml',
-                              context: '.',
-                              service: 'app',
-                              enabled: true,
-                              managed: true,
-                            },
-                          },
+                        : newGitSource(config.connector_id),
                 })
               }}
             >
+              <option value="github">Git repository</option>
               <option value="image" disabled={serviceType === 'compose'}>
                 Registry image
-              </option>
-              <option value="dockerfile" disabled={serviceType === 'compose'}>
-                GitHub Dockerfile
-              </option>
-              <option
-                value="git-compose"
-                disabled={serviceType === 'application'}
-              >
-                GitHub Compose
               </option>
               <option value="compose" disabled={serviceType === 'application'}>
                 Pasted Compose
               </option>
+              {source.type === 'static' && (
+                <option value="static">Uploaded files</option>
+              )}
             </NativeSelect>
           </Field>
         </>
@@ -232,7 +227,7 @@ export function SourceFields({
               {' '}
               <span className="text-xs text-muted-foreground">
                 Compose owns environment, ports, volumes, networks, and health
-                checks. Use images here; use GitHub Compose for builds.
+                checks. Use images here; use a Git repository for builds.
               </span>
             </>
           )}
@@ -242,6 +237,7 @@ export function SourceFields({
         <>
           {project && service ? (
             <RepositoryOnboarding
+              onProvider={setProvider}
               project={project}
               service={service}
               value={source.config}
@@ -268,37 +264,65 @@ export function SourceFields({
               />
             </Field>
           )}
-          <Field orientation="horizontal" className="flex items-center gap-2">
-            <Checkbox
-              checked={source.config.enabled}
-              onCheckedChange={(v) =>
-                onChange({
-                  ...config,
-                  source: {
-                    ...source,
-                    config: { ...source.config, enabled: v === true },
-                  },
-                })
-              }
-            />
-            <FieldLabel>
-              Automatically deploy signed pushes after setup is completed
-            </FieldLabel>
-          </Field>
+          {provider !== 'git' && (
+            <Field orientation="horizontal" className="flex items-center gap-2">
+              <Checkbox
+                checked={source.config.enabled}
+                onCheckedChange={(v) =>
+                  onChange({
+                    ...config,
+                    source: {
+                      ...source,
+                      config: { ...source.config, enabled: v === true },
+                    },
+                  })
+                }
+              />
+              <FieldLabel>
+                Automatically deploy signed pushes after setup is completed
+              </FieldLabel>
+            </Field>
+          )}
           <CreationSettings
             compact={mode === 'create'}
             title="Build settings"
             count={
               Number(source.config.branch !== 'main') +
               Number(
-                source.config.build_file !==
-                  (source.config.kind === 'dockerfile'
-                    ? 'Dockerfile'
-                    : 'compose.yaml'),
+                source.config.build_file !== defaultFiles[source.config.kind],
               ) +
               Number(source.config.context !== '.')
             }
           >
+            <Field>
+              <FieldLabel>Deploy as</FieldLabel>
+              <NativeSelect
+                value={source.config.kind}
+                onChange={(e) => {
+                  const kind = e.target.value as typeof source.config.kind
+                  onChange({
+                    ...config,
+                    source: {
+                      ...source,
+                      config: {
+                        ...source.config,
+                        kind,
+                        build_file: defaultFiles[kind],
+                        static: kind === 'static' ? { spa: false } : undefined,
+                        build_arguments:
+                          kind === 'compose'
+                            ? undefined
+                            : source.config.build_arguments,
+                      },
+                    },
+                  })
+                }}
+              >
+                <option value="dockerfile">Dockerfile</option>
+                <option value="compose">Docker Compose</option>
+                <option value="static">Static site</option>
+              </NativeSelect>
+            </Field>
             {(!project || !service || !source.config.connection_id) && (
               <Field>
                 <FieldLabel>Branch</FieldLabel>
@@ -335,30 +359,94 @@ export function SourceFields({
                 }
               />
               <span className="text-xs text-muted-foreground">
-                The app directory is separate from its Dockerfile and build
-                context. Workspace apps may need a repository-root context.
+                {source.config.kind === 'static'
+                  ? 'The build command runs in this folder.'
+                  : 'The app directory is separate from its Dockerfile and build context. Workspace apps may need a repository-root context.'}
               </span>
             </Field>
+            {source.config.kind === 'static' && (
+              <>
+                <Field>
+                  <FieldLabel>Build command (optional)</FieldLabel>
+                  <Input
+                    data-config-path="source.config.static.build_command"
+                    placeholder="npm ci && npm run build"
+                    value={source.config.static?.build_command ?? ''}
+                    onChange={(e) =>
+                      onChange({
+                        ...config,
+                        source: {
+                          ...source,
+                          config: {
+                            ...source.config,
+                            static: {
+                              spa: source.config.static?.spa ?? false,
+                              build_command: e.target.value || undefined,
+                            },
+                          },
+                        },
+                      })
+                    }
+                  />
+                  <span className="text-xs text-muted-foreground">
+                    Leave empty when the repository already contains the
+                    finished HTML files.
+                  </span>
+                </Field>
+                <Field orientation="horizontal">
+                  <Checkbox
+                    checked={source.config.static?.spa ?? false}
+                    onCheckedChange={(value) =>
+                      onChange({
+                        ...config,
+                        source: {
+                          ...source,
+                          config: {
+                            ...source.config,
+                            static: {
+                              ...source.config.static,
+                              spa: value === true,
+                            },
+                          },
+                        },
+                      })
+                    }
+                  />
+                  <FieldLabel>
+                    Single-page app: serve index.html for unknown paths
+                  </FieldLabel>
+                </Field>
+              </>
+            )}
+            {source.config.kind !== 'static' && (
+              <Field>
+                <FieldLabel>Build file</FieldLabel>
+                <Input
+                  data-config-path="source.config.build_file"
+                  data-source-input
+                  required
+                  value={source.config.build_file}
+                  onChange={(e) =>
+                    onChange({
+                      ...config,
+                      source: {
+                        ...source,
+                        config: {
+                          ...source.config,
+                          build_file: e.target.value,
+                        },
+                      },
+                    })
+                  }
+                />
+              </Field>
+            )}
             <Field>
-              <FieldLabel>Build file</FieldLabel>
-              <Input
-                data-config-path="source.config.build_file"
-                data-source-input
-                required
-                value={source.config.build_file}
-                onChange={(e) =>
-                  onChange({
-                    ...config,
-                    source: {
-                      ...source,
-                      config: { ...source.config, build_file: e.target.value },
-                    },
-                  })
-                }
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Build context (repository-relative)</FieldLabel>
+              <FieldLabel>
+                {source.config.kind === 'static'
+                  ? 'Folder to publish (repository-relative)'
+                  : 'Build context (repository-relative)'}
+              </FieldLabel>
               <Input
                 data-config-path="source.config.context"
                 data-source-input
@@ -375,7 +463,7 @@ export function SourceFields({
                 }
               />
             </Field>
-            {source.config.kind === 'dockerfile' && (
+            {source.config.kind !== 'compose' && (
               <Field>
                 <FieldLabel>Public build arguments (JSON object)</FieldLabel>
                 <Textarea
@@ -417,21 +505,29 @@ export function SourceFields({
                   }}
                 />
                 <span className="text-xs text-muted-foreground">
-                  Public values such as NEXT_PUBLIC_* and VITE_*. The committed
-                  Dockerfile must declare ARG. Never enter credentials here;
-                  these values can appear in image history and browser bundles.
+                  Public values such as NEXT_PUBLIC_* and VITE_*. A committed
+                  Dockerfile must declare ARG for each. Never enter credentials
+                  here; these values can appear in image history and browser
+                  bundles.
                 </span>
               </Field>
             )}
           </CreationSettings>
         </>
       )}
-      <BuildInputsFields
-        project={project}
-        service={service}
-        value={config.build_inputs}
-        onChange={(build_inputs) => onChange({ ...config, build_inputs })}
-      />
+      {source.type === 'static' && (
+        <p className="text-sm text-muted-foreground">
+          This service publishes uploaded files. Manage them in the Files tab.
+        </p>
+      )}
+      {source.type !== 'static' && (
+        <BuildInputsFields
+          project={project}
+          service={service}
+          value={config.build_inputs}
+          onChange={(build_inputs) => onChange({ ...config, build_inputs })}
+        />
+      )}
     </div>
   )
 }

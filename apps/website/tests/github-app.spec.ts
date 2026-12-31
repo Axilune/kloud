@@ -109,6 +109,16 @@ test('GitHub App creation returns to service setup for repository and branch sel
         ],
         next_page: null,
       }
+    else if (path.endsWith('/inspect'))
+      json = {
+        evidence: [],
+        warnings: [],
+        dockerfile: null,
+        committed: true,
+        message: 'ok',
+        options: [],
+        commit: 'a'.repeat(40),
+      }
     return route.fulfill({ json })
   })
   await page.goto('/projects/demo/applications/web?setup=repository')

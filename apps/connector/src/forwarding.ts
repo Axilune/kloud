@@ -11,8 +11,12 @@ import { engine } from './deployment-process.js'
 import type { ConnectorConfig } from './config.js'
 
 export async function startListener(
-  config: ListenerConfig,
+  config: Pick<
+    ListenerConfig,
+    'protocol' | 'bind_address' | 'port' | 'target_port' | 'sources'
+  >,
   address: string,
+  options: { proxyProtocol?: boolean } = {},
 ): Promise<{ close: () => void }> {
   const clients = new Set<net.Socket>()
   if (config.protocol === 'tcp') {
@@ -26,6 +30,11 @@ export async function startListener(
         return
       }
       clients.add(client)
+      client.setNoDelay(true)
+      client.setKeepAlive(true, 60000)
+      const header = options.proxyProtocol
+        ? `PROXY ${client.remoteFamily === 'IPv6' ? 'TCP6' : 'TCP4'} ${client.remoteAddress} ${client.localAddress} ${client.remotePort} ${client.localPort}\r\n`
+        : ''
       const upstream = net.createConnection({
         host: address,
         port: config.target_port,
@@ -46,6 +55,9 @@ export async function startListener(
       })
       upstream.on('connect', () => {
         upstream.setTimeout(0)
+        upstream.setNoDelay(true)
+        upstream.setKeepAlive(true, 60000)
+        if (header) upstream.write(header)
         client.pipe(upstream)
         upstream.pipe(client)
       })

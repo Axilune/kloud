@@ -52,6 +52,7 @@ export interface PlatformConfig {
         registry?: { server: string; username: string; password: string }
       }
     | { type: 'compose'; content: string }
+    | { type: 'static'; release: string; spa: boolean }
   runtime: RuntimeConfig
 }
 export interface Domain {
@@ -59,7 +60,7 @@ export interface Domain {
   path: string
   port: number
   container: string
-  network: string
+  network?: string
   https: boolean
   redirect: boolean
 }

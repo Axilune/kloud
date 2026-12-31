@@ -238,7 +238,7 @@ deploymentHooks.post('/connectors/deployments/claim', async (c) => {
           row.application,
           row.config,
         )
-        if (source_auth)
+        if (source_auth?.token)
           await db.query(
             'UPDATE deployment_builds SET encrypted_dispatch_secrets=$2 WHERE id=$1',
             [

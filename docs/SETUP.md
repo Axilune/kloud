@@ -1,5 +1,8 @@
 # Kloud setup
 
+For a new server, follow [installation](INSTALL.md) instead. This page covers building
+from source, upgrading older installations and development.
+
 ## Upgrading an existing installation
 
 The Kloud rename changes package scopes to `@kloud/*`, Docker labels to

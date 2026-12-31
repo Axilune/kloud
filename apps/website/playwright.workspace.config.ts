@@ -3,9 +3,14 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './tests',
   testMatch: [
+    'enroll-login.spec.ts',
     'github-app-errors.spec.ts',
     'git-connections-admin.spec.ts',
     'github-app.spec.ts',
+    'service-create.spec.ts',
+    'static-and-git-setup.spec.ts',
+    'git-address-and-mesh.spec.ts',
+    'cloudflare-connect.spec.ts',
     'connector-workspace.spec.ts',
     'project-picker.spec.ts',
     'layout.spec.ts',

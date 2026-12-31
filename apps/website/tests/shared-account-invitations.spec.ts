@@ -48,6 +48,7 @@ async function fixtures(
                   : path === '/auth/invitation'
                     ? {
                         email: options.invitedEmail ?? owner.email,
+                        username: owner.username,
                         existing_account: options.existing ?? true,
                         organization: {
                           slug: 'default',
@@ -105,6 +106,35 @@ test('organization administrators invite an email without creating another passw
     calls.find((call) => call.path === '/admin/users' && call.method === 'POST')
       ?.body,
   ).not.toHaveProperty('password')
+})
+
+test('enrollment shows the assigned username before and after setting a password', async ({
+  page,
+}) => {
+  const calls = await fixtures(page, { signedIn: false, existing: false })
+  await page.goto('/enroll#new-account-token')
+  const username = page.getByLabel('Username', { exact: true })
+  await expect(username).toHaveValue(owner.username)
+  await expect(username).toHaveAttribute('readonly', '')
+  await page
+    .getByLabel('Password', { exact: true })
+    .fill('a secure new password')
+  await page
+    .getByLabel('Confirm password', { exact: true })
+    .fill('a secure new password')
+  await page.getByRole('button', { name: 'Set password', exact: true }).click()
+  await expect(
+    page.getByText(
+      `Sign in with username ${owner.username} and the password you just created.`,
+    ),
+  ).toBeVisible()
+  expect(calls.find((call) => call.path === '/auth/enroll')?.body).toEqual({
+    token: 'new-account-token',
+    password: 'a secure new password',
+  })
+  await expect(
+    page.getByRole('link', { name: 'Continue to sign in' }),
+  ).toBeVisible()
 })
 
 test('an existing account accepts an organization invitation without changing its password', async ({

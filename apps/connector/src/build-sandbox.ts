@@ -1,7 +1,11 @@
 import { mkdir, mkdtemp, readFile, stat, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { buildArtifactSchema, type DeploymentJob } from '@kloud/protocol'
+import {
+  buildArtifactSchema,
+  type DeploymentJob,
+  type SourceAuth,
+} from '@kloud/protocol'
 import type { BuildInputs } from '@kloud/protocol/platform'
 import type { ConnectorConfig } from './config.js'
 import { engine, runCommand, dockerHost } from './deployment-process.js'
@@ -46,7 +50,7 @@ export function helperSpec(
   labels: Record<string, string>,
   local: boolean,
   phase: 'checkout' | 'build' = 'build',
-  sourceAuth?: { token: string; url: string; username?: string },
+  sourceAuth?: SourceAuth,
   buildInputs?: BuildInputs,
 ) {
   const { source_auth: _sourceAuth, ...publicJob } = job
@@ -101,7 +105,7 @@ export async function sandboxBuild(
   signal: AbortSignal,
   log: (s: string) => void,
   checkout?: string,
-  sourceAuth?: { token: string; url: string; username?: string },
+  sourceAuth?: SourceAuth,
   buildInputs?: BuildInputs,
 ) {
   await mkdir(config.deploymentsDir, { recursive: true })

@@ -36,6 +36,18 @@
       "types": "./forwarding.d.ts",
       "default": "./forwarding.js"
     },
+    "./tunnels": {
+      "types": "./tunnels.d.ts",
+      "default": "./tunnels.js"
+    },
+    "./dockerfiles": {
+      "types": "./dockerfiles.d.ts",
+      "default": "./dockerfiles.js"
+    },
+    "./mesh": {
+      "types": "./mesh.d.ts",
+      "default": "./mesh.js"
+    },
     "./connector": {
       "types": "./connector.d.ts",
       "default": "./connector.js"

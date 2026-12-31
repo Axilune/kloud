@@ -23,32 +23,55 @@ const relativePath = z
         !v.split('/').some((p) => p === '..' || p === '.')),
     'Use a repository-relative path without traversal',
   )
+export const repositorySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/)
+  .refine(
+    (name) => !name.split('/').some((part) => /^\.{1,2}$/.test(part)),
+    'Enter the owner and repository name',
+  )
+  .max(201)
+export const branchSchema = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9_./-]*$/)
+  .refine(
+    (s) =>
+      !s.includes('..') &&
+      !s.includes('//') &&
+      !s.endsWith('/') &&
+      !s.endsWith('.lock'),
+  )
 export const deploymentSchema = z
   .object({
     connector_id: z.string().uuid(),
     container_name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$/),
-    repository: z
-      .string()
-      .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)
-      .max(201),
+    repository: repositorySchema,
     connection_id: z.string().uuid().optional(),
     repository_id: z.string().min(1).max(100).optional(),
     provider_url: z.string().url().max(500).optional(),
-    branch: z
-      .string()
-      .min(1)
-      .max(200)
-      .regex(/^[A-Za-z0-9][A-Za-z0-9_./-]*$/)
-      .refine(
-        (s) =>
-          !s.includes('..') &&
-          !s.includes('//') &&
-          !s.endsWith('/') &&
-          !s.endsWith('.lock'),
-      ),
-    kind: z.enum(['dockerfile', 'compose']),
+    branch: branchSchema,
+    // Static builds publish `context` from the repository. An optional command
+    // runs first, in `app_root`, inside the same isolated builder.
+    kind: z.enum(['dockerfile', 'compose', 'static']),
+    static: z
+      .object({
+        spa: z.boolean().default(false),
+        build_command: z
+          .string()
+          .trim()
+          .min(1)
+          .max(1000)
+          .regex(/^[^\r\n\0]+$/, 'Use a single-line build command')
+          .optional(),
+      })
+      .strict()
+      .optional(),
     app_root: relativePath.optional(),
     build_file: relativePath,
+    // Used instead of `build_file` when the repository has no Dockerfile.
+    dockerfile: z.string().min(1).max(32768).optional(),
     build_arguments: z
       .record(
         z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
@@ -65,6 +88,38 @@ export const deploymentSchema = z
     managed: z.boolean().optional(),
   })
   .strict()
+/** Files the dashboard accepts for an uploaded site, and the worker writes. */
+export const sitePathSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(
+    (path) =>
+      !/[\u0000-\u001f\u007f\\]/.test(path) &&
+      path
+        .split('/')
+        .every(
+          (part) => part && part !== '.' && part !== '..' && part.length <= 255,
+        ),
+    'Use a relative file path without empty, "." or ".." segments',
+  )
+export const siteLimits = {
+  fileBytes: 25 * 1024 * 1024,
+  totalBytes: 250 * 1024 * 1024,
+  files: 5000,
+}
+export const siteManifestSchema = z
+  .array(
+    z
+      .object({
+        path: sitePathSchema,
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        size: z.number().int().nonnegative().max(siteLimits.fileBytes),
+      })
+      .strict(),
+  )
+  .min(1)
+  .max(siteLimits.files)
 export const deploymentJobSchema = z
   .object({
     id: z.string().uuid(),
@@ -84,9 +139,11 @@ export const deploymentJobSchema = z
       .optional(),
     source_auth: z
       .object({
-        token: z.string().min(1).max(4096),
+        // An access token, or the private key when the address uses SSH.
+        token: z.string().min(1).max(16384).optional(),
         url: z.string().url().max(500),
         username: z.string().max(100).optional(),
+        known_hosts: z.string().max(16384).optional(),
       })
       .strict()
       .optional(),

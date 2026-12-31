@@ -11,6 +11,7 @@ export const Route = createFileRoute('/_app/admin/$section')({
         'projects',
         'users',
         'connectors',
+        'network',
         'containers',
         'dns',
         'git-connections',

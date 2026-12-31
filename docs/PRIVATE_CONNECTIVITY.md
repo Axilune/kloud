@@ -1,10 +1,52 @@
 # Private connectivity and optional public listeners
 
-VPN installation is a separate host administration task. Kloud does not enroll hosts,
-issue VPN credentials, change VPN routes, or manage a five-host VPN. No VPN product
-has been selected by this implementation.
+## Built-in private network
 
-## Establish private connectivity
+**Administration / Private network** connects servers with WireGuard. Choose **Add to
+network** for each one. Give at least one server a public address; it needs UDP port 51820
+open in its provider's firewall. Servers behind a home router leave the address empty.
+Two such servers reach each other through one that has an address, which then forwards
+their traffic and can read it, so use HTTPS or client-side encryption for sensitive data.
+
+- **Domains**: when adding a domain, choose which server visitors arrive at. It can differ
+  from the server that runs the service.
+- **Shared services**: publish one address or container, such as storage at home, on a port
+  of the private network. Add the Docker network `kloud-mesh` to a service and connect to
+  `kloud-mesh:<port>`. S3 backup destinations accept `http://kloud-mesh:<port>`.
+
+- **Tunnels**: give a domain or a TCP/UDP port to something Kloud did not deploy, such as
+  Jellyfin or a Minecraft server at home. Kloud does not change that service.
+
+Only what you list is reachable. Private keys stay on their server. The tunnel runs in its
+own `kloud-mesh` container and does not change the host's routes or firewall. It needs a
+Linux kernel with WireGuard (5.6 or newer). Set `MESH_ENABLED=false` in a connector's
+`.env` to keep that server out.
+
+### Tunnels
+
+Add both servers to the network, then open a tunnel under **Tunnels**. Presets fill in the
+usual port for Jellyfin and Minecraft. The service can be a container, a program running
+directly on the server, or another device in that server's network. The home side only
+dials out, so nothing is opened on the home router.
+
+- **Domains** go through NGINX with a free certificate, WebSockets, long streams and
+  uploads of any size. Point the DNS record at the public server first. After a failed
+  certificate, Kloud waits 15 minutes before trying again. For Jellyfin, add the
+  address of the `kloud-mesh` container under **Known proxies**, so it sees who connects.
+- **Ports** from 1024 up are opened by a `kloud-ports` container on the public server's
+  own network. Allow the port in its firewall. Adding a port does not interrupt others.
+  A port that is already in use is reported on the page. PostgreSQL cannot be published.
+- The service sees all visitors of a port under one address, so an IP ban would affect
+  everyone. **PROXY protocol** passes on the real address over TCP, for services that
+  support it, such as Paper or Velocity. Vanilla Minecraft does not.
+
+Only people who may manage connectors can add tunnels, because a tunnel can reach any
+device in that server's network.
+
+The rest of this page covers a VPN that you run yourself, which Kloud does not manage, and
+public listeners.
+
+## Use your own VPN instead
 
 Before cross-host database use, inventory each host's OS, access method, network
 interfaces, NAT/firewall rules and overlapping private subnets. Choose and configure
@@ -56,6 +98,10 @@ wildcards (`0.0.0.0` and/or `::`). These settings do not open firewall ports.
 The connector advertises forwarding support only when enabled. Configure the
 host firewall deliberately; the connector does not replace unrelated firewall,
 VPN, SSH or Docker rules.
+
+For the standalone `compose.connector.yaml`, set `CONNECTOR_NETWORK_MODE=host`
+in the same `.env`; no additional Compose file is needed. Recreate the connector
+after changing this setting. Choose an unused loopback `HEALTH_PORT` on the host.
 
 In a service's **Listeners** tab, select an assigned container, its Docker network
 and internal port, an approved public bind address, protocol, port and source

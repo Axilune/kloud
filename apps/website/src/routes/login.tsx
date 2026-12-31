@@ -18,6 +18,7 @@ import { FactorVerification } from '../components/factor-verification'
 import { api, ApiError, organizationPath } from '../api'
 import { ErrorMessage, Icon } from '../components'
 import { loginDestination } from '../navigation'
+import { savedLoginUsername } from '../login-username'
 export const Route = createFileRoute('/login')({
   loader: async () => {
     try {
@@ -36,6 +37,7 @@ export const Route = createFileRoute('/login')({
 })
 function Login() {
   const setup = Route.useLoaderData().required
+  const [savedUsername] = useState(savedLoginUsername)
   const { next } = Route.useSearch(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
@@ -130,6 +132,7 @@ function Login() {
                 <Input
                   name="username"
                   autoComplete="username"
+                  defaultValue={setup ? '' : savedUsername}
                   required
                   maxLength={100}
                   pattern={setup && !created ? '[a-zA-Z0-9_.@\\-]+' : undefined}

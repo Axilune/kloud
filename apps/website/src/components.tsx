@@ -38,6 +38,7 @@ import {
   Menu,
   Ellipsis,
   GitBranch,
+  Waypoints,
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from './components/ui/controls'
@@ -379,6 +380,7 @@ export function Shell({
                 ['Projects', 'projects', Server],
                 ['Users', 'users', Users],
                 ['Connectors', 'connectors', Network],
+                ['Private network', 'network', Waypoints],
                 ['Inventory', 'containers', Database],
                 ['DNS providers', 'dns', Globe],
                 ['Git connections', 'git-connections', GitBranch],
@@ -619,6 +621,8 @@ export function ErrorMessage({ message }: { message: string }) {
 }
 export function bytes(value: number | null) {
   if (value === null) return '—'
+  if (value > 0 && value < 1048576)
+    return `${Math.max(1, Math.round(value / 1024))} KiB`
   return value >= 1073741824
     ? `${(value / 1073741824).toFixed(1)} GiB`
     : `${(value / 1048576).toFixed(0)} MiB`

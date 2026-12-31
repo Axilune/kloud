@@ -59,6 +59,7 @@ type Zone = {
   id: string
   provider_id: string
   external_id: string
+  account_id: string | null
   name: string
   rules: DnsRule[]
   encrypted_token: string
@@ -262,8 +263,14 @@ for (const base of [
         for (const zone of discovered) {
           const saved = (
             await db.query(
-              'INSERT INTO dns_zones(id,provider_id,external_id,name) VALUES($1,$2,$3,$4) ON CONFLICT(provider_id,external_id) DO UPDATE SET name=EXCLUDED.name RETURNING id,name',
-              [randomUUID(), row.id, zone.id, dnsName(zone.name)],
+              'INSERT INTO dns_zones(id,provider_id,external_id,name,account_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider_id,external_id) DO UPDATE SET name=EXCLUDED.name,account_id=EXCLUDED.account_id RETURNING id,name',
+              [
+                randomUUID(),
+                row.id,
+                zone.id,
+                dnsName(zone.name),
+                zone.account?.id ?? null,
+              ],
             )
           ).rows[0]
           result.push(saved)
@@ -367,7 +374,7 @@ dns.get('/projects/:project/dns', async (c) => {
     access = await dnsAccess(c.get('user'), project)
   const rows = (
     await pool.query<Zone>(
-      `SELECT z.id,z.name,z.provider_id,p.name AS provider_name,p.owner_project,d.rules
+      `SELECT z.id,z.name,z.account_id,z.provider_id,p.name AS provider_name,p.owner_project,d.rules
     FROM dns_zones z JOIN dns_providers p ON p.id=z.provider_id JOIN dns_delegations d ON d.zone_id=z.id
     WHERE d.project_slug=$1 AND p.enabled ORDER BY z.name`,
       [project],
@@ -396,6 +403,8 @@ dns.get('/projects/:project/dns', async (c) => {
       name: row.name,
       provider_name: row.provider_name,
       origin: row.owner_project ? 'project' : 'server',
+      // Only for links into Cloudflare, for people who manage the project.
+      ...(access.admin ? { account_id: row.account_id } : {}),
     })
   }
   return c.json({ can_manage_providers: access.admin, zones })

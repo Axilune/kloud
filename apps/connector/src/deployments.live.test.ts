@@ -1,3 +1,4 @@
+import type { RolloutContext } from './rollout.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
@@ -9,6 +10,19 @@ import { deployCheckout } from './deployments.js'
 import { readConfig } from './config.js'
 import { sandboxBuild } from './build-sandbox.js'
 import type { DeploymentJob } from '@kloud/protocol'
+import { deploymentPolicySchema } from '@kloud/protocol/platform'
+
+// These replace a running container in place, which must be allowed explicitly.
+const stopFirst = (job: DeploymentJob): RolloutContext => ({
+  policy: deploymentPolicySchema.parse({
+    strategy: 'stop-first',
+    allowDowntime: true,
+  }),
+  job,
+  serving: null,
+  progress: async () => ({ applied: true }),
+  httpProbe: async () => true,
+})
 
 test(
   'isolated Compose builds deploy a new stack and update an existing service without exposing connector environment',
@@ -76,6 +90,7 @@ test(
         directory,
         AbortSignal.timeout(65000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       const first = inspect()
       assert.equal(first.State.Running, true)
@@ -88,6 +103,7 @@ test(
         directory,
         AbortSignal.timeout(65000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       const next = inspect()
       assert.notEqual(next.Id, first.Id)
@@ -176,13 +192,7 @@ test(
       assert.ok(logs.join('').includes('Source checkout completed.'))
       assert.match(docker('run', '--rm', image), /Hello from Docker/)
       assert.equal(
-        docker(
-          'ps',
-          '--all',
-          '--filter',
-          `label=kloud.build=${id}`,
-          '--quiet',
-        ),
+        docker('ps', '--all', '--filter', `label=kloud.build=${id}`, '--quiet'),
         '',
       )
     } catch (error) {
@@ -251,6 +261,7 @@ test(
         directory,
         AbortSignal.timeout(60000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       const before = inspect(name)
       assert.equal(before.State.Running, true)
@@ -268,6 +279,7 @@ test(
           directory,
           AbortSignal.timeout(60000),
           (s) => logs.push(s),
+          stopFirst(job),
         ),
         /Build helper failed/,
       )
@@ -344,6 +356,7 @@ test(
           directory,
           AbortSignal.timeout(60000),
           (s) => logs.push(s),
+          stopFirst(job),
         ),
         /belongs to another service/,
       )
@@ -353,6 +366,7 @@ test(
         directory,
         AbortSignal.timeout(60000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       assert.notEqual(inspect(name).Id, before.Id)
       await writeFile(
@@ -386,14 +400,12 @@ test(
         directory,
         AbortSignal.timeout(60000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       for (const target of [`${name}-web`, `${name}-cache`]) {
         const container = inspect(target)
         assert.equal(container.State.Running, true)
-        assert.equal(
-          container.Config.Labels['kloud.project'],
-          'managed-test',
-        )
+        assert.equal(container.Config.Labels['kloud.project'], 'managed-test')
         assert.equal(container.Config.Labels['kloud.application'], suffix)
         assert.equal(
           container.Config.Labels['com.docker.compose.project'],
@@ -507,6 +519,7 @@ test(
         directory,
         AbortSignal.timeout(60000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       const after = inspect(name)
       assert.notEqual(after.Id, before.Id)
@@ -530,6 +543,7 @@ test(
           directory,
           AbortSignal.timeout(60000),
           (s) => logs.push(s),
+          stopFirst(job),
         ),
         /startup check/,
       )
@@ -585,6 +599,7 @@ test(
         directory,
         AbortSignal.timeout(60000),
         (s) => logs.push(s),
+        stopFirst(job),
       )
       const currentCompose = inspect(`${name}-compose`)
       assert.notEqual(currentCompose.Id, priorCompose.Id)
@@ -640,5 +655,135 @@ test(
         throw new Error('Unexpected artifact cleanup directory')
       await rm(artifacts, { recursive: true, force: true })
     }
+  },
+)
+
+test(
+  'static sites deploy from plain files and from an isolated build command',
+  { skip: process.env.RUN_DEPLOYMENT_DOCKER !== '1', timeout: 150000 },
+  async () => {
+    const docker = (...args: string[]) =>
+      execFileSync('docker', args, {
+        encoding: 'utf8',
+        timeout: 30000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim()
+    const deploy = async (
+      files: Record<string, string>,
+      settings: Partial<DeploymentJob['config']>,
+      check: (get: (path: string) => string) => void,
+    ) => {
+      const directory = await mkdtemp(join(tmpdir(), 'kloud-static-'))
+      const artifacts = await mkdtemp(join(tmpdir(), 'kloud-static-output-'))
+      const id = randomUUID(),
+        name = `kloud-static-${id.slice(0, 8)}`
+      const config = readConfig({ ...process.env, DEPLOYMENTS_DIR: artifacts })
+      const logs: string[] = []
+      let container = name
+      const job: DeploymentJob = {
+        id: randomUUID(),
+        deployment_id: id,
+        commit: 'b'.repeat(40),
+        project: 'sandbox',
+        application: 'static',
+        config: {
+          connector_id: randomUUID(),
+          container_name: name,
+          repository: 'owner/repo',
+          branch: 'main',
+          kind: 'static',
+          build_file: 'Dockerfile',
+          context: '.',
+          service: 'app',
+          managed: true,
+          enabled: true,
+          ...settings,
+        },
+      }
+      try {
+        for (const [path, content] of Object.entries(files))
+          await writeFile(join(directory, path), content)
+        await deployCheckout(
+          job,
+          config,
+          directory,
+          AbortSignal.timeout(120000),
+          (line) => logs.push(line),
+          {
+            policy: deploymentPolicySchema.parse({}),
+            job,
+            serving: null,
+            progress: async () => ({ applied: true }),
+            httpProbe: async () => true,
+          },
+        )
+        const running = docker(
+          'ps',
+          '--filter',
+          `label=kloud.run=${job.id}`,
+          '--format',
+          '{{.Names}}',
+        )
+        assert.match(running, /^\S+$/, 'exactly one container serves the site')
+        container = running
+        // busybox wget prints the status line for errors on stderr.
+        check((path) =>
+          docker(
+            'exec',
+            container,
+            'sh',
+            '-c',
+            `wget -q -O - "http://127.0.0.1${path}" 2>&1 || true`,
+          ),
+        )
+      } catch (error) {
+        console.error(logs.join('').slice(-16000))
+        throw error
+      } finally {
+        const leftovers = docker(
+          'ps',
+          '-aq',
+          '--filter',
+          `label=kloud.run=${job.id}`,
+        )
+        if (leftovers) docker('rm', '--force', ...leftovers.split('\n'))
+        try {
+          docker('image', 'rm', `kloud/${id}:${job.commit}`)
+        } catch {}
+        for (const path of [directory, artifacts])
+          await rm(path, { recursive: true, force: true })
+      }
+    }
+    await Promise.all([
+      deploy(
+        {
+          'index.html': '<h1>plain</h1>',
+          'about.html': '<h1>about</h1>',
+          '.env': 'SECRET=1',
+        },
+        {},
+        (get) => {
+          assert.match(get('/'), /plain/)
+          assert.match(get('/about'), /about/)
+          assert.match(get('/missing'), /404/)
+          assert.doesNotMatch(get('/.env'), /SECRET/)
+        },
+      ),
+      deploy(
+        { 'page.txt': 'built' },
+        {
+          context: 'dist',
+          static: {
+            spa: true,
+            build_command:
+              'mkdir dist && echo "<h1>$(cat page.txt)</h1>" > dist/index.html',
+          },
+        },
+        (get) => {
+          assert.match(get('/'), /<h1>built<\/h1>/)
+          assert.match(get('/any/client/route'), /<h1>built<\/h1>/)
+        },
+      ),
+    ])
   },
 )

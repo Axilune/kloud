@@ -46,6 +46,7 @@ function AppLayout() {
     projects: 'Projects',
     users: 'Users',
     connectors: 'Connectors',
+    network: 'Private network',
     containers: 'Runtime inventory',
     dns: 'DNS providers',
   }

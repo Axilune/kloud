@@ -43,7 +43,7 @@ export async function saveGitAvailability(
   availability: GitAvailability,
 ) {
   await db.query(
-    'UPDATE git_connections SET all_projects=$2,project_access=($2 OR COALESCE(project=ANY($3::text[]),false)) WHERE id=$1',
+    'UPDATE git_connections SET all_projects=$2,project_access=(owner IS NULL AND ($2 OR COALESCE(project=ANY($3::text[]),false))) WHERE id=$1',
     [id, availability.all_projects, availability.available_projects],
   )
   await db.query('DELETE FROM git_connection_projects WHERE connection=$1', [

@@ -1,5 +1,6 @@
 import { connectorUpdater } from './updates.js'
 import { forwardingWorker } from './forwarding.js'
+import { meshWorker } from './mesh.js'
 import { databaseWorker } from './postgres-recovery.js'
 import { publicAddressDiscovery } from './public-addresses.js'
 import { createServer } from 'node:http'
@@ -32,6 +33,10 @@ const forwardingEnabled =
   config.dockerEnabled && process.env.FORWARDING_ENABLED === 'true'
 const forwarding = forwardingEnabled
   ? forwardingWorker(config, shutdown.signal)
+  : Promise.resolve()
+const meshEnabled = config.dockerEnabled && process.env.MESH_ENABLED === 'true'
+const mesh = meshEnabled
+  ? meshWorker(config, shutdown.signal)
   : Promise.resolve()
 const databasesEnabled =
   config.dockerEnabled && process.env.DATABASES_ENABLED === 'true'
@@ -88,6 +93,9 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const)
 const url = new URL('connectors/ws', config.apiUrl)
 url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
 let backoff = 1000
+// An API from before 'static-v1' rejects unknown capabilities with code 1008.
+// Fall back to the original list so an updated connector stays connected.
+let newCapabilities = true
 try {
   while (!shutdown.signal.aborted) {
     await new Promise<void>((resolve) => {
@@ -178,9 +186,14 @@ try {
               'connector-update-v1',
               ...(runtimeEnabled ? ['runtime'] : []),
               ...(config.dockerEnabled && config.deploymentsEnabled
-                ? ['deploy', 'rollout-v1']
+                ? [
+                    'deploy',
+                    'rollout-v1',
+                    ...(newCapabilities ? ['static-v1'] : []),
+                  ]
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),
+              ...(meshEnabled && newCapabilities ? ['mesh-v1'] : []),
               ...(databasesEnabled ? ['postgres'] : []),
               ...(forwardingEnabled ? ['forwarding'] : []),
               ...(pm2 ? ['pm2'] : []),
@@ -334,7 +347,8 @@ try {
       ws.on('error', (error) =>
         console.error('Connector connection failed:', error.message),
       )
-      ws.on('close', () => {
+      ws.on('close', (code) => {
+        newCapabilities = code !== 1008 || !newCapabilities
         hostTerminal.close()
         runtime.close()
         pm2?.close()
@@ -359,6 +373,7 @@ try {
   await services
   await databases
   await forwarding
+  await mesh
   await proxy
   await addresses.work
   runtime.close()

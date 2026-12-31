@@ -21,7 +21,7 @@ docker run --detach --init --name "$helper" --label kloud.internal=true \
   --mount "type=bind,src=$KLOUD_UPDATE_DIRECTORY,dst=$KLOUD_UPDATE_DIRECTORY,readonly" \
   --env "KLOUD_UPDATE_DIRECTORY=$KLOUD_UPDATE_DIRECTORY" \
   --env "KLOUD_UPDATE_PROJECT=$KLOUD_UPDATE_PROJECT" \
-  --env "KLOUD_UPDATE_COMPOSE_FILES=${KLOUD_UPDATE_COMPOSE_FILES:-compose.connector.yaml:compose.connector.updates.yaml}" \
+  --env "KLOUD_UPDATE_COMPOSE_FILES=${KLOUD_UPDATE_COMPOSE_FILES:-compose.connector.yaml}" \
   "${KLOUD_UPDATER_IMAGE:-docker:29-cli}" sh -eu -c '
     cd "$KLOUD_UPDATE_DIRECTORY"
     set -- --project-name "$KLOUD_UPDATE_PROJECT" --project-directory "$KLOUD_UPDATE_DIRECTORY"

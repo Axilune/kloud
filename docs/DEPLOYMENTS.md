@@ -63,6 +63,12 @@ import. Retained Compose source directories support runtime bind mounts.
 
 ## Enable the worker
 
+For standalone servers, `compose.connector.yaml` already includes deployment
+storage and the published helper image default. Set `DEPLOYMENTS_ENABLED=true`
+in `.env`, prepare `DEPLOYMENTS_DIR` for the connector's UID/GID, and recreate
+with the same single file. See [container setup](CONTAINER_IMAGES.md). The
+development-stack override commands below apply to the full local stack.
+
 1. Run `pnpm --filter @kloud/api migrate` to apply pending migrations, or restart the
    Compose stack so the migration service runs before the API.
 2. Set `DEPLOYMENTS_ENABLED=true` on the connector. The default is `false`.

@@ -19,6 +19,8 @@ FROM base AS production-dependencies
 RUN pnpm --filter @kloud/api... install --prod --frozen-lockfile
 
 FROM node:26-bookworm-slim AS runtime
+# Git and SSH read repositories that were added by address or key.
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PORT=3000
 WORKDIR /app

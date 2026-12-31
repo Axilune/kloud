@@ -36,6 +36,22 @@ test(
         (options?.headers as Record<string, string>).authorization,
         'Bearer private-pat',
       )
+      if (url.endsWith('/repos/org/private/branches/main'))
+        return new Response(
+          JSON.stringify({ name: 'main', commit: { sha: 'a'.repeat(40) } }),
+        )
+      if (url.includes('/repos/org/private/git/trees/'))
+        return new Response(
+          JSON.stringify({
+            tree: [
+              { path: 'compose.yaml', type: 'blob' },
+              { path: 'site', type: 'tree' },
+              { path: 'site/index.html', type: 'blob' },
+            ],
+          }),
+        )
+      if (url.includes('/repos/org/private/contents/'))
+        return new Response('{}', { status: 404 })
       if (/\/repos\/org\/private\/branches/.test(url))
         return new Response(
           JSON.stringify([{ name: 'main', commit: { sha: 'a'.repeat(40) } }]),
@@ -148,6 +164,53 @@ test(
         ).status,
         403,
       )
+      const share = (projects: string[], actor = 1) =>
+        request(`/${id}/sharing`, 'PUT', { projects }, actor)
+      const teammateInspects = (repository = 'org/private') =>
+        request(
+          `/${id}/inspect`,
+          'POST',
+          { service, repository, ref: 'main' },
+          2,
+        )
+      assert.equal((await teammateInspects()).status, 403)
+      assert.equal((await share([project], 2)).status, 403)
+      assert.equal(
+        (await share([project], 0)).status,
+        403,
+        'an administrator cannot share a personal connection for its owner',
+      )
+      await pool.query(
+        "INSERT INTO projects(slug,name) VALUES('foreign','Foreign')",
+      )
+      assert.equal(
+        (await share(['foreign'])).status,
+        404,
+        'an owner can only share with projects they belong to',
+      )
+      assert.equal((await share([project])).status, 200)
+      const inspected = await teammateInspects()
+      assert.equal(inspected.status, 200, await inspected.clone().text())
+      const detected = (await inspected.json()) as any
+      assert.equal(detected.commit, 'a'.repeat(40))
+      assert.deepEqual(
+        detected.options.map((option: any) => [option.kind, option.context]),
+        [
+          ['compose', '.'],
+          ['static', 'site'],
+        ],
+      )
+      const visible = async (actor: number) =>
+        (
+          (await (
+            await request('?service=web', 'GET', undefined, actor)
+          ).json()) as any[]
+        ).find((row) => row.id === id)
+      assert.deepEqual((await visible(1)).shared_projects, [project])
+      assert.equal((await visible(2)).shared_projects, null)
+      assert.equal((await share([])).status, 200)
+      assert.equal(await visible(2), undefined)
+      assert.equal((await teammateInspects()).status, 403)
       const actor = {
         id: owner,
         username: 'owner',

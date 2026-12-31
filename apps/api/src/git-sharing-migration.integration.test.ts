@@ -27,7 +27,7 @@ test(
       CREATE TABLE users(id uuid PRIMARY KEY);
       CREATE TABLE projects(slug text PRIMARY KEY);
       CREATE TABLE services(project_slug text REFERENCES projects ON DELETE CASCADE,slug text,PRIMARY KEY(project_slug,slug));
-      CREATE TABLE git_connections(id uuid PRIMARY KEY,project text NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,owner uuid REFERENCES users,project_access boolean NOT NULL DEFAULT false,CHECK(NOT project_access OR owner IS NULL));
+      CREATE TABLE git_connections(id uuid PRIMARY KEY,project text NOT NULL REFERENCES projects(slug) ON DELETE CASCADE,owner uuid REFERENCES users,project_access boolean NOT NULL DEFAULT false,provider text NOT NULL DEFAULT 'github' CHECK(provider IN ('github','github_app','forgejo','gitea')),CHECK(NOT project_access OR owner IS NULL));
       CREATE TABLE registry_connections(id uuid PRIMARY KEY,project text NOT NULL REFERENCES projects(slug) ON DELETE CASCADE);
       CREATE TABLE github_app_setups(state text PRIMARY KEY,project_access boolean NOT NULL DEFAULT false);
       CREATE TABLE git_repository_bindings(connection uuid REFERENCES git_connections ON DELETE CASCADE,project text,service text,repository_id text,FOREIGN KEY(project,service) REFERENCES services(project_slug,slug) ON DELETE CASCADE);
@@ -54,6 +54,9 @@ test(
       )
       await migrateGit(db)
       await migrateGit(db)
+      await db.query("UPDATE git_connections SET provider='git' WHERE id=$1", [
+        personal,
+      ])
       assert.deepEqual(
         (
           await db.query(

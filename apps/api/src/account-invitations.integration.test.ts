@@ -221,7 +221,7 @@ test(
       const pending = (
         await withAccounts(() =>
           pool.query(
-            'SELECT id,password_hash FROM users WHERE account_email=$1',
+            'SELECT id,username,password_hash FROM users WHERE account_email=$1',
             [newEmail],
           ),
         )
@@ -249,7 +249,9 @@ test(
         '/auth/invitation?token=' + encodeURIComponent(newSecret),
       )
       assert.equal(newMetadata.status, 200)
-      assert.equal((await newMetadata.json()).existing_account, false)
+      const newInvitationMetadata = await newMetadata.json()
+      assert.equal(newInvitationMetadata.existing_account, false)
+      assert.equal(newInvitationMetadata.username, pending.username)
       assert.equal(
         (
           await request('/auth/enroll', undefined, {

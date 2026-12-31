@@ -8,7 +8,12 @@ import { HTTPException } from 'hono/http-exception'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
-import type { DeploymentConfig } from '@kloud/protocol'
+import {
+  branchSchema,
+  repositorySchema,
+  type DeploymentConfig,
+  type SourceAuth,
+} from '@kloud/protocol'
 import { requireUser, type Env, type User } from './auth.js'
 import { pool } from './db.js'
 import {
@@ -19,6 +24,13 @@ import {
 import { demandGitCreation, demandGitSharing } from './git-permissions.js'
 import { demandService } from './service-permissions.js'
 import { publicOrigin } from './security.js'
+import {
+  parseRemote,
+  remoteBranches,
+  remoteSnapshot,
+  scanHostKeys,
+  sshKey,
+} from './git-remote.js'
 import { seal, unseal } from './platform-secrets.js'
 import {
   providerSchema,
@@ -31,14 +43,21 @@ import {
   getRepository,
   canonicalRepository,
   repositoryFile,
+  repositoryPaths,
+  branchCommit,
+  commitFile,
   type GitConnection,
   type Credentials,
   type Repository,
 } from './git-provider.js'
 import { suggestDockerfile } from './repository-suggestions.js'
+import { detectDeployments } from './repository-detection.js'
 
 type Database = Pick<PoolClient, 'query'>
 const uuid = z.string().uuid()
+// Plain Git servers may nest repositories in groups.
+const anyRepository = repositorySchema
+const branchName = branchSchema
 const path = '/projects/:project/git-connections'
 export const gitConnections = new Hono<Env>()
 gitConnections.use('/projects/:project/git-connections*', requireUser)
@@ -80,7 +99,8 @@ async function usable(
   const row = await connection(db, project, id)
   const broad =
     row.owner === user.id ||
-    (!row.owner && (hasServer(user, 'git.manage') || row.project_access))
+    row.project_access ||
+    (!row.owner && hasServer(user, 'git.manage'))
   const bindings = (
     await db.query<{ repository_id: string; repository: string }>(
       'SELECT repository_id,repository FROM git_repository_bindings WHERE connection=$1 AND project=$2 AND service=$3',
@@ -147,6 +167,8 @@ export async function validateGitSource(
   )
   const repository = await getRepository(access.row, token, config.repository)
   allowed(access, repository)
+  // Plain Git has no signed webhooks, so nothing could start these builds.
+  if (access.row.provider === 'git') config.enabled = false
   if (
     config.repository_id !== repository.id ||
     (config.provider_url && config.provider_url !== access.row.origin)
@@ -194,7 +216,7 @@ export async function resolveGitSource(
   project: string,
   service: string,
   config: DeploymentConfig,
-) {
+): Promise<SourceAuth | undefined> {
   if (!config.connection_id) {
     if (!(await legacySourceAllowed(db, project, service, config)))
       throw new HTTPException(403, {
@@ -226,7 +248,33 @@ export async function resolveGitSource(
     throw new HTTPException(409, {
       message: 'Repository identity no longer matches the saved deployment.',
     })
-  return { token, url: `${repository.url}.git`, username: credentials.username }
+  if (row.origin.startsWith('ssh://'))
+    return {
+      token: credentials.private_key!,
+      url: `${repository.url}.git`,
+      known_hosts: credentials.known_hosts,
+    }
+  return {
+    ...(row.provider === 'git'
+      ? credentials.token
+        ? { token: credentials.token }
+        : {}
+      : { token }),
+    url: `${repository.url}.git`,
+    username: credentials.username,
+  }
+}
+
+/** Newest commit on the configured branch, for deploying without naming one. */
+export async function latestCommit(
+  db: Database,
+  project: string,
+  config: DeploymentConfig,
+) {
+  if (!config.connection_id) return null
+  const row = await connection(db, project, config.connection_id)
+  const token = await accessToken(row, unseal(row.encrypted_credentials))
+  return branchCommit(row, token, config.repository, config.branch)
 }
 
 gitConnections.get(path, async (c) => {
@@ -235,8 +283,10 @@ gitConnections.get(path, async (c) => {
   await demandService(c.get('user'), project, 'deploy', service)
   const rows = (
     await pool.query(
-      `SELECT c.id,c.name,c.provider,c.origin,c.owner,c.identity,c.created FROM git_connections c
-    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR c.all_projects OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1))) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
+      `SELECT c.id,c.name,c.provider,c.origin,c.owner,c.identity,c.created,
+      CASE WHEN c.owner=$2 THEN ARRAY(SELECT g.project FROM git_connection_projects g WHERE g.connection=c.id ORDER BY g.project) END AS shared_projects
+      FROM git_connections c
+    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR c.all_projects)) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
     AND (c.owner IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$1)))) ORDER BY c.name,c.id`,
       [
         project,
@@ -254,6 +304,7 @@ gitConnections.post(path, async (c) => {
       name: z.string().trim().min(1).max(100),
       provider: providerSchema,
       origin: z.string().optional(),
+      url: z.string().max(5000).optional(),
       scope: z.enum(['personal', 'shared']).default('personal'),
       service: z.string().min(1).optional(),
       project_access: z.boolean().default(false),
@@ -274,82 +325,102 @@ gitConnections.post(path, async (c) => {
     })
     .strict()
     .parse(await c.req.json())
-  const id = await permissionTransaction(c.get('user'), async (db, actor) => {
-    await demandGitCreation(db, actor, c.req.param('project'), body.service)
-    const availability = await validateGitAvailability(
-      db,
-      actor,
-      body.scope,
-      c.req.param('project'),
-      body.project_access,
-      body.available_projects,
-      body.all_projects,
-    )
-    const origin = providerOrigin(body.provider, body.origin)
-    const credentials: Credentials =
-      body.provider === 'github_app'
-        ? {
-            app_id: body.app_id,
-            private_key: body.private_key,
-            installation_id: body.installation_id,
-          }
-        : { token: body.token, username: body.username }
-    if (
-      body.provider === 'github_app'
-        ? !credentials.app_id ||
-          !credentials.private_key ||
-          !credentials.installation_id
-        : !credentials.token
-    )
-      throw new HTTPException(400, {
-        message: 'Supply the selected provider’s required credentials.',
-      })
-    if (!body.provider.startsWith('github') && !body.username)
-      throw new HTTPException(400, {
-        message:
-          'Provide the token owner’s username for HTTPS Git authentication.',
-      })
-    const row: GitConnection = {
-      id: randomUUID(),
-      provider: body.provider,
-      origin,
-      owner: body.scope === 'personal' ? actor.id : null,
-      encrypted_credentials: seal(credentials),
-    }
-    let identity: unknown = {}
-    // PAT direct URL flow deliberately does not call /user or repository listing.
-    if (body.provider === 'github_app') {
-      const installation = await providerRequest(
-        row,
-        appJwt(credentials),
-        `/app/installations/${credentials.installation_id}`,
-      )
-      identity = {
-        installation_id: installation.id,
-        account: installation.account?.login,
-        account_id: installation.account?.id,
-        app_id: credentials.app_id,
-      }
-      await accessToken(row, credentials)
-    }
-    await db.query(
-      'INSERT INTO git_connections(id,project,name,provider,origin,owner,encrypted_credentials,identity,project_access) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      [
-        row.id,
+  const result = await permissionTransaction(
+    c.get('user'),
+    async (db, actor) => {
+      await demandGitCreation(db, actor, c.req.param('project'), body.service)
+      const availability = await validateGitAvailability(
+        db,
+        actor,
+        body.scope,
         c.req.param('project'),
-        body.name,
-        row.provider,
-        row.origin,
-        row.owner,
-        row.encrypted_credentials,
-        identity,
-        false,
-      ],
-    )
-    await saveGitAvailability(db, row.id, availability)
-    return row.id
-  })
-  return c.json({ id }, 201)
+        body.project_access,
+        body.available_projects,
+        body.all_projects,
+      )
+      const remote =
+        body.provider === 'git' ? parseRemote(body.url ?? '') : undefined
+      const key = remote?.ssh ? await sshKey(body.private_key) : undefined
+      const host = remote?.ssh ? await scanHostKeys(remote.origin) : undefined
+      const origin = providerOrigin(
+        body.provider,
+        remote?.origin ?? body.origin,
+      )
+      const credentials: Credentials = remote
+        ? key
+          ? { private_key: key.private_key, known_hosts: host!.known_hosts }
+          : { token: remote.token, username: remote.username }
+        : body.provider === 'github_app'
+          ? {
+              app_id: body.app_id,
+              private_key: body.private_key,
+              installation_id: body.installation_id,
+            }
+          : { token: body.token, username: body.username }
+      if (
+        body.provider === 'github_app'
+          ? !credentials.app_id ||
+            !credentials.private_key ||
+            !credentials.installation_id
+          : !remote && !credentials.token
+      )
+        throw new HTTPException(400, {
+          message: 'Supply the selected provider’s required credentials.',
+        })
+      if (!remote && !body.provider.startsWith('github') && !body.username)
+        throw new HTTPException(400, {
+          message:
+            'Provide the token owner’s username for HTTPS Git authentication.',
+        })
+      const row: GitConnection = {
+        id: randomUUID(),
+        provider: body.provider,
+        origin,
+        owner: body.scope === 'personal' ? actor.id : null,
+        encrypted_credentials: seal(credentials),
+      }
+      let identity: unknown = key
+        ? { public_key: key.public_key, host_keys: host!.fingerprints }
+        : {}
+      // PAT direct URL flow deliberately does not call /user or repository listing.
+      if (body.provider === 'github_app') {
+        const installation = await providerRequest(
+          row,
+          appJwt(credentials),
+          `/app/installations/${credentials.installation_id}`,
+        )
+        identity = {
+          installation_id: installation.id,
+          account: installation.account?.login,
+          account_id: installation.account?.id,
+          app_id: credentials.app_id,
+        }
+        await accessToken(row, credentials)
+      }
+      await db.query(
+        'INSERT INTO git_connections(id,project,name,provider,origin,owner,encrypted_credentials,identity,project_access) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+        [
+          row.id,
+          c.req.param('project'),
+          body.name,
+          row.provider,
+          row.origin,
+          row.owner,
+          row.encrypted_credentials,
+          identity,
+          false,
+        ],
+      )
+      await saveGitAvailability(db, row.id, availability)
+      return {
+        id: row.id,
+        ...(remote ? { url: `${origin}/${remote.repository}` } : {}),
+        // Shown so it can be registered as a deploy key. It is not a secret.
+        ...(key ? { public_key: key.public_key } : {}),
+      }
+    },
+  )
+  return c.json(result, 201)
 })
 gitConnections.delete(`${path}/:id`, async (c) => {
   await permissionTransaction(c.get('user'), async (db, actor) => {
@@ -389,7 +460,7 @@ gitConnections.post(`${path}/:id/repository`, async (c) => {
       const repository = await getRepository(
         access.row,
         token,
-        repositoryFromUrl(body.url, access.row.origin),
+        repositoryFromUrl(body.url, access.row.origin, access.row.provider),
       )
       allowed(access, repository)
       return repository
@@ -420,6 +491,10 @@ gitConnections.get(`${path}/:id/repositories`, async (c) => {
         access.row,
         unseal(access.row.encrypted_credentials),
       )
+      if (access.row.provider === 'git')
+        throw new HTTPException(400, {
+          message: 'Enter the repository address for this connection.',
+        })
       const endpoint =
         access.row.provider === 'github_app'
           ? `/installation/repositories?per_page=100&page=${page}`
@@ -448,7 +523,7 @@ gitConnections.get(`${path}/:id/repositories`, async (c) => {
 })
 gitConnections.get(`${path}/:id/branches`, async (c) => {
   const service = z.string().min(1).parse(c.req.query('service'))
-  const name = repositoryName.parse(c.req.query('repository'))
+  const name = anyRepository.parse(c.req.query('repository'))
   const page = z.coerce
     .number()
     .int()
@@ -469,6 +544,11 @@ gitConnections.get(`${path}/:id/branches`, async (c) => {
         unseal(access.row.encrypted_credentials),
       )
       allowed(access, await getRepository(access.row, token, name))
+      if (access.row.provider === 'git')
+        return {
+          branches: (await remoteBranches(access.row, name)).branches,
+          next_page: null,
+        }
       const branches = await providerRequest(
         access.row,
         token,
@@ -503,7 +583,7 @@ gitConnections.put(`${path}/:id/delegations`, async (c) => {
   const body = z
     .object({
       service: z.string().min(1),
-      repositories: z.array(repositoryName).max(100),
+      repositories: z.array(anyRepository).max(100),
     })
     .strict()
     .parse(await c.req.json())
@@ -549,6 +629,41 @@ gitConnections.put(`${path}/:id/delegations`, async (c) => {
   })
   return c.json({ saved: true })
 })
+// The person who created a personal connection chooses which of their projects
+// may use it. Shared connections are managed under Administration instead.
+gitConnections.put(`${path}/:id/sharing`, async (c) => {
+  const id = uuid.parse(c.req.param('id'))
+  const body = z
+    .object({ projects: z.array(z.string().min(1).max(100)).max(1000) })
+    .strict()
+    .parse(await c.req.json())
+  const projects = [...new Set(body.projects)]
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    const row = (
+      await db.query(
+        'SELECT owner FROM git_connections WHERE id=$1 AND NOT revoked FOR UPDATE',
+        [id],
+      )
+    ).rows[0]
+    if (!row || row.owner !== actor.id)
+      throw new HTTPException(403, {
+        message: 'Only the person who created this connection can share it.',
+      })
+    const current = (
+      await db.query(
+        'SELECT project FROM git_connection_projects WHERE connection=$1',
+        [id],
+      )
+    ).rows.map((item) => item.project)
+    for (const project of projects)
+      if (!current.includes(project)) await projectAccess(actor, project, db)
+    await saveGitAvailability(db, id, {
+      all_projects: false,
+      available_projects: projects,
+    })
+  })
+  return c.json({ saved: true })
+})
 gitConnections.post(`${path}/:id/inspect`, async (c) => {
   const relative = z
     .string()
@@ -562,8 +677,8 @@ gitConnections.post(`${path}/:id/inspect`, async (c) => {
   const body = z
     .object({
       service: z.string().min(1),
-      repository: repositoryName,
-      ref: z.string().min(1).max(200),
+      repository: anyRepository,
+      ref: branchName,
       app_root: relative.default('.'),
       context: relative.default('.'),
       build_file: relative.default('Dockerfile'),
@@ -597,32 +712,113 @@ gitConnections.post(`${path}/:id/inspect`, async (c) => {
           body.build_file,
         ]),
       ]
-      const files = Object.fromEntries(
-        await Promise.all(
-          paths.map(async (path) => [
-            path,
-            await repositoryFile(
-              access.row,
-              token,
-              body.repository,
+      const read = async () => {
+        if (access.row.provider === 'git')
+          return remoteSnapshot(access.row, body.repository, body.ref, paths)
+        const commit = await branchCommit(
+          access.row,
+          token,
+          body.repository,
+          body.ref,
+        )
+        const ref = commit ?? body.ref
+        const tree = await repositoryPaths(
+          access.row,
+          token,
+          body.repository,
+          ref,
+        )
+        const files: Record<string, string | null> = Object.fromEntries(
+          await Promise.all(
+            paths.map(async (path) => [
               path,
-              body.ref,
-            ),
-          ]),
-        ),
-      )
+              await repositoryFile(
+                access.row,
+                token,
+                body.repository,
+                path,
+                ref,
+              ),
+            ]),
+          ),
+        )
+        return { commit, tree, files }
+      }
+      const { commit, tree, files } = await read()
       return {
         ...suggestDockerfile(files, body.app_root, body.context),
+        options: detectDeployments(tree, files, body.app_root),
+        commit,
         build_file: body.build_file,
         committed: files[body.build_file] !== null,
         app_root: body.app_root,
         context: body.context,
         message:
           files[body.build_file] === null
-            ? `Commit ${body.build_file} to the repository before deployment. Suggestions never modify your repository.`
+            ? `${body.build_file} is not in the repository yet.`
             : 'The selected ref contains the configured build file.',
       }
     }),
+  )
+})
+
+// Writing uses the credential of the person who saved it, so deployers who only
+// borrow a connection cannot commit with it.
+gitConnections.post(`${path}/:id/dockerfile`, async (c) => {
+  const body = z
+    .object({
+      service: z.string().min(1),
+      repository: anyRepository,
+      branch: branchName,
+      path: z
+        .string()
+        .max(256)
+        .regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/)
+        .refine(
+          (value) =>
+            !value
+              .split('/')
+              .some((part) => ['.', '..', '.git'].includes(part.toLowerCase())),
+        ),
+      content: z.string().min(1).max(32768),
+    })
+    .strict()
+    .parse(await c.req.json())
+  return c.json(
+    await permissionTransaction(c.get('user'), async (db, actor) => {
+      const access = await usable(
+        db,
+        actor,
+        c.req.param('project'),
+        body.service,
+        uuid.parse(c.req.param('id')),
+      )
+      if (
+        access.row.owner
+          ? access.row.owner !== actor.id
+          : !hasServer(actor, 'git.manage')
+      )
+        throw new HTTPException(403, {
+          message:
+            'Only the person who owns this connection can commit with it. Copy the file, or use it for this service without committing.',
+        })
+      const token = await accessToken(
+        access.row,
+        unseal(access.row.encrypted_credentials),
+      )
+      allowed(access, await getRepository(access.row, token, body.repository))
+      return {
+        commit: await commitFile(
+          access.row,
+          token,
+          body.repository,
+          body.branch,
+          body.path,
+          body.content,
+        ),
+      }
+    }),
+    201,
   )
 })
 
@@ -630,7 +826,7 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
   const body = z
     .object({
       service: z.string().min(1),
-      repository: repositoryName,
+      repository: anyRepository,
       mode: z.enum(['automatic', 'manual', 'unavailable']).default('automatic'),
     })
     .strict()
@@ -648,6 +844,11 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
         access.row,
         unseal(access.row.encrypted_credentials),
       )
+      if (access.row.provider === 'git' && body.mode !== 'unavailable')
+        throw new HTTPException(400, {
+          message:
+            'Repositories added by address or SSH key are deployed manually.',
+        })
       const repository = await getRepository(access.row, token, body.repository)
       allowed(access, repository)
       const deployment = (

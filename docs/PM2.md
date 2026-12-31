@@ -62,33 +62,37 @@ connector, for example:
 --mount type=bind,src=/var/log/my-app,dst=/var/log/my-app,readonly
 ```
 
-For the standalone GHCR connector, copy `compose.connector.pm2.yaml` alongside
-`compose.connector.yaml`. Set these values in their shared `.env`, replacing
-`app` and the example IDs with the user running your existing PM2 daemon:
+For the standalone GHCR connector, `compose.connector.yaml` already includes
+PM2 mounts. Configure the same `.env`, replacing `app` and the example IDs with
+the user running your existing PM2 daemon:
 
 ```dotenv
 PM2_ENABLED=true
 PM2_HOME=/home/app/.pm2
 PM2_UID=1000
 PM2_GID=1000
+# Optional common parent of file logs outside PM2_HOME:
+# PM2_LOGS_DIR=/var/log/my-app
 ```
 
-Find the numeric IDs with `id -u app` and `id -g app`. Start with both files:
+Find numeric IDs with `id -u app` and `id -g app`. Use absolute host paths.
+Start the existing PM2 daemon before starting the connector, then run:
 
 ```sh
-docker compose -f compose.connector.yaml -f compose.connector.pm2.yaml up -d --force-recreate connector
+docker compose -f compose.connector.yaml up -d --force-recreate connector
 ```
 
-The override enables PM2, runs as that host UID/GID, and binds the entire PM2 home
-read-only at the same absolute path. It fails if the host directory does not
-exist, rather than silently creating an empty directory. Add read-only binds for
-external log directories to the override. Use both files for subsequent updates.
-If also enabling deployments, make the deployment directory writable by this
-PM2 UID/GID instead of assuming UID 1000.
+Preserve an existing Compose project name by adding `-p YOUR_EXISTING_PROJECT`.
+The single file runs as that UID/GID and mounts `PM2_HOME` and `PM2_LOGS_DIR`
+read-only at identical host paths. No PM2 overlay is needed. Live logs require
+only `PM2_HOME`; `PM2_LOGS_DIR` enables historical file logs outside that home.
+Choose the narrowest common parent for those files. Prepare deployment, backup,
+and staging directory permissions for the same UID/GID when enabling other
+features. SSH private keys must also be readable by this user.
 
-The base Compose file retains Docker's socket and socket group. For PM2-only
-hosts without Docker socket access, use a separate service matching the
-`docker run` example above, without the Docker socket mount or group.
+The standalone Docker deployment retains Docker socket access for its automatic
+updater even with `DOCKER_ENABLED=false`. Hosts without Docker should use a native
+connector process instead.
 
 ## Assignment and access
 

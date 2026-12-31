@@ -11,6 +11,7 @@ import {
 } from './permissions.js'
 import { seal, unseal } from './platform-secrets.js'
 import { digest } from './security.js'
+import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 import { nextBackupRun } from './recovery-schedule.js'
 
 const uuid = z.string().uuid()
@@ -79,16 +80,12 @@ const destinationBody = z
       z
         .object({
           kind: z.literal('s3'),
-          endpoint: z.url().refine((v) => {
-            const u = new URL(v)
-            return (
-              u.protocol === 'https:' &&
-              !u.username &&
-              !u.password &&
-              !u.search &&
-              !u.hash
-            )
-          }),
+          endpoint: z
+            .url()
+            .refine(
+              storageEndpointAllowed,
+              'Use HTTPS, or http://kloud-mesh:<port> for storage shared over the private network',
+            ),
           region: z.string().regex(/^[a-z0-9-]+$/),
           bucket: z.string().regex(/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/),
           prefix: z

@@ -5,8 +5,13 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildInputsSchema } from '@kloud/protocol/platform'
-import { deploymentJobSchema, type DeploymentJob } from '@kloud/protocol'
+import {
+  deploymentJobSchema,
+  type DeploymentJob,
+  type SourceAuth,
+} from '@kloud/protocol'
 import { repositoryPath, runCommand } from './deployment-process.js'
+import { staticDockerfile, staticIgnore } from './static-site.js'
 
 export function imageTag(job: DeploymentJob, index?: number) {
   return `kloud/${job.deployment_id}:${job.commit}${index === undefined ? '' : `-${index}`}`
@@ -65,11 +70,7 @@ export async function buildHelper() {
     JSON.parse(process.env.DEPLOYMENT_JOB ?? ''),
   )
   const sourceAuth = process.env.DEPLOYMENT_SOURCE_AUTH
-    ? (JSON.parse(process.env.DEPLOYMENT_SOURCE_AUTH) as {
-        token: string
-        url: string
-        username?: string
-      })
+    ? (JSON.parse(process.env.DEPLOYMENT_SOURCE_AUTH) as SourceAuth)
     : undefined
   const token = sourceAuth?.token ?? process.env.DEPLOYMENT_GITHUB_TOKEN
   const buildInputs = process.env.DEPLOYMENT_BUILD_INPUTS
@@ -125,9 +126,11 @@ export async function buildHelper() {
     const sourceUrl =
       sourceAuth?.url ?? `https://github.com/${job.config.repository}.git`
     const parsedUrl = new URL(sourceUrl)
+    const ssh = parsedUrl.protocol === 'ssh:'
     if (
-      parsedUrl.protocol !== 'https:' ||
-      parsedUrl.username ||
+      (ssh
+        ? !token || !sourceAuth?.known_hosts
+        : parsedUrl.protocol !== 'https:' || parsedUrl.username) ||
       parsedUrl.password ||
       parsedUrl.search ||
       parsedUrl.hash ||
@@ -140,7 +143,14 @@ export async function buildHelper() {
     process.env.GIT_CONFIG_VALUE_0 = '/dev/null'
     process.env.GIT_CONFIG_KEY_1 = 'http.followRedirects'
     process.env.GIT_CONFIG_VALUE_1 = 'false'
-    if (token) {
+    if (ssh) {
+      // /tmp is in memory and disappears with this container.
+      await writeFile('/tmp/source-key', token!, { mode: 0o600 })
+      await writeFile('/tmp/source-hosts', sourceAuth!.known_hosts!)
+      process.env.GIT_CONFIG_KEY_2 = 'core.sshCommand'
+      process.env.GIT_CONFIG_VALUE_2 =
+        'ssh -F /dev/null -i /tmp/source-key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/tmp/source-hosts -o HostKeyAlias=kloud'
+    } else if (token) {
       process.env.GIT_CONFIG_KEY_0 = 'core.hooksPath'
       process.env.GIT_CONFIG_VALUE_0 = '/dev/null'
       process.env.GIT_CONFIG_KEY_2 = `http.${sourceUrl}.extraheader`
@@ -220,15 +230,50 @@ export async function buildHelper() {
     throw new Error(
       'Application root must be a directory inside the repository',
     )
+  const isStatic = job.config.kind === 'static'
+  const buildsSite = isStatic && !!job.config.static?.build_command
   let file: string
-  try {
-    file = await repositoryPath(root, job.config.build_file)
-  } catch {
+  if (isStatic) {
+    // Kloud supplies this definition, so the repository needs only its files.
+    file = '/workspace/static/Dockerfile'
+    await mkdir('/workspace/static', { recursive: true })
+    await writeFile(file, staticDockerfile(job.config))
+    await writeFile(`${file}.dockerignore`, staticIgnore(job.config))
+  } else if (job.config.kind === 'dockerfile' && job.config.dockerfile) {
+    // Written in the dashboard for a repository that has no Dockerfile.
+    file = '/workspace/provided/Dockerfile'
+    await mkdir('/workspace/provided', { recursive: true })
+    await writeFile(file, job.config.dockerfile)
+    const ignored = await repositoryPath(
+      root,
+      `${job.config.context}/.dockerignore`,
+    ).catch(() => null)
+    if (!ignored)
+      await writeFile(`${file}.dockerignore`, '**/.git\n**/node_modules\n')
+  } else
+    try {
+      file = await repositoryPath(root, job.config.build_file)
+    } catch {
+      throw new Error(
+        `Commit ${job.commit} is missing the configured build file ${job.config.build_file}, or it escapes the repository. Commit the Dockerfile/Compose definition before deploying.`,
+      )
+    }
+  // A build command creates the published folder later, inside the builder.
+  const context = await repositoryPath(
+    root,
+    buildsSite ? '.' : job.config.context,
+  ).catch(() => {
     throw new Error(
-      `Commit ${job.commit} is missing the configured build file ${job.config.build_file}, or it escapes the repository. Commit the Dockerfile/Compose definition before deploying.`,
+      `The folder ${job.config.context} is missing at commit ${job.commit}, or it escapes the repository.`,
     )
+  })
+  if (isStatic && !buildsSite) {
+    const index = await repositoryPath(context, 'index.html').catch(() => null)
+    if (!index || !(await stat(index)).isFile())
+      throw new Error(
+        `${job.config.context === '.' ? 'The site' : `The folder ${job.config.context}`} has no index.html. Choose the folder to publish, or set a build command that creates it.`,
+      )
   }
-  const context = await repositoryPath(root, job.config.context)
   if (!(await stat(file)).isFile() || !(await stat(context)).isDirectory())
     throw new Error('Invalid build file or context')
   await run(
@@ -285,10 +330,14 @@ export async function buildHelper() {
     secretFlags.push('--secret', `id=${key},src=${path}`)
   }
   const images: { tag: string; file: string }[] = []
-  if (job.config.kind === 'dockerfile') {
+  if (job.config.kind !== 'compose') {
     const tag = imageTag(job),
       artifact = 'image-0.tar'
-    console.log('Building Dockerfile inside rootless BuildKit.')
+    console.log(
+      isStatic
+        ? 'Building static site inside rootless BuildKit.'
+        : 'Building Dockerfile inside rootless BuildKit.',
+    )
     await run([
       'buildx',
       'build',

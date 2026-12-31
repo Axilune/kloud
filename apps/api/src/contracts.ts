@@ -1,3 +1,5 @@
+import { tunnelSchema } from '@kloud/protocol/tunnels'
+import { meshEndpointSchema, meshTargetSchema } from '@kloud/protocol/mesh'
 import { z, type OpenAPIHono } from '@hono/zod-openapi'
 import {
   setupSchema,
@@ -471,6 +473,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     'Read one-time invitation metadata using token query parameter',
     z.object({
       email: z.string().nullable(),
+      username: z.string(),
       existing_account: z.boolean(),
       organization: z.object({ slug: z.string(), name: z.string() }),
     }),
@@ -979,6 +982,99 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     true,
     202,
   )
+  const sitePath = `${platformPath}/files`
+  route('get', sitePath, 'List uploaded site files and limits', flexible)
+  route(
+    'put',
+    `${sitePath}/content`,
+    'Upload one site file as the raw request body; ?path= names it',
+    flexible,
+  )
+  route(
+    'post',
+    `${sitePath}/delete`,
+    'Delete some or all uploaded site files',
+    flexible,
+    z.object({
+      paths: z.array(z.string()).optional(),
+      all: z.literal(true).optional(),
+    }),
+  )
+  route(
+    'post',
+    `${sitePath}/release`,
+    'Freeze the uploaded files as a release for a static source',
+    z.object({ id: z.string().uuid(), files: z.number().int() }),
+    z.object({}),
+    true,
+    201,
+  )
+  route(
+    'put',
+    '/projects/{project}/git-connections/{id}/sharing',
+    'Choose the projects that may use a personal connection you created',
+    flexible,
+    z.object({ projects: z.array(z.string()) }),
+  )
+  route(
+    'post',
+    '/projects/{project}/git-connections/{id}/dockerfile',
+    'Commit a new Dockerfile to a branch with a connection you own',
+    z.object({ commit: z.string() }),
+    z.object({
+      service: z.string(),
+      repository: z.string(),
+      branch: z.string(),
+      path: z.string(),
+      content: z.string(),
+    }),
+    true,
+    201,
+  )
+  route('get', '/mesh', 'List private network servers and services', flexible)
+  route(
+    'put',
+    '/mesh/nodes/{connector}',
+    'Add a server to the private network or change its public address',
+    flexible,
+    z.object({ endpoint: meshEndpointSchema.nullable() }),
+  )
+  route(
+    'delete',
+    '/mesh/nodes/{connector}',
+    'Remove a server from the private network',
+    flexible,
+  )
+  route(
+    'post',
+    '/mesh/services',
+    'Share one address or container with the private network',
+    z.object({ id: z.string().uuid() }),
+    z.object({
+      name: z.string(),
+      connector_id: z.string().uuid(),
+      port: z.number().int(),
+      target: meshTargetSchema,
+    }),
+    true,
+    201,
+  )
+  route(
+    'delete',
+    '/mesh/services/{id}',
+    'Stop sharing a service with the private network',
+    flexible,
+  )
+  route(
+    'post',
+    '/tunnels',
+    'Give a service outside Kloud a public domain or port',
+    z.object({ id: z.string().uuid() }),
+    tunnelSchema,
+    true,
+    201,
+  )
+  route('delete', '/tunnels/{id}', 'Remove a public domain or port', flexible)
   route(
     'get',
     `${platformPath}/domains`,
@@ -990,7 +1086,11 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     `${platformPath}/domains`,
     'Save a managed NGINX route; does not change DNS',
     flexible,
-    z.object({ connector_id: z.string().uuid(), config: domainSchema }),
+    z.object({
+      connector_id: z.string().uuid(),
+      target_connector: z.string().uuid().optional(),
+      config: domainSchema,
+    }),
     true,
     201,
   )

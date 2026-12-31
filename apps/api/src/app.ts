@@ -2,10 +2,13 @@ import { organizations, organizationMiddleware } from './organizations.js'
 import { connectorUpdates } from './connector-updates.js'
 import { registryConnections } from './registry-connections.js'
 import { forwarding, forwardingWorker } from './forwarding.js'
+import { mesh, meshWorker } from './mesh.js'
+import { tunnels } from './tunnels.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
 import { githubAppSetup } from './github-app-setup.js'
 import { gitAdmin } from './git-admin.js'
+import { siteLimits } from '@kloud/protocol'
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
@@ -16,6 +19,7 @@ import { registerContracts } from './contracts.js'
 import { deploymentHooks, deployments } from './deployments.js'
 import { platform, platformWorker } from './platform.js'
 import { pm2 } from './pm2.js'
+import { sites } from './sites.js'
 import { connectorWorkspace } from './connector-workspace.js'
 
 export const app = new OpenAPIHono<Env>()
@@ -28,13 +32,17 @@ app.use('*', (c, next) =>
   bodyLimit({
     maxSize: /^\/projects\/[^/]+\/databases\/imports$/.test(c.req.path)
       ? 64 * 1024 * 1024
-      : /\/(?:configuration|variables)$/.test(c.req.path)
-        ? 1024 * 1024
-        : c.req.path.startsWith('/hooks/github/')
-          ? 2 * 1024 * 1024
-          : c.req.path.startsWith('/connectors/deployments/')
-            ? 350000
-            : 65536,
+      : /^\/projects\/[^/]+\/services\/[^/]+\/files\/content$/.test(c.req.path)
+        ? siteLimits.fileBytes
+        : /^\/projects\/[^/]+\/services\/[^/]+\/files\/delete$/.test(c.req.path)
+          ? 4 * 1024 * 1024
+          : /\/(?:configuration|variables)$/.test(c.req.path)
+            ? 1024 * 1024
+            : c.req.path.startsWith('/hooks/github/')
+              ? 2 * 1024 * 1024
+              : c.req.path.startsWith('/connectors/deployments/')
+                ? 350000
+                : 65536,
     onError: (c) => c.json({ error: 'Request too large' }, 413),
   })(c, next),
 )
@@ -49,7 +57,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding)\/(claim|proxy|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh)\/(claim|proxy|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -103,10 +111,14 @@ app.route('/', githubAppSetup)
 app.route('/', deploymentHooks)
 app.route('/', platformWorker)
 app.route('/', forwardingWorker)
+app.route('/', meshWorker)
 app.route('/', recoveryWorker)
 app.route('/', deployments)
+app.route('/', sites)
 app.route('/', platform)
 app.route('/', forwarding)
+app.route('/', mesh)
+app.route('/', tunnels)
 app.route('/', recovery)
 app.route('/', gitConnections)
 app.route('/', gitAdmin)

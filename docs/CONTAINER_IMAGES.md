@@ -47,99 +47,110 @@ for package permissions and authentication.
 
 ## Run the connector on a separate Linux server
 
-The recommended deployment is `compose.connector.auto.yaml`: one Compose file
-with its updater embedded, plus a dedicated `.env`. Automatic updates are enabled
-by default. Follow [single-file connector setup](CONNECTOR_UPDATES.md#single-file-installation)
-for the host directory and existing Compose project settings. It requires no
-repository checkout or separate update script. The manual-update installation
-below remains available for hosts with their own update management.
+Download `compose.connector.yaml` and `.env.connector.example` (save the latter as
+`.env`) into your chosen directory, such as `~/kloud` or
+`~/docker-compose-files/kloud`. No checkout, updater script, or feature overlays
+are needed. Requires Linux Docker Engine and Docker Compose 2.23.1 or newer.
 
-Only Docker with Compose, `compose.connector.yaml`, and a `.env` file are needed
-on the server. Copy the Compose file from this repository into a dedicated folder.
-Create a token in **Administration > Connectors**, then copy
-`.env.connector.example` to `.env` next to the Compose file and edit it. The minimal
-settings are:
+The dashboard shows ready-to-paste commands when you create a connector; see
+[installation](INSTALL.md). To do it by hand, create a token in
+**Administration > Connectors**, then edit `.env`:
 
 ```dotenv
-CONNECTOR_IMAGE=ghcr.io/owner/kloud-connector:latest
 API_URL=https://dashboard.example.com/api/
 CONNECTOR_TOKEN=replace-with-your-connector-token
-CONNECTOR_HOST=upstream-server
-DOCKER_GID=replace-with-socket-group-id
 ```
 
-Replace `owner` with your lowercase GitHub repository owner. Set
-`DOCKER_GID` to the output of `stat -c '%g' /var/run/docker.sock` on the server.
-Restrict access to the token file with `chmod 600 .env`. For a private image,
-log in to GHCR first as described above.
+Run Compose from the folder that holds both files, because automatic updates return to
+it. When you start Compose from elsewhere, set `KLOUD_UPDATE_DIRECTORY` to the output of
+`pwd -P` in that folder. Do not put `~` in `.env`. Restrict access with `chmod 600 .env`. The embedded updater requires anonymously
+pullable images; host `docker login` credentials are not inherited by the updater.
+Private images need a custom updater with registry credentials; see
+[connector updates](CONNECTOR_UPDATES.md).
 
-The Compose service uses `env_file: .env` to pass additional settings such as
-`RUNTIME_ENABLED`, `PROXY_ENABLED`, and `POLL_INTERVAL_MS` into the container.
-Compose's automatic `.env` loading alone only substitutes `${...}` values in the
-Compose file; it does not inject every variable into the service. Explicit
-`environment` entries take precedence over `env_file`; `DOCKER_SOCKET` stays
-`/var/run/docker.sock` to match the declared socket mount. Keep this `.env`
-dedicated to the connector, since all its variables are passed to the container.
+Start the connector:
 
-After editing `.env`, apply changes by recreating the connector:
+```sh
+docker compose -f compose.connector.yaml up -d
+docker compose -f compose.connector.yaml logs -f connector
+```
+
+For an existing installation, preserve its project name from `docker compose ls`
+by adding `-p YOUR_EXISTING_PROJECT` to each command. The updater automatically
+uses the same project name. Remove old overlay filenames from
+`KLOUD_UPDATE_COMPOSE_FILES`, or remove that setting to use `compose.connector.yaml`.
+Automatic image updates run every 15 minutes by default. Existing saved dashboard
+policies and explicit `CONNECTOR_AUTO_UPDATE=false` settings are preserved.
+
+## Capabilities through .env
+
+The same Compose file includes the mounts for every connector capability:
+
+| Capability | Configuration |
+| --- | --- |
+| Docker inventory | `DOCKER_ENABLED=true` (default) |
+| Container operations | `RUNTIME_ENABLED=true` (default) |
+| Builds and deployments | `DEPLOYMENTS_ENABLED=true` (default), writable `DEPLOYMENTS_DIR` |
+| Managed HTTP proxy | `PROXY_ENABLED=true` (default), writable `DEPLOYMENTS_DIR` |
+| PM2 | `PM2_ENABLED=true`, absolute `PM2_HOME`, host daemon's `PM2_UID` / `PM2_GID` |
+| PM2 file logs outside its home | Absolute `PM2_LOGS_DIR` containing those logs |
+| Host SSH terminal | `HOST_TERMINAL_ENABLED=true` and the `HOST_SSH_*` settings |
+| Managed PostgreSQL and backups | `DATABASES_ENABLED=true` (default), writable backup/staging directories |
+| Public TCP/UDP forwarding | `FORWARDING_ENABLED=true`, `CONNECTOR_NETWORK_MODE=host`, approved `FORWARDING_BIND_ADDRESSES` |
+
+Features without a default stay off until enabled in `.env`. An existing `.env` keeps its own values. Configured PM2 directories
+and SSH keys are mounted read-only. An unset PM2 directory uses an empty named
+volume, and an unset SSH key uses `/dev/null`; basic Docker inventory does not
+require PM2 or SSH setup. Set paths as absolute Linux host paths. Configure a
+common parent with `PM2_LOGS_DIR` if PM2 file logs span several directories.
+Use the narrowest common parent, rather than mounting the entire host filesystem.
+
+The connector runs as root by default. Access to the Docker socket already allows full
+control of the host, so this adds no access and needs no prepared folders. Setting
+`PM2_UID` and `PM2_GID` changes that user for the entire connector, and then
+`DOCKER_GID` must be the output of `stat -c '%g' /var/run/docker.sock`. Make storage and
+SSH key permissions match by preparing the directories first (adjust paths and IDs):
+
+```sh
+sudo install -d -o 1000 -g 1000 \
+  /var/lib/kloud/deployments \
+  /var/lib/kloud/backups \
+  /var/lib/kloud/database-staging
+```
+
+These bind mounts are included even when the associated feature is disabled.
+For existing recovery installations, `KLOUD_BACKUP_DIRECTORY` remains supported
+as a separate host source for the `BACKUP_DISK_ROOT` mount.
+Docker creates missing storage directories as root; a non-root connector still needs
+write access to them. Deployment paths are identical on
+the host and in the container so runtime Compose bind mounts resolve correctly.
+The image has a default working directory of `/app`; do not use relative storage
+paths. SSH keys must exist and be readable by the connector user. For bridged
+networking use `HOST_SSH_HOST=host.docker.internal`; with host networking use
+`HOST_SSH_HOST=127.0.0.1` to reach the host's SSH daemon.
+
+Host networking is required for dynamic forwarding and does not configure host
+firewall rules. Choose an unused `HEALTH_PORT` when using host networking; it
+binds on loopback. See [PM2](PM2.md), [host terminal](HOST_TERMINAL.md),
+[deployments](DEPLOYMENTS.md), [recovery](POSTGRESQL_RECOVERY.md), and
+[network setup](PRIVATE_CONNECTIVITY.md) for capability-specific host requirements.
+Application deployment helper images must match the connector's build protocol.
+
+## Apply configuration or rotate a token
+
+All `.env` settings are passed to the connector. Explicit Compose settings take
+precedence for paths translated into the container, the Compose project name,
+and the embedded update command. After editing `.env`, recreate the connector:
 
 ```sh
 docker compose -f compose.connector.yaml up -d --force-recreate connector
 ```
 
-`docker compose restart` does not apply environment changes. To verify a specific
-non-secret setting without printing tokens, for example:
+`docker compose restart` does not apply environment or mount changes. Add the
+same `-p` option for existing installations.
 
-```sh
-docker compose -f compose.connector.yaml exec connector printenv RUNTIME_ENABLED
-```
-
-To replace a connector credential, choose **Rotate token** on its card in
-**Administration > Connectors** (or its overview) and confirm. The old token is
-invalidated and the host is disconnected. Copy the new token shown beneath that
-connector's controls, update `CONNECTOR_TOKEN` in the host's `.env`, then run the
-recreate command above. The connector keeps its identity and resource assignments.
-**Delete connector** removes the connector from the dashboard and permanently
-invalidates its token after confirmation. Host workloads continue running.
-
-Feature flags do not add host mounts. For PM2, add `-f compose.connector.pm2.yaml`
-and configure `PM2_HOME`, `PM2_UID`, and `PM2_GID` as described in
-[PM2 setup](PM2.md). This override binds the host PM2 home read-only and uses the
-PM2 user's numeric IDs. To enable application builds, set
-`DEPLOYMENTS_ENABLED=true`, pull the configured helper image, and add this local
-`compose.connector.local.yaml` override:
-
-```yaml
-services:
-  connector:
-    volumes:
-      - ${DEPLOYMENTS_DIR:-/var/lib/kloud/deployments}:${DEPLOYMENTS_DIR:-/var/lib/kloud/deployments}
-```
-
-Prepare that directory for the connector's UID 1000 (adjust the path if changed):
-
-```sh
-sudo install -d -o 1000 -g 1000 /var/lib/kloud/deployments
-docker compose -f compose.connector.yaml -f compose.connector.local.yaml up -d --force-recreate connector
-```
-
-Use both Compose files on subsequent updates. See [deployment setup](DEPLOYMENTS.md)
-for host requirements and helper configuration.
-
-Start the connector:
-
-```sh
-docker compose -f compose.connector.yaml pull
-docker compose -f compose.connector.yaml up -d
-docker compose -f compose.connector.yaml logs -f connector
-```
-
-Run the first two commands again to install a newer image. Publishing an image
-does not automatically restart existing server containers. The connector needs
-outbound access to the dashboard and publishes no host ports.
-
-This Compose file enables Docker inventory and metrics. For application
-deployments, follow [deployment setup](DEPLOYMENTS.md) and set
-`DEPLOYMENTS_HELPER_IMAGE` to the published `kloud-build-helper` image with
-the same version or commit tag as the connector. Pull that helper image onto the
-host before deploying, especially when using a private package.
+To replace a credential, choose **Rotate token** on the connector's card or
+overview, copy the new token into `.env`, and recreate the connector. The old
+token is invalidated immediately. Identity and resource assignments remain.
+**Delete connector** permanently invalidates its token and removes it from the
+dashboard; host workloads continue running.

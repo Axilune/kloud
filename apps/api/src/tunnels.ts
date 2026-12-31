@@ -1,0 +1,156 @@
+/** Public domains and ports for services that Kloud did not deploy. */
+import { randomUUID } from 'node:crypto'
+import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
+import type { PoolClient } from 'pg'
+import { z } from 'zod'
+import type { MeshPublish } from '@kloud/protocol/mesh'
+import { tunnelSchema, type Tunnel } from '@kloud/protocol/tunnels'
+import { requireUser, type Env } from './auth.js'
+import { reserveRoutePort } from './mesh.js'
+import { demandServer, permissionTransaction } from './permissions.js'
+
+type Database = Pick<PoolClient, 'query'>
+
+export async function migrateTunnels(db: Database) {
+  if (
+    (await db.query('SELECT version FROM migrations WHERE version=36')).rowCount
+  )
+    return
+  await db.query(`
+    CREATE TABLE tunnels (
+      id uuid PRIMARY KEY, name text NOT NULL,
+      connector_id uuid NOT NULL REFERENCES mesh_nodes ON DELETE CASCADE,
+      entry_connector uuid NOT NULL REFERENCES mesh_nodes ON DELETE CASCADE,
+      target jsonb NOT NULL, entry jsonb NOT NULL,
+      mesh_port integer NOT NULL UNIQUE, created timestamptz NOT NULL DEFAULT now()
+    );
+    CREATE UNIQUE INDEX tunnels_hostname ON tunnels((entry->>'hostname')) WHERE entry->>'kind'='domain';
+    CREATE UNIQUE INDEX tunnels_port ON tunnels(entry_connector,(entry->>'protocol'),(entry->>'port')) WHERE entry->>'kind'='port';
+    INSERT INTO migrations(version) VALUES(36);
+  `)
+}
+
+export async function tunnelPorts(
+  db: Database,
+  connector: string,
+): Promise<MeshPublish[]> {
+  return (
+    await db.query(
+      "SELECT id,entry,mesh_port FROM tunnels WHERE entry_connector=$1 AND entry->>'kind'='port' ORDER BY id",
+      [connector],
+    )
+  ).rows.map(({ id, entry, mesh_port }) => ({
+    key: id,
+    protocol: entry.protocol,
+    port: entry.port,
+    mesh_port,
+    proxy_protocol: entry.proxy_protocol,
+    sources: entry.sources,
+  }))
+}
+/** Everything NGINX on a server routes, in the order it is hashed. */
+export async function proxyRoutes(db: Database, connector: string) {
+  const services = (
+    await db.query(
+      'SELECT project,service,config,mesh_port FROM service_domains WHERE connector_id=$1 ORDER BY id',
+      [connector],
+    )
+  ).rows.map(({ mesh_port, ...route }) =>
+    mesh_port === null ? route : { ...route, mesh_port },
+  )
+  const external = (
+    await db.query(
+      "SELECT id,entry,mesh_port FROM tunnels WHERE entry_connector=$1 AND entry->>'kind'='domain' ORDER BY id",
+      [connector],
+    )
+  ).rows.map(({ id, entry, mesh_port }) => ({
+    project: '',
+    service: '',
+    mesh_port,
+    external: true,
+    config: {
+      hostname: entry.hostname,
+      path: '/',
+      port: mesh_port,
+      container: id,
+      https: entry.https,
+      redirect: true,
+    },
+  }))
+  return [...services, ...external] as {
+    project: string
+    service: string
+    config: any
+    mesh_port?: number
+    external?: boolean
+  }[]
+}
+
+export const tunnels = new Hono<Env>()
+tunnels.use('/tunnels', requireUser)
+tunnels.use('/tunnels/*', requireUser)
+tunnels.post('/tunnels', async (c) => {
+  // Any device a server can reach may be named, so this is not a project role.
+  demandServer(c.get('user'), 'connectors.manage')
+  const body: Tunnel = tunnelSchema.parse(await c.req.json())
+  const id = randomUUID()
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    demandServer(actor, 'connectors.manage')
+    // Also serializes with other domains, so a hostname has one owner.
+    const port = await reserveRoutePort(
+      db,
+      body.entry_connector,
+      body.connector_id,
+    )
+    if (body.entry.kind === 'domain') {
+      const proxy = await db.query(
+        "SELECT 1 FROM connectors WHERE id=$1 AND 'proxy'=ANY(capabilities)",
+        [body.entry_connector],
+      )
+      if (!proxy.rowCount)
+        throw new HTTPException(409, {
+          message: 'Managed NGINX is not enabled on the server visitors use',
+        })
+      const used = await db.query(
+        `SELECT 1 FROM service_domains WHERE config->>'hostname'=$1
+         UNION ALL SELECT 1 FROM tunnels WHERE entry->>'hostname'=$1 LIMIT 1`,
+        [body.entry.hostname],
+      )
+      if (used.rowCount)
+        throw new HTTPException(409, { message: 'This domain is already used' })
+    } else {
+      const used = await db.query(
+        `SELECT 1 FROM tunnels WHERE entry_connector=$1 AND entry->>'protocol'=$2 AND (entry->>'port')::int=$3
+         UNION ALL SELECT 1 FROM service_listeners WHERE connector_id=$1 AND (config->>'enabled')::boolean AND config->>'protocol'=$2 AND (config->>'port')::int=$3
+         LIMIT 1`,
+        [body.entry_connector, body.entry.protocol, body.entry.port],
+      )
+      if (used.rowCount)
+        throw new HTTPException(409, {
+          message: 'This port is already used on that server',
+        })
+    }
+    await db.query(
+      'INSERT INTO tunnels(id,name,connector_id,entry_connector,target,entry,mesh_port) VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [
+        id,
+        body.name,
+        body.connector_id,
+        body.entry_connector,
+        body.target,
+        body.entry,
+        port,
+      ],
+    )
+  })
+  return c.json({ id }, 201)
+})
+tunnels.delete('/tunnels/:id', async (c) => {
+  const id = z.string().uuid().parse(c.req.param('id'))
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    demandServer(actor, 'connectors.manage')
+    await db.query('DELETE FROM tunnels WHERE id=$1', [id])
+  })
+  return c.json({ removed: true })
+})

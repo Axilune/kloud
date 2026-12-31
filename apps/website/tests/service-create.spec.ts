@@ -164,35 +164,27 @@ test('visual picker supports keyboard navigation and preserves source drafts and
   await setup(page)
   await expect(page.getByRole('textbox')).toHaveCount(0)
   for (const name of [
-    'GitHub application',
-    'GitHub Compose',
+    'Git repository',
+    'Static site',
     'Docker image',
     'Docker Compose',
   ])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible()
-  const github = page.getByRole('button', {
-    name: 'GitHub application',
-    exact: true,
-  })
-  await github.focus()
-  await github.press('Enter')
+  const image = page.getByRole('button', { name: 'Docker image', exact: true })
+  await image.focus()
+  await image.press('Enter')
   await expect(page.getByLabel('Service name')).toBeFocused()
   await page
-    .getByRole('button', { name: 'About GitHub application', exact: true })
+    .getByRole('button', { name: 'About Docker image', exact: true })
     .focus()
   await expect(page.getByRole('tooltip')).toContainText(
-    'Build paths are relative',
+    'complete image reference',
   )
   await page.getByLabel('Service name').fill('My web')
-  await page.getByLabel('GitHub repository (owner/repo)').fill('owner/web')
+  await page.getByLabel('Image', { exact: true }).fill('redis:7-alpine')
   await expect(
     page.getByRole('radio', { name: 'Deploy to Production' }),
   ).toHaveAttribute('aria-checked', 'true')
-  await expect(page.getByLabel('Branch')).toBeHidden()
-  await page
-    .getByRole('button', { name: 'Build settings', exact: true })
-    .click()
-  await page.getByLabel('Branch').fill('production')
   await page
     .getByRole('button', { name: 'Advanced settings', exact: true })
     .click()
@@ -202,28 +194,38 @@ test('visual picker supports keyboard navigation and preserves source drafts and
     'custom-service',
   )
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  await expect(github).toBeFocused()
-  await page.getByRole('button', { name: 'Docker image', exact: true }).click()
-  await page.getByLabel('Image', { exact: true }).fill('redis:7-alpine')
+  await expect(image).toBeFocused()
+  await page
+    .getByRole('button', { name: 'Docker Compose', exact: true })
+    .click()
   await expect(page.getByLabel('Service name')).toHaveValue('Renamed service')
   await page.getByRole('button', { name: 'Change', exact: true }).click()
-  await github.click()
-  await expect(page.getByLabel('GitHub repository (owner/repo)')).toHaveValue(
-    'owner/web',
-  )
-  await page
-    .getByRole('button', { name: 'Build settings', exact: true })
-    .click()
-  await expect(page.getByLabel('Branch')).toHaveValue('production')
-  await expect(
-    page.getByRole('button', { name: 'Build settings', exact: true }),
-  ).toContainText('1')
-  await page.getByRole('button', { name: 'Change', exact: true }).click()
-  await page.getByRole('button', { name: 'Docker image', exact: true }).click()
+  await image.click()
   await expect(page.getByLabel('Image', { exact: true })).toHaveValue(
     'redis:7-alpine',
   )
 })
+
+for (const [source, action, setupStep] of [
+  ['Git repository', 'Continue to repository setup', 'repository'],
+  ['Static site', 'Continue to upload', 'upload'],
+] as const)
+  test(`${source} only asks for a name before its setup page`, async ({
+    page,
+  }) => {
+    const calls = await setup(page)
+    await page.getByRole('button', { name: source, exact: true }).click()
+    await page.getByLabel('Service name').fill('My site')
+    await expect(
+      page.getByRole('button', { name: 'Create and deploy', exact: true }),
+    ).toHaveCount(0)
+    await page.getByRole('button', { name: action, exact: true }).click()
+    await expect(page).toHaveURL(
+      `/projects/demo/applications/my-site?setup=${setupStep}`,
+    )
+    expect(calls.created).toHaveLength(1)
+    expect(calls.configurations).toHaveLength(0)
+  })
 
 test('unavailable hosts are explained and multiple eligible hosts require an explicit selection', async ({
   page,
@@ -316,40 +318,6 @@ test('collapsed validation errors reveal the affected settings without losing co
   expect(calls.configurations[0].config.source.registry.password).toBe('secret')
 })
 
-test('schema errors open build settings and focus the invalid field', async ({
-  page,
-}) => {
-  const calls = await setup(page)
-  await page
-    .getByRole('button', { name: 'GitHub application', exact: true })
-    .click()
-  await page.getByLabel('Service name').fill('Build test')
-  await page
-    .getByLabel('GitHub repository (owner/repo)')
-    .fill('invalid-repository')
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
-  await expect(page.locator('[data-slot="alert"]')).toContainText('Repository')
-  await expect(page.getByLabel('GitHub repository (owner/repo)')).toBeFocused()
-  await expect(
-    page.getByRole('button', { name: 'Build settings', exact: true }),
-  ).toHaveAttribute('aria-expanded', 'false')
-  await page.getByLabel('GitHub repository (owner/repo)').fill('owner/repo')
-  await page
-    .getByRole('button', { name: 'Build settings', exact: true })
-    .click()
-  await page.getByLabel('Build file', { exact: true }).fill('../Dockerfile')
-  await page
-    .getByRole('button', { name: 'Build settings', exact: true })
-    .click()
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
-  await expect(page.getByLabel('Build file', { exact: true })).toBeVisible()
-  await expect(page.getByLabel('Build file', { exact: true })).toBeFocused()
-  await expect(page.locator('[data-slot="alert"]')).toContainText(
-    'Build settings',
-  )
-  expect(calls.created).toHaveLength(0)
-})
-
 test('Compose creation ignores inactive runtime overrides while source changes preserve them', async ({
   page,
 }) => {
@@ -382,56 +350,27 @@ test('Compose creation ignores inactive runtime overrides while source changes p
   expect(calls.created[0].type).toBe('compose')
 })
 
-test('explicit Git deployment reveals a commit field and duplicate submits do not recreate services', async ({
+test('a failed deployment can be retried without creating the service again', async ({
   page,
 }) => {
   const calls = await setup(page, { failDeploy: true })
-  await page
-    .getByRole('button', { name: 'GitHub application', exact: true })
-    .click()
-  await page.getByLabel('Service name').fill('Git deploy')
-  await page.getByLabel('GitHub repository (owner/repo)').fill('owner/repo')
-  await expect(page.getByLabel('Commit SHA', { exact: true })).toHaveCount(0)
-  await page
-    .getByRole('button', { name: 'Create and deploy', exact: true })
-    .click()
-  await expect(page.getByLabel('Commit SHA', { exact: true })).toBeFocused()
-  expect(calls.created).toHaveLength(0)
-  await page.getByLabel('Commit SHA', { exact: true }).fill('a'.repeat(40))
-  await page.getByRole('button', { name: 'Deploy now', exact: true }).click()
+  await image(page)
+  const deploy = page.getByRole('button', {
+    name: 'Create and deploy',
+    exact: true,
+  })
+  await deploy.click()
   await expect(page.locator('[data-slot="alert"]')).toHaveText(
     'Queue temporarily unavailable',
   )
-  await page.getByRole('button', { name: 'Deploy now', exact: true }).click()
-  await expect(page).toHaveURL('/projects/demo/applications/git-deploy')
+  await deploy.click()
+  await expect(page).toHaveURL('/projects/demo/applications/my-image')
   expect(calls.created).toHaveLength(1)
   expect(calls.configurations).toHaveLength(1)
   expect(calls.deployments).toHaveLength(2)
   expect(calls.deployments[0].request_key).toBe(
     calls.deployments[1].request_key,
   )
-  expect(calls.deployments[1].commit).toBe('a'.repeat(40))
-})
-
-test('saving after Git deployment is chosen does not require a commit or enqueue a build', async ({
-  page,
-}) => {
-  const calls = await setup(page)
-  await page
-    .getByRole('button', { name: 'GitHub Compose', exact: true })
-    .click()
-  await page.getByLabel('Service name').fill('Git stack')
-  await page.getByLabel('GitHub repository (owner/repo)').fill('owner/stack')
-  await expect(
-    page.getByRole('button', { name: 'Environment and secrets', exact: true }),
-  ).toHaveCount(0)
-  await page
-    .getByRole('button', { name: 'Create and deploy', exact: true })
-    .click()
-  await page.getByLabel('Commit SHA', { exact: true }).fill('not-a-commit')
-  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
-  await expect(page).toHaveURL('/projects/demo/applications/git-stack')
-  expect(calls.deployments).toHaveLength(0)
 })
 
 test('failed configuration saves preserve values and retry metadata only once', async ({
@@ -480,7 +419,7 @@ test('create-only users get naming without host or deployment configuration; den
   await expect(page).toHaveURL('/projects/demo/applications/requested-stack')
   expect(calls.created[0].type).toBe('compose')
   expect(calls.configurations).toHaveLength(0)
-  await page.unrouteAll({ behavior: 'wait' })
+  // The newer routes win, and the page never sees a moment without an API.
   await setup(page, { canCreate: false })
   await expect(
     page.getByText('You need permission to create services in this project.'),
@@ -532,9 +471,7 @@ test('build secrets use inline validation and keyboard entry without browser pro
   page,
 }) => {
   const calls = await setup(page)
-  await page
-    .getByRole('button', { name: 'GitHub application', exact: true })
-    .click()
+  await page.getByRole('button', { name: 'Docker image', exact: true }).click()
   const entry = page.getByLabel('New build secret ID', { exact: true })
   await entry.fill('invalid id')
   await page

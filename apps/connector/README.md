@@ -6,8 +6,9 @@ For an opt-in browser SSH shell on the host, see
 For prebuilt GHCR images and a standalone Compose deployment on a separate server,
 see [published container images](../../docs/CONTAINER_IMAGES.md).
 
-For servers, use `compose.connector.auto.yaml`, which includes a trusted updater
-and enables automatic image updates every 15 minutes by default. See
+For servers, use `compose.connector.yaml`, which includes all capability mounts
+and a trusted updater. Configure capabilities in `.env`; automatic image updates
+run every 15 minutes by default. See
 [connector updates](../../docs/CONNECTOR_UPDATES.md) for setup and existing
 installation migration. A saved dashboard policy or explicit host opt-out is
 preserved.

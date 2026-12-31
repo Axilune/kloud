@@ -17,7 +17,7 @@ import {
   Container,
   FileCode2,
   GitBranch,
-  Layers,
+  FolderUp,
   Server,
   Info,
   type LucideIcon,
@@ -40,16 +40,15 @@ import { CollapsibleSection } from './components/ui/collapsible'
 import QuickTip from './components/quickTip'
 import { Alert, AlertDescription } from './components/ui/alert'
 
-type SourceKey = 'dockerfile' | 'git-compose' | 'image' | 'compose'
+type SourceKey = 'git' | 'upload' | 'image' | 'compose'
 const sourceHelp: Record<SourceKey, string> = {
-  dockerfile:
-    'Build paths are relative to the repository root. Change the branch, Dockerfile, or build context in Build settings.',
-  'git-compose':
-    'The repository’s Compose file defines environment variables, ports, volumes, networks, and health checks for the stack.',
+  git: 'After you pick a repository, Kloud lists the Compose files, Dockerfiles and static sites it finds. You choose one and can change every path.',
+  upload:
+    'Your files are kept in Kloud and served by NGINX. Publish again after changing them.',
   image:
     'Use a complete image reference, including its registry and tag or digest. Add credentials only for private registries.',
   compose:
-    'Compose defines the stack’s runtime settings. Use image references here; choose GitHub Compose for repository builds.',
+    'Compose defines the stack’s runtime settings. Use image references here; choose Git repository for builds.',
 }
 const sources: {
   key: SourceKey
@@ -59,18 +58,19 @@ const sources: {
   group: string
 }[] = [
   {
-    key: 'dockerfile',
-    title: 'GitHub application',
-    description: 'Build from a Dockerfile.',
+    key: 'git',
+    title: 'Git repository',
+    description:
+      'Deploy a Compose stack, a Dockerfile or a static site from GitHub or Forgejo.',
     icon: GitBranch,
-    group: 'From a repository',
+    group: 'From your code',
   },
   {
-    key: 'git-compose',
-    title: 'GitHub Compose',
-    description: 'Deploy a stack from a repository.',
-    icon: Layers,
-    group: 'From a repository',
+    key: 'upload',
+    title: 'Static site',
+    description: 'Upload HTML files, a folder or a ZIP file.',
+    icon: FolderUp,
+    group: 'From your code',
   },
   {
     key: 'image',
@@ -87,24 +87,12 @@ const sources: {
     group: 'From Docker',
   },
 ]
+/** These sources are set up on the service page after it is created. */
+const setupLater = (key: SourceKey | null) => key === 'git' || key === 'upload'
 function sourceConfig(key: SourceKey): PlatformConfig['source'] {
-  if (key === 'image') return { type: 'image', image: '' }
-  if (key === 'compose') return { type: 'compose', content: '' }
-  return {
-    type: 'github',
-    config: {
-      connector_id: '',
-      container_name: 'managed',
-      repository: '',
-      branch: 'main',
-      kind: key === 'dockerfile' ? 'dockerfile' : 'compose',
-      build_file: key === 'dockerfile' ? 'Dockerfile' : 'compose.yaml',
-      context: '.',
-      service: 'app',
-      enabled: true,
-      managed: true,
-    },
-  }
+  return key === 'compose'
+    ? { type: 'compose', content: '' }
+    : { type: 'image', image: '' }
 }
 function generatedSlug(name: string) {
   return name
@@ -149,21 +137,18 @@ export function ServiceCreatePage({
   const [error, setError] = useState(''),
     [fieldError, setFieldError] = useState(''),
     [busy, setBusy] = useState(false),
-    [created, setCreated] = useState(false),
-    [deploying, setDeploying] = useState(false),
-    [commit, setCommit] = useState('')
+    [created, setCreated] = useState(false)
   const submitting = useRef(false),
     requestKey = useRef(crypto.randomUUID()),
     deploymentFingerprint = useRef(''),
     savedRevision = useRef<{ fingerprint: string; id: string } | null>(null)
-  const nameField = useRef<HTMLInputElement>(null),
-    commitField = useRef<HTMLInputElement>(null)
+  const nameField = useRef<HTMLInputElement>(null)
   const { data: hosts, error: hostError } = usePolling<Host[]>(
     canCreate && canDeploy ? `/projects/${project}/hosts` : null,
   )
   const slug = customSlug ?? generatedSlug(name)
   const source = sources.find((s) => s.key === selected) ?? sources[0]!
-  const compose = selected === 'compose' || selected === 'git-compose'
+  const compose = selected === 'compose'
   const eligible = hosts?.filter((h) => !hostIssue(h)) ?? []
   useEffect(() => {
     if (!config.connector_id && eligible.length === 1)
@@ -172,9 +157,6 @@ export function ServiceCreatePage({
   useEffect(() => {
     if (selected) nameField.current?.focus()
   }, [selected])
-  useEffect(() => {
-    if (deploying) commitField.current?.focus()
-  }, [deploying])
   function choose(key: SourceKey) {
     if (selected) drafts.current[selected] = config.source
     setConfig((value) => ({
@@ -184,7 +166,6 @@ export function ServiceCreatePage({
     setSelected(key)
     setError('')
     setFieldError('')
-    setDeploying(false)
   }
   function change() {
     if (selected) drafts.current[selected] = config.source
@@ -207,7 +188,7 @@ export function ServiceCreatePage({
     event.preventDefault()
     if (submitting.current || !selected) return
     const form = event.currentTarget
-    if (selected === 'dockerfile' || selected === 'git-compose') {
+    if (setupLater(selected)) {
       if (!name.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
         setFieldError('Enter a service name and valid slug.')
         markFieldInvalid(
@@ -226,14 +207,14 @@ export function ServiceCreatePage({
           await api(`/projects/${project}/services`, 'POST', {
             name,
             slug,
-            type: selected === 'git-compose' ? 'compose' : 'application',
+            type: 'application',
             description: '',
           })
         setCreated(true)
         await navigate({
           to: '/projects/$projectSlug/applications/$appSlug',
           params: { projectSlug: project, appSlug: slug },
-          search: { setup: 'repository' },
+          search: { setup: selected === 'git' ? 'repository' : 'upload' },
         })
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Unable to create service')
@@ -276,17 +257,6 @@ export function ServiceCreatePage({
     const desired: PlatformConfig = {
       ...config,
       runtime: config.runtime,
-      source:
-        config.source.type === 'github'
-          ? {
-              ...config.source,
-              config: {
-                ...config.source.config,
-                connector_id: config.connector_id,
-                container_name: `kloud-${project}-${slug}`,
-              },
-            }
-          : config.source,
     }
     if (canDeploy) {
       const parsed = platformConfigSchema.safeParse(desired)
@@ -295,22 +265,19 @@ export function ServiceCreatePage({
           path = issue.path.join('.')
         const section = path.includes('registry')
           ? 'Registry credentials'
-          : path.startsWith('source.config') &&
-              path !== 'source.config.repository'
-            ? 'Build settings'
-            : path.startsWith('runtime')
-              ? path.includes('environment')
-                ? 'Environment and secrets'
-                : path.includes('ports')
-                  ? 'Published ports'
-                  : path.includes('volumes')
-                    ? 'Persistent volumes'
-                    : path.includes('networks')
-                      ? 'Networks'
-                      : path.includes('healthcheck')
-                        ? 'Health check'
-                        : 'Resources and restart'
-              : null
+          : path.startsWith('runtime')
+            ? path.includes('environment')
+              ? 'Environment and secrets'
+              : path.includes('ports')
+                ? 'Published ports'
+                : path.includes('volumes')
+                  ? 'Persistent volumes'
+                  : path.includes('networks')
+                    ? 'Networks'
+                    : path.includes('healthcheck')
+                      ? 'Health check'
+                      : 'Resources and restart'
+            : null
         if (section) reveal(section)
         const label =
           section ??
@@ -318,9 +285,7 @@ export function ServiceCreatePage({
             ? 'Deployment host'
             : config.source.type === 'image'
               ? 'Image'
-              : config.source.type === 'compose'
-                ? 'Compose definition'
-                : 'Repository')
+              : 'Compose definition')
         setFieldError(`${label}: ${issue.message}`)
         requestAnimationFrame(() => {
           const exact = Array.from(
@@ -344,19 +309,6 @@ export function ServiceCreatePage({
       }
       if (!hosts?.some((h) => h.id === config.connector_id && !hostIssue(h))) {
         setFieldError('Choose a connected host with deployments enabled.')
-        return
-      }
-      if (
-        wantsDeploy &&
-        desired.source.type === 'github' &&
-        !/^[a-f0-9]{40}$/.test(commit)
-      ) {
-        setFieldError('Enter a full 40-character commit SHA.')
-        markFieldInvalid(
-          commitField.current,
-          'Enter a full 40-character commit SHA.',
-        )
-        commitField.current?.focus()
         return
       }
     }
@@ -384,7 +336,7 @@ export function ServiceCreatePage({
           requestKey.current = crypto.randomUUID()
         }
         if (wantsDeploy) {
-          const fingerprint = `${savedRevision.current!.id}:${desired.source.type === 'github' ? commit : ''}`
+          const fingerprint = savedRevision.current!.id
           if (deploymentFingerprint.current !== fingerprint) {
             deploymentFingerprint.current = fingerprint
             requestKey.current = crypto.randomUUID()
@@ -392,7 +344,6 @@ export function ServiceCreatePage({
           await api(`/projects/${project}/services/${slug}/deploy`, 'POST', {
             revision: savedRevision.current!.id,
             request_key: requestKey.current,
-            ...(desired.source.type === 'github' ? { commit } : {}),
           })
         }
       }
@@ -440,7 +391,7 @@ export function ServiceCreatePage({
           </Alert>
         ) : !selected ? (
           <div className="grid gap-6 md:grid-cols-2">
-            {['From a repository', 'From Docker'].map((group) => (
+            {['From your code', 'From Docker'].map((group) => (
               <section key={group} className="min-w-0 flex flex-col gap-3">
                 <h2 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
                   {group}
@@ -535,14 +486,11 @@ export function ServiceCreatePage({
                         onChange={(e) => setName(e.target.value)}
                       />
                     </Field>
-                    {canDeploy &&
-                    (selected === 'dockerfile' ||
-                      selected === 'git-compose') ? (
+                    {canDeploy && setupLater(selected) ? (
                       <p className="text-sm text-muted-foreground">
-                        Create this service, then select a GitHub App
-                        installation and repository, or connect using a
-                        repository URL and personal access token. Creating the
-                        service does not deploy it.
+                        {selected === 'git'
+                          ? 'Next you connect a GitHub App or an access token and pick the repository. Creating the service does not deploy it.'
+                          : 'Next you upload your files and publish them. Creating the service does not deploy it.'}
                       </p>
                     ) : (
                       canDeploy && (
@@ -554,103 +502,99 @@ export function ServiceCreatePage({
                       )
                     )}
                   </Card>
-                  {canDeploy &&
-                    selected !== 'dockerfile' &&
-                    selected !== 'git-compose' && (
-                      <section
-                        className="flex flex-col gap-3"
-                        aria-label="Deployment host"
-                      >
-                        <div className="flex items-center justify-between">
-                          <h2 className="text-sm font-medium">
-                            Deployment host
-                          </h2>
-                          <span className="text-xs text-muted-foreground">
-                            {eligible.length} available
-                          </span>
-                        </div>
-                        <ErrorMessage message={hostError} />
-                        {!hosts && !hostError && (
-                          <p
-                            role="status"
-                            className="text-sm text-muted-foreground"
-                          >
-                            Loading hosts…
-                          </p>
-                        )}
-                        {hosts?.length === 0 && (
-                          <Card
-                            size="compact"
-                            className="text-sm text-muted-foreground"
-                          >
-                            No hosts connected. Add a connector to deploy
-                            services.
-                          </Card>
-                        )}
-                        <ToggleGroup
-                          type="single"
-                          value={config.connector_id}
-                          spacing={3}
-                          className="grid w-full gap-3 sm:grid-cols-2"
-                          aria-label="Deployment host"
-                          onValueChange={(connector_id) => {
-                            if (connector_id)
-                              setConfig({ ...config, connector_id })
-                          }}
+                  {canDeploy && !setupLater(selected) && (
+                    <section
+                      className="flex flex-col gap-3"
+                      aria-label="Deployment host"
+                    >
+                      <div className="flex items-center justify-between">
+                        <h2 className="text-sm font-medium">Deployment host</h2>
+                        <span className="text-xs text-muted-foreground">
+                          {eligible.length} available
+                        </span>
+                      </div>
+                      <ErrorMessage message={hostError} />
+                      {!hosts && !hostError && (
+                        <p
+                          role="status"
+                          className="text-sm text-muted-foreground"
                         >
-                          {hosts?.map((host) => {
-                            const issue = hostIssue(host),
-                              active = config.connector_id === host.id
-                            return (
-                              <ToggleGroupItem
-                                key={host.id}
-                                value={host.id}
-                                aria-label={`Deploy to ${host.name}`}
-                                aria-describedby={`host-state-${host.id}`}
-                                disabled={!!issue}
-                                variant="choice"
-                                className="h-auto w-full justify-start p-4 text-left"
-                              >
-                                <Server
+                          Loading hosts…
+                        </p>
+                      )}
+                      {hosts?.length === 0 && (
+                        <Card
+                          size="compact"
+                          className="text-sm text-muted-foreground"
+                        >
+                          No hosts connected. Add a connector to deploy
+                          services.
+                        </Card>
+                      )}
+                      <ToggleGroup
+                        type="single"
+                        value={config.connector_id}
+                        spacing={3}
+                        className="grid w-full gap-3 sm:grid-cols-2"
+                        aria-label="Deployment host"
+                        onValueChange={(connector_id) => {
+                          if (connector_id)
+                            setConfig({ ...config, connector_id })
+                        }}
+                      >
+                        {hosts?.map((host) => {
+                          const issue = hostIssue(host),
+                            active = config.connector_id === host.id
+                          return (
+                            <ToggleGroupItem
+                              key={host.id}
+                              value={host.id}
+                              aria-label={`Deploy to ${host.name}`}
+                              aria-describedby={`host-state-${host.id}`}
+                              disabled={!!issue}
+                              variant="choice"
+                              className="h-auto w-full justify-start p-4 text-left"
+                            >
+                              <Server
+                                data-icon="inline-start"
+
+                                className="shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block break-all text-sm font-medium">
+                                  {host.name}
+                                </span>
+                                <span
+                                  id={`host-state-${host.id}`}
+                                  className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
+                                >
+                                  <span
+                                    className={cn(
+                                      'size-1.5 rounded-full',
+                                      issue
+                                        ? 'bg-muted-foreground'
+                                        : 'bg-status-success',
+                                    )}
+                                    aria-hidden="true"
+                                  />
+                                  {issue ?? 'Connected'}
+                                </span>
+                              </span>
+                              {active && !issue && (
+                                <Check
                                   data-icon="inline-start"
 
                                   className="shrink-0"
                                   aria-hidden="true"
                                 />
-                                <span className="min-w-0 flex-1">
-                                  <span className="block break-all text-sm font-medium">
-                                    {host.name}
-                                  </span>
-                                  <span
-                                    id={`host-state-${host.id}`}
-                                    className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"
-                                  >
-                                    <span
-                                      className={cn(
-                                        'size-1.5 rounded-full',
-                                        issue
-                                          ? 'bg-muted-foreground'
-                                          : 'bg-status-success',
-                                      )}
-                                      aria-hidden="true"
-                                    />
-                                    {issue ?? 'Connected'}
-                                  </span>
-                                </span>
-                                {active && !issue && (
-                                  <Check
-                                    data-icon="inline-start"
-
-                                    className="shrink-0"
-                                    aria-hidden="true"
-                                  />
-                                )}
-                              </ToggleGroupItem>
-                            )
-                          })}
-                        </ToggleGroup>
-                      </section>
-                    )}
+                              )}
+                            </ToggleGroupItem>
+                          )
+                        })}
+                      </ToggleGroup>
+                    </section>
+                  )}
                   <CollapsibleSection
                     title="Advanced settings"
                     count={customSlug !== undefined ? 1 : 0}
@@ -670,7 +614,7 @@ export function ServiceCreatePage({
                       />
                     </Field>
                   </CollapsibleSection>
-                  {canDeploy && !compose && (
+                  {canDeploy && !compose && !setupLater(selected) && (
                     <RuntimeFields
                       allowPlaintext
                       value={config.runtime}
@@ -718,23 +662,6 @@ export function ServiceCreatePage({
                   </Card>
                 </aside>
               </div>
-              {deploying && config.source.type === 'github' && (
-                <Card className="flex flex-col gap-3">
-                  <Field>
-                    <FieldLabel>Commit SHA</FieldLabel>
-                    <Input
-                      ref={commitField}
-                      maxLength={40}
-                      placeholder="40-character commit SHA"
-                      value={commit}
-                      onChange={(e) => setCommit(e.target.value)}
-                    />
-                  </Field>
-                  <p className="text-xs text-muted-foreground">
-                    Deploy this exact commit from your repository.
-                  </p>
-                </Card>
-              )}
               <ErrorMessage message={error || fieldError} />
               {created && error && (
                 <Button asChild>
@@ -747,16 +674,14 @@ export function ServiceCreatePage({
                   </Link>
                 </Button>
               )}
-              {canDeploy &&
-                selected !== 'dockerfile' &&
-                selected !== 'git-compose' && (
-                  <DeploymentPolicyFields
-                    value={config.deployment}
-                    onChange={(deployment) =>
-                      setConfig({ ...config, deployment })
-                    }
-                  />
-                )}
+              {canDeploy && !setupLater(selected) && (
+                <DeploymentPolicyFields
+                  value={config.deployment}
+                  onChange={(deployment) =>
+                    setConfig({ ...config, deployment })
+                  }
+                />
+              )}
               {canDeploy && selected === 'compose' && (
                 <Card className="flex flex-col gap-3">
                   <CardHeader>
@@ -791,48 +716,26 @@ export function ServiceCreatePage({
               <div className="flex flex-wrap items-center justify-between gap-3 bg-background py-4">
                 <Separator className="basis-full" />
                 <span className="text-xs text-muted-foreground">
-                  {deploying
-                    ? 'Deploy after saving'
-                    : 'Saving a draft does not deploy.'}
+                  Saving a draft does not deploy.
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="primary"
-                    type="submit"
-                    onClick={() => setDeploying(false)}
-                    disabled={busy}
-                  >
+                  <Button variant="primary" type="submit" disabled={busy}>
                     {busy
                       ? 'Saving…'
                       : canDeploy
-                        ? selected === 'dockerfile' ||
-                          selected === 'git-compose'
-                          ? 'Continue to repository setup'
+                        ? setupLater(selected)
+                          ? selected === 'git'
+                            ? 'Continue to repository setup'
+                            : 'Continue to upload'
                           : 'Save draft'
                         : 'Create service'}
                   </Button>
-                  {canDeploy &&
-                    selected !== 'dockerfile' &&
-                    selected !== 'git-compose' && (
-                      <Button
-                        type={
-                          config.source.type !== 'github' || deploying
-                            ? 'submit'
-                            : 'button'
-                        }
-                        data-deploy="true"
-                        disabled={busy}
-                        onClick={(event) => {
-                          if (config.source.type === 'github' && !deploying) {
-                            event.preventDefault()
-                            setDeploying(true)
-                          }
-                        }}
-                      >
-                        {deploying ? 'Deploy now' : 'Create and deploy'}
-                        <ArrowRight data-icon="inline-start" />
-                      </Button>
-                    )}
+                  {canDeploy && !setupLater(selected) && (
+                    <Button type="submit" data-deploy="true" disabled={busy}>
+                      Create and deploy
+                      <ArrowRight data-icon="inline-start" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </FieldSet>

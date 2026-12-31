@@ -1,7 +1,11 @@
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { deploymentJobSchema, type DeploymentJob } from '@kloud/protocol'
+import {
+  deploymentJobSchema,
+  type DeploymentJob,
+  type SourceAuth,
+} from '@kloud/protocol'
 import type { ConnectorConfig } from './config.js'
 import { formatComposeEnvironment } from './compose-environment.js'
 import {
@@ -377,8 +381,9 @@ export async function executeDeployment(
   log: (s: string) => void,
   runtime?: RuntimeConfig,
   rollout?: RolloutContext,
-  sourceAuth?: { token: string; url: string },
+  sourceAuth?: SourceAuth,
   buildInputs?: any,
+  checkout?: string,
 ) {
   if (!rollout)
     throw new Error(
@@ -391,7 +396,7 @@ export async function executeDeployment(
     project,
     signal,
     log,
-    undefined,
+    checkout,
     sourceAuth ?? job.source_auth,
     buildInputs,
   )
@@ -406,7 +411,7 @@ export async function executeDeployment(
     undefined,
     rollout,
   )
-  if (job.config.kind === 'dockerfile') {
+  if (job.config.kind !== 'compose') {
     const image = await engine(
       config.dockerSocket,
       'GET',
@@ -452,10 +457,21 @@ export async function deployCheckout(
   root: string,
   signal: AbortSignal,
   log: (s: string) => void,
+  rollout?: RolloutContext,
 ) {
   const project = await composeProject(job, config)
   const result = await sandboxBuild(job, config, project, signal, log, root)
-  await deployArtifact(job, config, result.directory, project, signal, log)
+  await deployArtifact(
+    job,
+    config,
+    result.directory,
+    project,
+    signal,
+    log,
+    undefined,
+    undefined,
+    rollout,
+  )
 }
 
 async function composeProject(job: DeploymentJob, config: ConnectorConfig) {
@@ -488,7 +504,7 @@ export async function deployArtifact(
   rollout?: RolloutContext,
 ) {
   log('\nDeploying built artifacts on the service host.\n')
-  if (job.config.kind === 'dockerfile')
+  if (job.config.kind !== 'compose')
     return replaceContainer(
       job,
       config.dockerSocket,

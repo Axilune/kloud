@@ -31,8 +31,7 @@ test('Docker updater schedules independent internal Compose helper with operator
         HOSTNAME: 'connector-id',
         KLOUD_UPDATE_DIRECTORY: '/opt/connector',
         KLOUD_UPDATE_PROJECT: 'existing-project',
-        KLOUD_UPDATE_COMPOSE_FILES:
-          'compose.connector.yaml:compose.connector.pm2.yaml:compose.connector.updates.yaml',
+        KLOUD_UPDATE_COMPOSE_FILES: 'compose.connector.yaml',
       },
     })
     const calls = await readFile(log, 'utf8')
@@ -45,7 +44,7 @@ test('Docker updater schedules independent internal Compose helper with operator
       /type=bind,src=\/opt\/connector,dst=\/opt\/connector,readonly/,
     )
     assert.match(calls, /KLOUD_UPDATE_PROJECT=existing-project/)
-    assert.match(calls, /compose.connector.pm2.yaml/)
+    assert.match(calls, /KLOUD_UPDATE_COMPOSE_FILES=compose.connector.yaml/)
     assert.match(calls, /--no-deps --wait --wait-timeout 120 connector/)
   } finally {
     await rm(directory, { recursive: true, force: true })

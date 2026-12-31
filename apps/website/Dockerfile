@@ -16,6 +16,8 @@ FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
 ENV API_UPSTREAM=api:3000
 COPY apps/website/nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/apps/website/dist /usr/share/nginx/html
+# Lets a new server download its connector file from the dashboard.
+COPY compose.connector.yaml /usr/share/nginx/html/install/compose.connector.yaml
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1

@@ -19,7 +19,7 @@ import {
 import { Form } from '@/components/ui/form'
 import { TableCard, Card } from './components/ui/card'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Globe, Plus, Trash2, Pencil, ExternalLink } from 'lucide-react'
+import { Globe, Plus, Trash2, Pencil, ExternalLink, Copy } from 'lucide-react'
 import {
   dnsActions,
   dnsFields,
@@ -31,7 +31,8 @@ import {
   type DnsRecord,
   type DnsLiveRecord,
 } from '@kloud/protocol/dns'
-import { api, type Project, type User } from './api'
+import { api, organizationPath, type Project, type User } from './api'
+import { CloudflareZoneLinks, cloudflareTokenUrl } from './cloudflare-links'
 import { ErrorMessage, usePolling } from './components'
 import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
 import {
@@ -46,6 +47,7 @@ type ZoneChoice = {
   name: string
   provider_name: string
   origin: string
+  account_id?: string | null
 }
 type ZoneRecords = { records: DnsLiveRecord[]; creation_scopes: DnsRule[] }
 type Provider = { id: string; name: string; enabled: boolean }
@@ -54,17 +56,6 @@ type ManagedZone = {
   name: string
   delegations: { project: string; rules: DnsRule[] }[]
 }
-const cloudflareTokenUrl = `https://dash.cloudflare.com/profile/api-tokens?${new URLSearchParams(
-  {
-    permissionGroupKeys: JSON.stringify([
-      { key: 'zone', type: 'read' },
-      { key: 'dns', type: 'edit' },
-    ]),
-    accountId: '*',
-    zoneId: 'all',
-    name: 'Kloud DNS',
-  },
-)}`
 const fullRule = (): DnsRule => ({
   kind: 'zone',
   target: null,
@@ -328,6 +319,24 @@ export function DnsProviders({
             <ExternalLink data-icon="inline-start" aria-hidden="true" />
             Create Cloudflare API token
           </a>
+        </Button>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            setError('')
+            const link = `${location.origin}${organizationPath(`/connect/cloudflare${project ? `?project=${encodeURIComponent(project)}` : ''}`)}`
+            try {
+              await navigator.clipboard.writeText(link)
+              setNotice(
+                'Link copied. It guides someone through adding their own domains to a project they manage.',
+              )
+            } catch {
+              setNotice(`Send this link: ${link}`)
+            }
+          }}
+        >
+          <Copy data-icon="inline-start" aria-hidden="true" />
+          Copy link for someone else's domains
         </Button>
       </div>
       <Form
@@ -741,6 +750,12 @@ export function DnsPage({
           </Field>
           <Button onClick={() => setRevision((n) => n + 1)}>Refresh</Button>
         </FieldGroup>
+        {selected && (
+          <CloudflareZoneLinks
+            zone={selected.name}
+            account={selected.account_id}
+          />
+        )}
         {selected && (
           <DnsRecords
             key={zone}

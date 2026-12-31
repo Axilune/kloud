@@ -58,6 +58,7 @@ test(
             name: ['discord.com', 'discord.gg', 'discord.new', 'discord.media'][
               i
             ],
+            account: { id: 'cf-account', name: 'Owner' },
           })),
           result_info: { total_pages: 1 },
         })

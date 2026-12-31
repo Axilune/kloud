@@ -22,6 +22,20 @@ Use Administration → DNS providers for shared connections, or Project → Clou
 DNS → Private providers for a connection restricted to one project.
 Tokens are encrypted with AES-256-GCM and are never returned by any API.
 
+## Let others add their own domains
+
+**Copy link for someone else's domains** gives you a link to send. It opens a short
+page that creates the Cloudflare token with the right permissions, takes it, and adds
+the chosen domains to a project. The person needs a Kloud account and must be an
+administrator of that project. Their token is only used for that project.
+
+## Links into Cloudflare
+
+**Cloud DNS** links the selected domain to Cloudflare's own pages for security rules,
+redirects, SSL/TLS, caching and traffic. Project administrators go straight to the
+domain. If Cloudflare asks which account to use, choose **Discover zones** once more
+for that provider.
+
 ## Delegation and member access
 
 The `dns.manage` server capability manages shared providers and project

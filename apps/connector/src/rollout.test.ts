@@ -79,6 +79,13 @@ test('candidate is ready and proxy confirmed before the old container is stopped
     ['new'],
   )
 })
+test('long service names still produce a valid container hostname', () => {
+  const candidate = `kloud-${'a'.repeat(60)}-release-${'b'.repeat(36)}`
+  const { Hostname } = candidateSpec({}, candidate)
+  assert.match(Hostname, /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/)
+  assert.ok(Hostname.endsWith('b'.repeat(36)))
+  assert.equal(candidateSpec({}, 'short').Hostname, 'short')
+})
 test('failed startup preserves serving container and retires only candidate', async () => {
   const f = fixture()
   f.driver.inspect = async () => ({ State: { Running: false } })

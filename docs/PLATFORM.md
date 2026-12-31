@@ -1,8 +1,8 @@
 # Service deployment platform
 
 Services is the default project workspace. Containers remains the runtime inventory.
-Create a service from a registry image, a connected Git Dockerfile/Compose repository,
-or pasted image-only Compose definition. Configure its host, review, and save a draft
+Create a service from a registry image, a connected Git repository (Dockerfile, Compose
+or static site), uploaded static files, or a pasted image-only Compose definition. Configure its host, review, and save a draft
 or deploy explicitly. Existing application URLs and legacy Git deployment settings
 remain supported.
 
@@ -15,7 +15,7 @@ Set `PLATFORM_ENCRYPTION_KEY` on the API to 32 random bytes represented as 64 he
 characters. Keep this key stable and back it up separately from PostgreSQL. Losing
 it makes saved revisions unusable. Existing DNS encryption uses its separate key.
 
-On each connector, opt in independently:
+`compose.connector.yaml` turns the first four on. Other installations opt in per connector:
 
 - `DEPLOYMENTS_ENABLED=true`: Git, image, and Compose deployment workers.
 - `RUNTIME_ENABLED=true`: inspection, logs, start/stop/restart, and shell sessions.
@@ -23,13 +23,15 @@ On each connector, opt in independently:
 - `DATABASES_ENABLED=true`: opt-in private PostgreSQL/recovery worker; see [recovery setup](POSTGRESQL_RECOVERY.md).
 - `FORWARDING_ENABLED=true`: opt-in host-local listeners; requires approved binds and reviewed host networking ([network setup](PRIVATE_CONNECTIVITY.md)).
 
-All default to disabled. Updated connectors advertise capabilities over their existing
+Outside that Compose file all default to disabled. Updated connectors advertise capabilities over their existing
 authenticated WebSocket. Older connectors continue sending inventory. Run the API as
 a single instance for runtime RPC; the operation broker is process-local. Inventory
 and queued deployments remain database-backed.
 
 For deployments or proxy management, mount `DEPLOYMENTS_DIR` at the **same absolute
-path on the Docker host and inside the connector**, using `compose.deployments.yaml`.
+path on the Docker host and inside the connector**. The standalone
+`compose.connector.yaml` already includes this mount; configure its path and
+feature flags in `.env`. The full development stack uses `compose.deployments.yaml`.
 The directory must be writable by the connector user. Keep its permissions private.
 The connector requires the Docker CLI and Compose plugin. The packaged image includes
 both. The API never receives a Docker socket.
@@ -50,7 +52,27 @@ are separate from public build arguments and runtime values; see [repository and
 credential setup](REPOSITORIES.md). Both variable editors share one encrypted draft
 and require explicit review for deletions ([variable grammar and permissions](VARIABLES.md)).
 
-Git deployments require a full commit SHA for manual builds. Saving a draft does not
+## Static sites
+
+A static site is served by NGINX in its own container on port 80, with a health check.
+
+- **Uploaded files** stay in the Kloud database, up to 25 MiB per file, 5,000 files and
+  250 MiB per site. Uploading or deleting changes only the working files. **Publish site**
+  freezes them as a release, saves a configuration and deploys it. The newest 10 releases
+  are kept. Rolling back uses the image kept on the server.
+- **Git** publishes a folder of the repository. An optional build command runs first, in
+  the application root, inside the same isolated builder as Dockerfiles, with Node.js 24,
+  npm, pnpm and yarn available. Use a Dockerfile for other toolchains.
+
+Paths starting with a dot are never served, except `.well-known`. Unknown paths return
+`404.html` when it exists, or `index.html` when single-page app is selected. The connector
+must advertise `static-v1`; older connectors have to be updated first.
+
+New services replace the running version with a short interruption. Blue/green is a choice
+under Deployment policy, because it needs a health check and no published host ports.
+
+Manual Git deployments use the newest commit of the branch, or an exact commit SHA. Legacy
+sources without a saved connection always need the SHA. Saving a draft does not
 activate or change automatic deployments; explicitly deploying selects its revision
 for subsequent signed pushes. Signed pushes use the existing webhook endpoint and
 enqueue the active encrypted revision. Existing
@@ -93,8 +115,9 @@ after 30 seconds. Commands already launched inside a container may outlive their
 
 Use a dedicated host or free ports 80/443 before enabling the proxy. Existing Coolify,
 Dokploy, or other proxies must release those ports during your manual cutover. Route
-targets must belong to the service and expose a specified Docker network. NGINX joins
-only explicitly selected service networks, alongside its default bridge network.
+targets must belong to the service. NGINX joins the Docker network named in the route, or
+the first network the container uses, alongside its default bridge network. It starts when
+the first route is added.
 
 The connector polls desired routes every five seconds, resolves container endpoints,
 renders a candidate, validates with `nginx -t`, atomically activates it, reloads gracefully,
@@ -104,8 +127,9 @@ use Cloud DNS separately with its existing permissions.
 
 HTTPS uses Certbot webroot HTTP-01 challenges. Public DNS must resolve to the proxy and
 port 80 must be reachable. Certificate material persists in the proxy directory. Renewal
-runs every twelve hours and reloads NGINX. Wildcards, DNS-01 and cross-host routing
-remain deferred. Optional generic host-local TCP/UDP listeners are separate from
+runs every twelve hours and reloads NGINX. Wildcards and DNS-01
+remain deferred. A domain can point to a service on another server over the
+[private network](PRIVATE_CONNECTIVITY.md). Optional generic host-local TCP/UDP listeners are separate from
 HTTP routing; public PostgreSQL stays blocked pending verified native TLS/renewal. Proxy images are configurable via `PROXY_NGINX_IMAGE`
 and `PROXY_CERTBOT_IMAGE`; pin tested image digests for production.
 
