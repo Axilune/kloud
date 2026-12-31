@@ -1,3 +1,4 @@
+import { step } from './deploy-step.js'
 import { mkdir, mkdtemp, readFile, stat, unlink } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -191,6 +192,7 @@ export async function sandboxBuild(
     })
     hasVolume = true
     if (!checkout) {
+      step('fetch')
       // The token-bearing checkout process is destroyed before any build tools run.
       source = (
         await engine(
@@ -218,6 +220,7 @@ export async function sandboxBuild(
       )
       source = undefined
     }
+    step('build')
     builder = (
       await engine(
         config.dockerSocket,

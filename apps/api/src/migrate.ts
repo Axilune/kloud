@@ -334,6 +334,13 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateApps(db)
   await migrateSpaces(db)
   await migrateDatabasePublic(db)
+  if (
+    !(await db.query('SELECT version FROM migrations WHERE version=43'))
+      .rowCount
+  )
+    await db.query(
+      "ALTER TABLE service_runs ADD COLUMN steps jsonb NOT NULL DEFAULT '[]'; INSERT INTO migrations(version) VALUES(43)",
+    )
 }
 export async function migrate() {
   await transaction(migrateDatabase)

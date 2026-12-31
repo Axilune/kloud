@@ -1,3 +1,5 @@
+import type { DeployStep } from '@kloud/protocol/platform'
+import { deploySteps, step, stepOfStage } from './deploy-step.js'
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -191,6 +193,7 @@ export async function executeServiceRun(
     if (upload) {
       const files = resolve(config.deploymentsDir, 'sites', job.id)
       try {
+        step('fetch')
         log(`Fetching ${job.site.manifest.length} uploaded files.\n`)
         await downloadSite(config, job.id, job.site.manifest, files, signal)
         return await executeDeployment(
@@ -263,6 +266,7 @@ export async function executeServiceRun(
           : 'Pulling registry image.\n',
       )
       const image = job.artifacts?.image ?? desired.source.image
+      if (!job.artifacts) step('fetch')
       if (!job.artifacts)
         await runCommand(
           'docker',
@@ -412,6 +416,7 @@ export async function executeServiceRun(
         ? 'Using retained Compose images.\n'
         : 'Pulling Compose images.\n',
     )
+    if (!job.artifacts) step('fetch')
     if (!job.artifacts)
       await runCommand('docker', [...args, 'pull'], directory, signal, () => {})
     const artifacts: Record<string, string> = {}
@@ -512,6 +517,22 @@ export async function serviceWorker(
           lease.signal,
           AbortSignal.timeout(30 * 60 * 1000),
         ])
+        // What a person sees while it runs. Losing one of these is harmless.
+        const steps: DeployStep[] = []
+        let shown = ''
+        const report = async () => {
+          const body = { steps, log: output.slice(-15000) }
+          const next = JSON.stringify(body)
+          if (next === shown) return
+          shown = next
+          await platformPost(
+            config,
+            `${job.id}/heartbeat`,
+            body,
+            executionSignal,
+          ).catch(() => {})
+        }
+        const reporter = setInterval(report, 3000)
         let heartbeatBusy = false
         const heartbeat = setInterval(async () => {
           if (heartbeatBusy || executionSignal.aborted) return
@@ -534,11 +555,12 @@ export async function serviceWorker(
           result = {
             status: 'succeeded',
             log: '',
-            artifacts: await executeServiceRun(
-              job,
-              config,
-              executionSignal,
-              log,
+            artifacts: await deploySteps.run(
+              (name) => {
+                if (!steps.includes(name)) steps.push(name)
+                void report()
+              },
+              () => executeServiceRun(job, config, executionSignal, log),
             ),
           }
           result.log =
@@ -566,6 +588,8 @@ export async function serviceWorker(
           if (lease.signal.aborted) result.uncertain = true
         } finally {
           clearInterval(heartbeat)
+          clearInterval(reporter)
+          await report()
         }
         for (let attempt = 0; attempt < 5; attempt++) {
           try {
@@ -619,8 +643,9 @@ function rolloutContext(
     policy,
     job,
     serving: job.serving ?? null,
-    progress: (stage, candidate, previous) =>
-      platformPost(
+    progress: (stage, candidate, previous) => {
+      stepOfStage(stage)
+      return platformPost(
         config,
         `${job.id}/rollout`,
         {
@@ -630,7 +655,8 @@ function rolloutContext(
           ...(context.compose ? { compose: context.compose } : {}),
         },
         signal,
-      ),
+      )
+    },
     httpProbe: async (candidate, probe, probeSignal) => {
       let id: string | undefined
       try {

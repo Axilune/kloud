@@ -1,3 +1,5 @@
+import { deployStepSchema } from '@kloud/protocol/platform'
+import { safeRunLog } from './run-log.js'
 import { proxyRoutes } from './tunnels.js'
 import type { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -132,6 +134,24 @@ export function registerRolloutRoutes(
       await pool.query(
         'UPDATE service_rollouts SET updated=now() WHERE run=$1',
         [id],
+      )
+    const report = z
+      .object({
+        steps: z.array(deployStepSchema).max(10),
+        log: z.string().max(20000),
+      })
+      .partial()
+      .parse(await c.req.json())
+    if (active.rowCount && report.steps)
+      await pool.query(
+        // The API's clock, so that the times of one deployment agree.
+        `UPDATE service_runs SET steps=steps||COALESCE((SELECT jsonb_agg(jsonb_build_object('name',name,'at',now())) FROM unnest($2::text[]) name WHERE NOT steps @> jsonb_build_array(jsonb_build_object('name',name))),'[]') WHERE id=$1 AND status='running'`,
+        [id, report.steps],
+      )
+    if (active.rowCount && report.log !== undefined)
+      await pool.query(
+        "UPDATE service_runs SET log=$2 WHERE id=$1 AND status='running'",
+        [id, await safeRunLog(id, report.log)],
       )
     return c.json({ ok: !!active.rowCount })
   })

@@ -173,6 +173,17 @@ export const containerSchema = z
     cpu: z.number().finite().nonnegative().nullable(),
     memory: z.number().int().nonnegative().nullable(),
     memoryLimit: z.number().int().nonnegative().nullable(),
+    // What it listens on, and where the server already shows that.
+    ports: z
+      .array(
+        z.object({
+          port: z.number().int().min(1).max(65535),
+          protocol: z.enum(['tcp', 'udp']),
+          published: z.number().int().min(1).max(65535).optional(),
+        }),
+      )
+      .max(100)
+      .optional(),
   })
   .strict()
 export const snapshotSchema = z

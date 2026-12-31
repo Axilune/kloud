@@ -71,6 +71,7 @@ export interface Container {
   cpu: number | null
   memory: number | null
   memoryLimit: number | null
+  ports?: { port: number; protocol: 'tcp' | 'udp'; published?: number }[]
 }
 export interface Snapshot {
   version: 1

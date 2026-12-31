@@ -7,6 +7,7 @@ import { cloudflareWorker } from './cloudflare-tunnels.js'
 import { tunnels } from './tunnels.js'
 import { apps } from './apps.js'
 import { spaces } from './spaces.js'
+import { attention } from './attention.js'
 import { databasePublic } from './database-public.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
@@ -120,6 +121,7 @@ app.route('/', meshWorker)
 app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
 app.route('/', databasePublic)
+app.route('/', attention)
 app.route('/', deployments)
 app.route('/', sites)
 app.route('/', platform)

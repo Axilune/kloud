@@ -309,3 +309,12 @@ export const domainSchema = z
     redirect: z.boolean().default(true),
   })
   .strict()
+
+/** Parts of a deployment that a server reports while it works. */
+export const deployStepSchema = z.enum([
+  'fetch',
+  'build',
+  'start',
+  'check',
+  'switch',
+])

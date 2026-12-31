@@ -77,6 +77,21 @@ export function metrics(
     memoryLimit: Number.isFinite(limit) && limit > 0 ? limit : null,
   }
 }
+/** Docker lists a published port once for each address family. */
+export function containerPorts(list: any): NonNullable<Container['ports']> {
+  const ports = new Map<string, NonNullable<Container['ports']>[number]>()
+  for (const item of Array.isArray(list) ? list : []) {
+    if (item.Type !== 'tcp' && item.Type !== 'udp') continue
+    const key = `${item.Type}:${item.PrivatePort}`
+    if (ports.get(key)?.published) continue
+    ports.set(key, {
+      port: item.PrivatePort,
+      protocol: item.Type,
+      ...(item.PublicPort ? { published: item.PublicPort } : {}),
+    })
+  }
+  return [...ports.values()].sort((a, b) => a.port - b.port).slice(0, 100)
+}
 export async function collect(
   socket: string,
   host: string,
@@ -137,6 +152,7 @@ export async function collect(
           project: project.success ? project.data : null,
           application: application.success ? application.data : null,
           ...usage,
+          ports: containerPorts(item.Ports),
         })
       }
     }),

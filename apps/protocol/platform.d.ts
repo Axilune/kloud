@@ -94,3 +94,6 @@ export const runtimeSchema: z.ZodType<RuntimeConfig>
 export const platformConfigSchema: z.ZodType<PlatformConfig>
 export const runtimeRequestSchema: z.ZodType<RuntimeRequest>
 export const domainSchema: z.ZodType<Domain>
+
+export type DeployStep = 'fetch' | 'build' | 'start' | 'check' | 'switch'
+export const deployStepSchema: z.ZodType<DeployStep>

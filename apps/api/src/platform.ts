@@ -1,3 +1,5 @@
+import { describeSteps, failureReason } from './deploy-steps.js'
+import { safeRunLog } from './run-log.js'
 import type { PoolClient } from 'pg'
 import { dispatchSecrets } from './build-inputs.js'
 import { validateRegistryInputs } from './registry-connections.js'
@@ -122,14 +124,21 @@ platform.get(`${base}/configuration`, async (c) => {
   ).rows
   const runs = (
     await pool.query(
-      `SELECT r.id,r.revision,r.status,r.created,r.finished,r.log,r.artifacts FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 ORDER BY r.receipt_order DESC LIMIT 30`,
+      `SELECT r.id,r.revision,r.status,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 ORDER BY r.receipt_order DESC LIMIT 30`,
       [c.req.param('project'), c.req.param('service')],
     )
   ).rows
   const access = await serviceAccess(c.get('user'), c.req.param('project'))
   return c.json({
     revisions: rows,
-    runs,
+    runs: runs.map(({ encrypted_config, ...run }) => ({
+      ...run,
+      steps: describeSteps(
+        run,
+        ['github', 'static'].includes(unseal(encrypted_config).source.type),
+      ),
+      reason: run.status === 'failed' ? failureReason(run.log) : null,
+    })),
     can_reveal: access.allows('reveal', c.req.param('service')),
     needs_deployment:
       !!rows[0] &&
@@ -1398,7 +1407,7 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
   const connector = c.get('connector')
   const row = (
     await pool.query(
-      'SELECT v.encrypted_config,r.encrypted_dispatch_secrets FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE r.id=$1 AND r.connector_id=$2',
+      'SELECT 1 FROM service_runs WHERE id=$1 AND connector_id=$2',
       [uuid.parse(c.req.param('id')), connector],
     )
   ).rows[0]
@@ -1410,16 +1419,7 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
     )
     return c.json({ ok: true, reconciling: true })
   }
-  const dispatch = row.encrypted_dispatch_secrets
-    ? (unseal(row.encrypted_dispatch_secrets) as string[])
-    : []
-  const safeLog = dispatch
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
-    .reduce(
-      (text, secret) => text.split(secret).join('[redacted]'),
-      redact(result.log, unseal(row.encrypted_config)),
-    )
+  const safeLog = await safeRunLog(c.req.param('id'), result.log)
   await pool.query(
     "UPDATE service_runs SET status=$1,log=$2,artifacts=$3,finished=now() WHERE id=$4 AND connector_id=$5 AND status='running'",
     [result.status, safeLog, result.artifacts, c.req.param('id'), connector],

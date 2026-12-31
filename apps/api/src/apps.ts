@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg'
 import { slug } from '@kloud/protocol'
 import { platformConfigSchema } from '@kloud/protocol/platform'
 import { appState, type AppState, type Container } from './app-state.js'
-import { requireUser, type Env } from './auth.js'
+import { requireUser, type Env, type User } from './auth.js'
 import { pool } from './db.js'
 import { inventoryQuery } from './dashboard.js'
 import {
@@ -80,8 +80,7 @@ async function visibleProjects(user: Env['Variables']['user']) {
   }[]
 }
 
-apps.get('/apps', async (c) => {
-  const user = c.get('user')
+export async function listApps(user: User) {
   const projects = await visibleProjects(user)
   const slugs = projects.map((project) => project.slug)
   const everything = hasServer(user, 'projects.manage')
@@ -206,7 +205,7 @@ apps.get('/apps', async (c) => {
     stopped: 'stopped',
     pending: 'deploying',
   }
-  return c.json({
+  return {
     can_create_project: hasServer(user, 'projects.create'),
     spaces: (await memberSpaces(pool, user)).map(({ id, name }) => ({
       id,
@@ -220,6 +219,7 @@ apps.get('/apps', async (c) => {
       ...list,
       ...databases.map((row) => ({
         type: 'database' as const,
+        id: row.id as string,
         project: row.project,
         slug: row.slug,
         name: row.name,
@@ -236,8 +236,9 @@ apps.get('/apps', async (c) => {
         can_deploy: false,
       })),
     ],
-  })
-})
+  }
+}
+apps.get('/apps', async (c) => c.json(await listApps(c.get('user'))))
 
 /** Creates one app without making a project for it first. */
 apps.post('/apps', async (c) => {

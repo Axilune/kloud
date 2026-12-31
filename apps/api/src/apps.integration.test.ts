@@ -171,6 +171,114 @@ test(
       assert.equal((await request('member', '/activity')).body.length, 1)
       assert.equal((await request('maker', '/activity')).body.length, 0)
 
+      // While a deployment runs, its steps and log can be followed.
+      const agent = token(),
+        run = randomUUID()
+      await pool.query(
+        'UPDATE connectors SET token=$2,seen=now() WHERE id=$1',
+        [host, digest(agent)],
+      )
+      await pool.query(
+        "INSERT INTO service_runs(id,revision,connector_id,request_key,status,requested_by,started) VALUES($1,$2,$3,$4,'running',$5,now())",
+        [run, revision, host, randomUUID(), ids.admin],
+      )
+      const beat = async (body: unknown) =>
+        assert.equal(
+          (
+            await app.request(`/connectors/platform/${run}/heartbeat`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${agent}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify(body),
+            })
+          ).status,
+          200,
+        )
+      const latest = async () =>
+        (await request('member', '/projects/shop/services/web/configuration'))
+          .body.runs[0]
+      await beat({})
+      await beat({ steps: ['fetch'], log: 'Pulling with do-not-show' })
+      await beat({ steps: ['fetch', 'start'], log: 'Pulling with do-not-show' })
+      const live = await latest()
+      assert.equal(live.log, 'Pulling with [redacted]')
+      assert.deepEqual(
+        live.steps.map((item: any) => [item.name, item.state]),
+        [
+          ['queue', 'done'],
+          ['fetch', 'done'],
+          ['start', 'active'],
+          ['check', 'waiting'],
+          ['switch', 'waiting'],
+        ],
+      )
+      assert.deepEqual((await request('member', '/attention')).body, [])
+      await pool.query(
+        "UPDATE service_runs SET status='failed',finished=now(),log=$2 WHERE id=$1",
+        [
+          run,
+          'Pulling\nPort 25565 is taken\n\nDeployment failed. Check host connectivity.',
+        ],
+      )
+      assert.equal((await latest()).steps.at(-1).state, 'failed')
+      const [failed] = (await request('member', '/attention')).body
+      assert.equal(failed.detail, 'Port 25565 is taken')
+      assert.equal(failed.level, 'warning', 'the previous version still runs')
+      assert.deepEqual(
+        failed.fixes.map((item: any) => item.label),
+        ['See the log'],
+        'a reader cannot deploy',
+      )
+      const again = (await request('admin', '/attention')).body[0].fixes[0]
+      assert.deepEqual(again.request.body, { revision })
+
+      // Broken containers of others stay with the people who may see them.
+      await pool.query(
+        `UPDATE inventory SET data=data||'{"state":"restarting"}' WHERE data->>'application'='api'`,
+      )
+      const crash = (await request('admin', '/attention')).body.find(
+        (item: any) => item.id.startsWith('crash'),
+      )
+      assert.equal(crash.app.project, 'secret')
+      assert.match(crash.fixes[0].request.path, /\/secret\/containers\//)
+      assert.equal((await request('member', '/attention')).body.length, 1)
+      assert.equal((await request('maker', '/attention')).body.length, 0)
+
+      // Containers that Kloud did not deploy.
+      const other = {
+        name: 'jellyfin',
+        image: 'jellyfin/jellyfin',
+        project: null,
+        application: null,
+        state: 'running',
+        ports: [
+          { port: 1900, protocol: 'udp' },
+          { port: 8096, protocol: 'tcp' },
+          { port: 8920, protocol: 'tcp' },
+        ],
+      }
+      await pool.query(
+        'INSERT INTO inventory(connector_id,container_id,data) VALUES($1,$2,$3)',
+        [host, 'f'.repeat(64), other],
+      )
+      assert.equal((await request('member', '/found-containers')).status, 403)
+      const hidden = (await request('admin', '/found-containers')).body
+      assert.equal(hidden.servers[0].discovery, false)
+      assert.deepEqual(hidden.containers, [])
+      await pool.query('UPDATE connectors SET discovery=true')
+      const found = (await request('admin', '/found-containers')).body
+      assert.deepEqual(
+        found.containers.map((item: any) => [item.name, item.suggested_port]),
+        [['jellyfin', 8096]],
+      )
+      await pool.query("UPDATE connectors SET seen=now()-interval '1 hour'")
+      assert.equal(
+        (await request('admin', '/attention')).body[0].id,
+        `server:${host}`,
+      )
+
       const body = { slug: 'shop', name: 'Little shop', type: 'application' }
       assert.equal((await request('member', '/apps', 'POST', body)).status, 403)
       const made = await request('maker', '/apps', 'POST', body)

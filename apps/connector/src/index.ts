@@ -153,6 +153,14 @@ try {
           if (ws.readyState === WebSocket.OPEN) {
             const data = JSON.stringify({
               ...snapshot,
+              // An API from before this feature refuses the extra field.
+              ...(newCapabilities
+                ? {}
+                : {
+                    containers: snapshot.containers.map(
+                      ({ ports: _, ...container }) => container,
+                    ),
+                  }),
               public_addresses: addresses.snapshot(),
             })
             if (Buffer.byteLength(data) > 2 * 1024 * 1024)
