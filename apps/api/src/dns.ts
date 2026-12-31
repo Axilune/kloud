@@ -24,6 +24,7 @@ import {
   decryptDnsToken,
   encryptDnsToken,
 } from './dns-provider.js'
+import { releaseProviderTunnels } from './cloudflare-provider.js'
 import {
   allowsDns,
   dnsAccess,
@@ -134,6 +135,37 @@ async function zoneAccess(
         )
   return { zone, allows, effective, admin: access.admin }
 }
+/** The zone someone may publish this name in, with its provider token. */
+export async function publishingZone(
+  db: Pick<PoolClient, 'query'>,
+  actor: User,
+  project: string | null,
+  id: string,
+  hostname: string,
+) {
+  const access =
+    project === null ? undefined : await zoneAccess(db, actor, project, id)
+  if (!access) demandServer(actor, 'dns.manage')
+  const zone =
+    access?.zone ??
+    (
+      await db.query<Zone>(
+        `SELECT z.*,p.encrypted_token FROM dns_zones z JOIN dns_providers p ON p.id=z.provider_id
+         WHERE z.id=$1 AND p.owner_project IS NULL AND p.enabled`,
+        [uuid.parse(id)],
+      )
+    ).rows[0]
+  if (!zone) throw notFound()
+  if (!withinDnsName(dnsName(hostname), zone.name))
+    throw new HTTPException(400, {
+      message: `Choose a name that ends in ${zone.name}`,
+    })
+  if (access && !access.allows('create', { name: hostname, type: 'CNAME' }))
+    throw new HTTPException(403, {
+      message: 'DNS create permission required for this name (CNAME)',
+    })
+  return zone
+}
 function publicRecord(
   record: DnsLiveRecord,
   allows: (a: (typeof dnsActions)[number], r: DnsLiveRecord) => boolean,
@@ -233,6 +265,7 @@ for (const base of [
         c.req.param('id'),
         owner(c.req.param('project')),
       )
+      await releaseProviderTunnels(db, row.id)
       await db.query('DELETE FROM dns_providers WHERE id=$1', [row.id])
     })
     return c.json({ ok: true })

@@ -121,6 +121,8 @@ services:
     restart: unless-stopped
     labels:
       kloud.internal: 'true'
+      # Lets a connector on this server show the dashboard in the private network.
+      kloud.dashboard: 'true'
     environment:
       API_UPSTREAM: api:3000
     ports:

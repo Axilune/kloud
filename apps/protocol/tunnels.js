@@ -12,6 +12,14 @@ export const tunnelEntrySchema = z.discriminatedUnion('kind', [
       https: z.boolean().default(true),
     })
     .strict(),
+  // Cloudflare receives the visitors, so the server opens no port at all.
+  z
+    .object({
+      kind: z.literal('cloudflare'),
+      hostname: domainSchema.shape.hostname,
+      zone: z.string().uuid(),
+    })
+    .strict(),
   z
     .object({
       kind: z.literal('port'),
@@ -52,6 +60,12 @@ export const tunnelSchema = z
     entry: tunnelEntrySchema,
   })
   .strict()
+  .refine(
+    (value) =>
+      value.entry.kind !== 'cloudflare' ||
+      value.connector_id === value.entry_connector,
+    'Cloudflare connects to the server that runs the service',
+  )
   .refine(
     (value) => value.entry.kind !== 'port' || value.target.port !== 5432,
     'PostgreSQL cannot be opened to the internet. Share it on the private network instead.',

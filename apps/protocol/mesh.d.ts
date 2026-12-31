@@ -4,11 +4,13 @@ export const meshSubnet: string
 export const meshPort: number
 export const meshServicePorts: { min: number; max: number }
 export const meshRoutePorts: { min: number; max: number }
+export const meshDeviceNumbers: { min: number; max: number }
 export function meshAddress(number: number): string
 export type MeshTarget =
   | { kind: 'address'; host: string; port: number }
   | { kind: 'container'; container: string; port: number }
   | { kind: 'server'; port: number }
+export type MeshSharedTarget = MeshTarget | { kind: 'dashboard'; port: number }
 export interface MeshPeer {
   public_key: string
   endpoint: string | null
@@ -21,6 +23,7 @@ export interface MeshServe {
   local: boolean
   protocol?: 'tcp' | 'udp'
   gateway?: boolean
+  dashboard?: boolean
   host?: string
   container?: string
   network?: string
@@ -54,6 +57,8 @@ export interface MeshReport {
 }
 export const meshEndpointSchema: z.ZodType<string>
 export const meshTargetSchema: z.ZodType<MeshTarget>
+export const meshSharedTargetSchema: z.ZodType<MeshSharedTarget>
+export const meshServeSchema: z.ZodType<MeshServe>
 export const meshStateSchema: z.ZodType<MeshState>
 export const meshReportSchema: z.ZodType<MeshReport>
 export function storageEndpointAllowed(value: string): boolean

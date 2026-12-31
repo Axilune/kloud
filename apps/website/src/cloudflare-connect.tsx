@@ -3,7 +3,7 @@ import { ExternalLink } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
 import { dnsActions, dnsTypes } from '@kloud/protocol/dns'
 import { api, type Project } from './api'
-import { cloudflareTokenUrl } from './cloudflare-links'
+import { cloudflareTokenUrl, TunnelPermissionNote } from './cloudflare-links'
 import { ErrorMessage } from './components'
 import { Button, Checkbox, Input, NativeSelect } from './components/ui/controls'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -169,6 +169,7 @@ export function CloudflareConnect({
                     <ExternalLink data-icon="inline-end" aria-hidden="true" />
                   </a>
                 </Button>
+                <TunnelPermissionNote />
                 <Form className="flex flex-col gap-4" onSubmit={connect}>
                   <Field>
                     <FieldLabel htmlFor="cloudflare-project">

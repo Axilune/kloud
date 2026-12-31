@@ -192,6 +192,71 @@ test(
       assert.equal(await meshApplied(pool, home), false)
 
       assert.equal((await request(`/mesh/nodes/${home}`, 'DELETE')).status, 409)
+
+      // A laptop connects through the server with a public address.
+      const laptop = { name: 'Laptop', entry_connector: vps }
+      assert.equal(
+        (await request('/mesh/devices', 'POST', laptop, 'member')).status,
+        403,
+      )
+      assert.equal(
+        (
+          await request('/mesh/devices', 'POST', {
+            ...laptop,
+            entry_connector: home,
+          })
+        ).status,
+        409,
+      )
+      const device = (await (
+        await request('/mesh/devices', 'POST', laptop)
+      ).json()) as { id: string; config: string }
+      assert.match(device.config, /Address = 100\.127\.250\.0\/32\n/)
+      assert.match(device.config, /Endpoint = 203\.0\.113\.5:51820\n/)
+      assert.match(device.config, /AllowedIPs = 100\.127\.0\.0\/16\n/)
+      const secret = /PrivateKey = (.*)/.exec(device.config)![1]!
+      assert.equal(Buffer.from(secret, 'base64').length, 32)
+      assert.ok(!(await (await request('/mesh')).text()).includes(secret))
+      const entryPeers = (await sync(vps)).peers
+      assert.deepEqual(entryPeers.at(-1)!.allowed_ips, ['100.127.250.0'])
+      // Other servers reach the device through that same server.
+      assert.deepEqual((await sync(home)).peers[0]!.allowed_ips.slice(-1), [
+        '100.127.250.0',
+      ])
+      assert.equal(
+        (await request(`/mesh/nodes/${vps}`, 'PUT', { endpoint: null })).status,
+        409,
+      )
+
+      // The dashboard's private address becomes a valid place to sign in.
+      const fromLaptop = () =>
+        app.request('/mesh/services/' + randomUUID(), {
+          method: 'DELETE',
+          headers: {
+            origin: 'http://100.127.0.1:8080',
+            cookie: `session=${sessions.admin}`,
+          },
+        })
+      assert.equal((await fromLaptop()).status, 403)
+      const shared = (await (
+        await request('/mesh/services', 'POST', {
+          name: 'Kloud dashboard',
+          connector_id: vps,
+          port: 8080,
+          target: { kind: 'dashboard', port: 8080 },
+        })
+      ).json()) as { id: string }
+      assert.equal((await sync(vps)).serve.at(-1)?.dashboard, true)
+      assert.equal((await fromLaptop()).status, 200)
+      await request(`/mesh/services/${shared.id}`, 'DELETE')
+      assert.equal((await fromLaptop()).status, 403)
+
+      await request(`/mesh/devices/${device.id}`, 'DELETE')
+      assert.ok(
+        !(await sync(vps)).peers.some((peer) =>
+          peer.allowed_ips.includes('100.127.250.0'),
+        ),
+      )
       const [saved] = (await (await request(domains)).json()) as any[]
       assert.equal(saved.target_connector, home)
       await request(`${domains}/${saved.id}`, 'DELETE')

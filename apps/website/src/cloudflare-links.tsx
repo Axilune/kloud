@@ -14,6 +14,26 @@ export const cloudflareTokenUrl = `https://dash.cloudflare.com/profile/api-token
   },
 )}`
 
+/** The Cloudflare domain a name belongs to, preferring the most specific. */
+export const matchingZone = <T extends { name: string }>(
+  zones: T[],
+  hostname: string,
+) =>
+  zones
+    .filter(({ name }) => hostname === name || hostname.endsWith(`.${name}`))
+    .sort((a, b) => b.name.length - a.name.length)[0]
+
+/** Cloudflare documents no way to preselect this one in a link. */
+export function TunnelPermissionNote() {
+  return (
+    <p className="text-sm text-muted-foreground">
+      To also use Cloudflare Tunnels, choose <strong>Add more</strong> under
+      Permissions there and add{' '}
+      <strong>Account / Cloudflare Tunnel / Edit</strong>.
+    </p>
+  )
+}
+
 const pages = [
   ['DNS', 'dns/records'],
   ['Security rules', 'security/security-rules'],

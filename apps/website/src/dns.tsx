@@ -32,7 +32,11 @@ import {
   type DnsLiveRecord,
 } from '@kloud/protocol/dns'
 import { api, organizationPath, type Project, type User } from './api'
-import { CloudflareZoneLinks, cloudflareTokenUrl } from './cloudflare-links'
+import {
+  CloudflareZoneLinks,
+  cloudflareTokenUrl,
+  TunnelPermissionNote,
+} from './cloudflare-links'
 import { ErrorMessage, usePolling } from './components'
 import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
 import {
@@ -310,6 +314,7 @@ export function DnsProviders({
           token and paste it below. Discover zones, then explicitly grant
           project access.
         </p>
+        <TunnelPermissionNote />
         <Button asChild>
           <a
             href={cloudflareTokenUrl}

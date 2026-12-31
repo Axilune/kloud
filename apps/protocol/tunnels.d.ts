@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { MeshTarget } from './mesh.js'
 export type TunnelEntry =
   | { kind: 'domain'; hostname: string; https: boolean }
+  | { kind: 'cloudflare'; hostname: string; zone: string }
   | {
       kind: 'port'
       protocol: 'tcp' | 'udp'

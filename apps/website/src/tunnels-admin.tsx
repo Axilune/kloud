@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import type { MeshTarget } from '@kloud/protocol/mesh'
+import type { MeshSharedTarget, MeshTarget } from '@kloud/protocol/mesh'
 import type { Tunnel } from '@kloud/protocol/tunnels'
+import { matchingZone } from './cloudflare-links'
 import { Badge } from './components/ui/badge'
 import { Button, Checkbox, Input, NativeSelect } from './components/ui/controls'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -13,6 +14,7 @@ import {
   FieldSet,
 } from './components/ui/field'
 import { Form } from './components/ui/form'
+import { ErrorMessage } from './components'
 
 export interface TunnelRow extends Tunnel {
   id: string
@@ -31,7 +33,14 @@ interface Member {
   id: string
   name: string
   endpoint: string | null
+  enabled?: boolean
+  cloudflare?: boolean
 }
+interface Zone {
+  id: string
+  name: string
+}
+const throughCloudflare = 'cloudflare'
 
 const presets = {
   web: { label: 'Website or web app', entry: 'domain', port: '' },
@@ -43,7 +52,7 @@ const presets = {
 } as const
 type Preset = keyof typeof presets
 
-export function describeTarget(target: MeshTarget) {
+export function describeTarget(target: MeshSharedTarget) {
   return target.kind === 'address'
     ? `${target.host}:${target.port}`
     : target.kind === 'container'
@@ -53,19 +62,24 @@ export function describeTarget(target: MeshTarget) {
 
 export function TunnelsCard({
   members,
+  servers,
+  zones,
   containers,
   tunnels,
   busy,
   act,
 }: {
   members: Member[]
+  // Also servers outside the network, which Cloudflare can still reach.
+  servers: Member[]
+  zones: Zone[]
   containers: MeshContainer[]
   tunnels: TunnelRow[]
   busy: boolean
   act: (path: string, method: string, body?: unknown) => Promise<boolean>
 }) {
   const nameOf = (id: string) =>
-    members.find((member) => member.id === id)?.name ?? 'unknown server'
+    servers.find((member) => member.id === id)?.name ?? 'unknown server'
   return (
     <Card>
       <CardHeader>
@@ -77,15 +91,17 @@ export function TunnelsCard({
         <p className="text-sm text-muted-foreground">
           Open something that Kloud did not deploy to the internet, such as
           Jellyfin or a Minecraft server at home. Visitors connect to your
-          public server, and nothing has to be opened on your home router. Kloud
-          does not change the service.
+          public server or to Cloudflare, and nothing has to be opened on your
+          home router. Kloud does not change the service.
         </p>
         {tunnels.map((tunnel) => {
           const { entry } = tunnel
           const address =
             entry.kind === 'domain'
               ? `${entry.https ? 'https' : 'http'}://${entry.hostname}`
-              : `${tunnel.public_address ?? nameOf(tunnel.entry_connector)}:${entry.port}`
+              : entry.kind === 'cloudflare'
+                ? `https://${entry.hostname}`
+                : `${tunnel.public_address ?? nameOf(tunnel.entry_connector)}:${entry.port}`
           return (
             <div
               key={tunnel.id}
@@ -108,8 +124,11 @@ export function TunnelsCard({
                     ` (${entry.protocol.toUpperCase()})`}
                 </p>
                 <p className="text-sm break-all text-muted-foreground">
-                  From {nameOf(tunnel.entry_connector)} to{' '}
-                  {describeTarget(tunnel.target)} on{' '}
+                  From{' '}
+                  {entry.kind === 'cloudflare'
+                    ? 'Cloudflare'
+                    : nameOf(tunnel.entry_connector)}{' '}
+                  to {describeTarget(tunnel.target)} on{' '}
                   {nameOf(tunnel.connector_id)}
                 </p>
                 {tunnel.error && (
@@ -137,9 +156,11 @@ export function TunnelsCard({
             </div>
           )
         })}
-        {members.length ? (
+        {members.length || (servers.length && zones.length) ? (
           <TunnelForm
             members={members}
+            servers={servers}
+            zones={zones}
             containers={containers}
             busy={busy}
             act={act}
@@ -147,7 +168,7 @@ export function TunnelsCard({
         ) : (
           <p className="text-sm text-muted-foreground">
             Add your public server and the server that runs the service to the
-            network first.
+            network first, or connect Cloudflare under DNS providers.
           </p>
         )}
       </CardContent>
@@ -157,11 +178,15 @@ export function TunnelsCard({
 
 function TunnelForm({
   members,
+  servers,
+  zones,
   containers,
   busy,
   act,
 }: {
   members: Member[]
+  servers: Member[]
+  zones: Zone[]
   containers: MeshContainer[]
   busy: boolean
   act: (path: string, method: string, body?: unknown) => Promise<boolean>
@@ -170,15 +195,33 @@ function TunnelForm({
   const [preset, setPreset] = useState<Preset>('web'),
     [name, setName] = useState(''),
     [runsOn, setRunsOn] = useState(
-      (members.find((member) => !member.endpoint) ?? members[0]!).id,
+      (members.find((member) => !member.endpoint) ?? members[0] ?? servers[0]!)
+        .id,
     ),
-    [entryServer, setEntryServer] = useState((open ?? members[0]!).id),
+    [entryServer, setEntryServer] = useState(
+      (open ?? members[0])?.id ?? throughCloudflare,
+    ),
+    [error, setError] = useState(''),
     [kind, setKind] = useState<MeshTarget['kind']>('container'),
     [port, setPort] = useState(''),
     [publicPort, setPublicPort] = useState(''),
     [https, setHttps] = useState(true),
     [proxyProtocol, setProxyProtocol] = useState(false)
   const { entry } = presets[preset]
+  const server = servers.find((member) => member.id === runsOn)
+  const entries = server?.enabled === false ? [] : members
+  const cloudflare =
+    entry === 'domain' && !!server?.cloudflare && zones.length > 0
+  const visitors =
+    entryServer === throughCloudflare
+      ? cloudflare
+        ? throughCloudflare
+        : (entries[0]?.id ?? '')
+      : entries.length
+        ? entryServer
+        : cloudflare
+          ? throughCloudflare
+          : ''
   const available = containers.filter((item) => item.connector_id === runsOn)
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -191,25 +234,30 @@ function TunnelForm({
         : kind === 'container'
           ? { kind, container: text('host'), port: Number(port) }
           : { kind, host: text('host'), port: Number(port) }
+    setError('')
+    const hostname = text('hostname').toLowerCase(),
+      zone = matchingZone(zones, hostname)
+    if (visitors === throughCloudflare && !zone)
+      return setError(
+        `Use a name in one of your Cloudflare domains: ${zones.map((z) => z.name).join(', ')}`,
+      )
     if (
       await act('/tunnels', 'POST', {
         name,
         connector_id: runsOn,
-        entry_connector: entryServer,
+        entry_connector: visitors === throughCloudflare ? runsOn : visitors,
         target,
         entry:
-          entry === 'domain'
-            ? {
-                kind: 'domain',
-                hostname: text('hostname').toLowerCase(),
-                https,
-              }
-            : {
-                kind: 'port',
-                protocol: entry,
-                port: Number(publicPort),
-                proxy_protocol: entry === 'tcp' && proxyProtocol,
-              },
+          visitors === throughCloudflare
+            ? { kind: 'cloudflare', hostname, zone: zone!.id }
+            : entry === 'domain'
+              ? { kind: 'domain', hostname, https }
+              : {
+                  kind: 'port',
+                  protocol: entry,
+                  port: Number(publicPort),
+                  proxy_protocol: entry === 'tcp' && proxyProtocol,
+                },
       })
     ) {
       element.reset()
@@ -259,7 +307,7 @@ function TunnelForm({
               value={runsOn}
               onChange={(e) => setRunsOn(e.target.value)}
             >
-              {members.map((member) => (
+              {servers.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
                 </option>
@@ -325,15 +373,27 @@ function TunnelForm({
             <FieldLabel htmlFor="tunnel-entry">Visitors connect to</FieldLabel>
             <NativeSelect
               id="tunnel-entry"
-              value={entryServer}
+              value={visitors}
+              required
               onChange={(e) => setEntryServer(e.target.value)}
             >
-              {members.map((member) => (
+              {entries.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
                 </option>
               ))}
+              {cloudflare && (
+                <option value={throughCloudflare}>
+                  Cloudflare Tunnel (no open ports)
+                </option>
+              )}
             </NativeSelect>
+            {!visitors && (
+              <FieldDescription>
+                Add this server to the network first. Cloudflare can only be
+                used for websites.
+              </FieldDescription>
+            )}
           </Field>
           {entry === 'domain' ? (
             <Field>
@@ -345,7 +405,9 @@ function TunnelForm({
                 placeholder="media.example.com"
               />
               <FieldDescription>
-                Point its DNS record at that server first.
+                {visitors === throughCloudflare
+                  ? 'Kloud creates the DNS record. Cloudflare provides HTTPS.'
+                  : 'Point its DNS record at that server first.'}
               </FieldDescription>
             </Field>
           ) : (
@@ -367,7 +429,7 @@ function TunnelForm({
             </Field>
           )}
         </FieldGroup>
-        {entry === 'domain' && (
+        {entry === 'domain' && visitors !== throughCloudflare && (
           <Field orientation="horizontal">
             <Checkbox
               id="tunnel-https"
@@ -399,7 +461,8 @@ function TunnelForm({
             </div>
           </Field>
         )}
-        <Button>
+        <ErrorMessage message={error} />
+        <Button disabled={!visitors}>
           <Plus data-icon="inline-start" />
           Open tunnel
         </Button>

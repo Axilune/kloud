@@ -40,6 +40,10 @@
       "types": "./tunnels.d.ts",
       "default": "./tunnels.js"
     },
+    "./cloudflare": {
+      "types": "./cloudflare.d.ts",
+      "default": "./cloudflare.js"
+    },
     "./dockerfiles": {
       "types": "./dockerfiles.d.ts",
       "default": "./dockerfiles.js"

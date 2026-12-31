@@ -1,6 +1,12 @@
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
-import { FieldGroup, FieldSet, Field, FieldLabel } from '@/components/ui/field'
+import {
+  FieldGroup,
+  FieldSet,
+  Field,
+  FieldDescription,
+  FieldLabel,
+} from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { EnvironmentEditor } from './environment-editor'
 import { ComposeWatchFields } from './compose-watch-fields'
@@ -8,6 +14,7 @@ import { DeploymentQueue } from './deployment-queue'
 import { ServiceListeners } from './service-listeners'
 import { DeploymentPolicyFields } from './deployment-policy-fields'
 import { DomainDns } from './domain-dns'
+import { matchingZone } from './cloudflare-links'
 import { environmentChanges } from '@kloud/protocol/environment'
 import { StatusBadge } from './components/ui/status-badge'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -781,6 +788,8 @@ function ServiceDomains({
       connector_id: string
       certificates?: Record<string, string>
       dns_status?: Record<string, { status: string; address: string }>
+      cloudflare_tunnel?: string | null
+      open?: boolean
       target_connector: string | null
       config: Domain
       desired: string | null
@@ -788,6 +797,11 @@ function ServiceDomains({
       error: string | null
     }[]
   >(path, refresh)
+  const { data: dns } = usePolling<{ zones: { id: string; name: string }[] }>(
+    canDeploy ? `/projects/${project}/dns` : null,
+  )
+  const [through, setThrough] = useState('server')
+  const cloudflare = through === 'cloudflare'
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setBusy(true)
@@ -798,6 +812,29 @@ function ServiceDomains({
     )
     try {
       if (!target) throw new Error('Select a service container')
+      if (cloudflare) {
+        const hostname = String(form.get('hostname')).trim().toLowerCase()
+        const zone = matchingZone(dns?.zones ?? [], hostname)
+        if (!zone)
+          throw new Error(
+            'Use a name in one of the Cloudflare domains of this project',
+          )
+        await api(path, 'POST', {
+          connector_id: target.connector_id,
+          cloudflare: { zone: zone.id },
+          config: {
+            hostname,
+            path: '/',
+            port: Number(form.get('port')),
+            container: target.data.name,
+            network: form.get('network') || undefined,
+            https: true,
+            redirect: true,
+          },
+        })
+        setRefresh((n) => n + 1)
+        return
+      }
       const entry = String(form.get('entry') || target.connector_id)
       await api(path, 'POST', {
         connector_id: entry,
@@ -824,9 +861,9 @@ function ServiceDomains({
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Managed NGINX routes visitors to your containers. Point the DNS record
-        at the server that receives them. HTTPS requires public port 80 there
-        for certificate validation.
+        Visitors arrive at your server, which needs ports 80 and 443 open and a
+        DNS record that points to it. With a Cloudflare Tunnel they arrive at
+        Cloudflare instead, and the server needs no open port.
       </p>
       <ErrorMessage message={error || loadError} />
       {data?.map((route) => (
@@ -848,16 +885,22 @@ function ServiceDomains({
             <p className="text-xs text-muted-foreground">
               Routing:{' '}
               {route.error ||
-                (route.applied && route.applied === route.desired
+                ((
+                  route.cloudflare_tunnel
+                    ? route.open
+                    : route.applied && route.applied === route.desired
+                )
                   ? 'Applied'
                   : 'Pending reconciliation')}
             </p>
           </div>
           <p className="text-xs text-muted-foreground">
             Certificate:{' '}
-            {route.config.https
-              ? (route.certificates?.[route.config.hostname] ?? 'pending')
-              : 'HTTPS disabled'}
+            {route.cloudflare_tunnel
+              ? 'provided by Cloudflare'
+              : route.config.https
+                ? (route.certificates?.[route.config.hostname] ?? 'pending')
+                : 'HTTPS disabled'}
             {route.config.https &&
             route.certificates?.[route.config.hostname] === 'ready' &&
             route.applied === route.desired &&
@@ -865,7 +908,7 @@ function ServiceDomains({
               ? ' · HTTPS route applied'
               : ''}
           </p>
-          {canDeploy && (
+          {canDeploy && !route.cloudflare_tunnel && (
             <DomainDns
               key={
                 route.id +
@@ -910,6 +953,25 @@ function ServiceDomains({
             <CardContent>
               <FieldSet disabled={busy} className="flex flex-col gap-4">
                 <Field>
+                  <FieldLabel>Visitors connect through</FieldLabel>
+                  <NativeSelect
+                    aria-label="Visitors connect through"
+                    value={through}
+                    onChange={(e) => setThrough(e.target.value)}
+                  >
+                    <option value="server">My server (ports 80 and 443)</option>
+                    <option value="cloudflare" disabled={!dns?.zones.length}>
+                      Cloudflare Tunnel (no open ports)
+                    </option>
+                  </NativeSelect>
+                  {dns && !dns.zones.length && (
+                    <FieldDescription>
+                      Connect a Cloudflare domain under Cloud DNS to use a
+                      tunnel.
+                    </FieldDescription>
+                  )}
+                </Field>
+                <Field>
                   <FieldLabel>Hostname</FieldLabel>
                   <Input
                     name="hostname"
@@ -918,10 +980,12 @@ function ServiceDomains({
                   />
                 </Field>
                 <FieldGroup className="grid gap-4 md:grid-cols-2">
-                  <Field>
-                    <FieldLabel>Path</FieldLabel>
-                    <Input name="path" required defaultValue="/" />
-                  </Field>
+                  {!cloudflare && (
+                    <Field>
+                      <FieldLabel>Path</FieldLabel>
+                      <Input name="path" required defaultValue="/" />
+                    </Field>
+                  )}
                   <Field>
                     <FieldLabel>Container port</FieldLabel>
                     <Input
@@ -948,7 +1012,7 @@ function ServiceDomains({
                     ))}
                   </NativeSelect>
                 </Field>
-                {hosts.filter((h) => h.mesh).length > 1 && (
+                {!cloudflare && hosts.filter((h) => h.mesh).length > 1 && (
                   <Field>
                     <FieldLabel>Visitors arrive at</FieldLabel>
                     <NativeSelect name="entry" aria-label="Visitors arrive at">
@@ -969,15 +1033,17 @@ function ServiceDomains({
                   <FieldLabel>Docker network (optional)</FieldLabel>
                   <Input name="network" placeholder="Chosen automatically" />
                 </Field>
-                <Field>
-                  <FieldLabel>Protocol</FieldLabel>
-                  <NativeSelect name="https">
-                    <option value="false">HTTP</option>
-                    <option value="true">
-                      HTTPS with automatic certificate
-                    </option>
-                  </NativeSelect>
-                </Field>
+                {!cloudflare && (
+                  <Field>
+                    <FieldLabel>Protocol</FieldLabel>
+                    <NativeSelect name="https">
+                      <option value="false">HTTP</option>
+                      <option value="true">
+                        HTTPS with automatic certificate
+                      </option>
+                    </NativeSelect>
+                  </Field>
+                )}
                 <Button disabled={busy}>
                   <Plus data-icon="inline-start" />
                   Save route

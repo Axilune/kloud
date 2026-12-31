@@ -43,6 +43,39 @@ dials out, so nothing is opened on the home router.
 Only people who may manage connectors can add tunnels, because a tunnel can reach any
 device in that server's network.
 
+### Cloudflare Tunnels
+
+For a website or webhook, such as a Discord bot that receives HTTP requests, visitors can
+arrive at Cloudflare instead of at your server. The server then needs no open port and no
+public address, and does not have to be in the private network.
+
+1. Connect Cloudflare under **DNS providers** or in the project's **Cloud DNS**. The token
+   also needs the permission **Account / Cloudflare Tunnel / Edit**. For connections made
+   before this feature existed, choose **Discover zones** once more.
+2. For a Kloud service, add a domain and choose **Cloudflare Tunnel** under **Visitors
+   connect through**. For anything else, choose it under **Tunnels**.
+
+Kloud creates the tunnel and the DNS record, and never replaces a record that exists.
+Removing the domain removes the record. If Cloudflare does not answer at that moment, the
+server stops forwarding at once and Kloud retries the rest every minute. Cloudflare
+provides HTTPS and can read the traffic. Its free certificate covers `example.com` and
+`bot.example.com`, but not `a.b.example.com`. The server must be able to connect out on
+port 7844. Set `CLOUDFLARED_IMAGE` in the connector to use another version of its client.
+
+### Your laptop or phone
+
+Under **Your devices**, add a device and scan the code or import the file in the WireGuard
+app. It contains the device's private key, is shown once and is not stored by Kloud.
+Shared services then answer at the address listed next to them. Other traffic of the
+device does not go through Kloud. Removing the device disconnects it.
+
+A device connects through a server with a public address. UDP port 51820 of that server
+must be reachable; WireGuard does not answer anyone without a valid key.
+
+**Share the dashboard** gives the dashboard an address inside the network. It needs a
+connector on the server that runs the dashboard. Once it works, you can
+[stop exposing the dashboard](INSTALL.md#keep-the-dashboard-off-the-internet).
+
 The rest of this page covers a VPN that you run yourself, which Kloud does not manage, and
 public listeners.
 

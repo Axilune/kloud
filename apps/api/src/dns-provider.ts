@@ -70,7 +70,7 @@ export class CloudflareDns implements DnsProvider {
   private async call<T>(
     path: string,
     method = 'GET',
-    body?: DnsRecord,
+    body?: DnsRecord | object,
   ): Promise<{ result: T; result_info?: { total_pages: number } }> {
     let response: Response
     try {
@@ -85,7 +85,7 @@ export class CloudflareDns implements DnsProvider {
           body:
             body === undefined
               ? undefined
-              : JSON.stringify(serializeDnsRecord(body)),
+              : JSON.stringify(serializeDnsRecord(body as DnsRecord)),
           signal: AbortSignal.timeout(8000),
           redirect: 'error',
         },
@@ -185,5 +185,75 @@ export class CloudflareDns implements DnsProvider {
       `/zones/${identifier(zone)}/dns_records/${identifier(id)}`,
       'DELETE',
     )
+  }
+  private async tunnel<T>(
+    account: string,
+    path: string,
+    method: string,
+    body?: object,
+  ) {
+    try {
+      return (
+        await this.call<T>(
+          `/accounts/${identifier(account)}/cfd_tunnel${path}`,
+          method,
+          body,
+        )
+      ).result
+    } catch (error) {
+      if (error instanceof HTTPException && error.status === 502)
+        throw new HTTPException(409, {
+          message:
+            'This Cloudflare token may not manage tunnels. Add the permission Account / Cloudflare Tunnel / Edit to it in Cloudflare, then retry.',
+        })
+      throw error
+    }
+  }
+  createTunnel(account: string, name: string) {
+    return this.tunnel<{ id: string; token: string }>(account, '', 'POST', {
+      name,
+      config_src: 'cloudflare',
+    })
+  }
+  async configureTunnel(
+    account: string,
+    tunnel: string,
+    routes: { hostname: string; service: string }[],
+  ) {
+    await this.tunnel(
+      account,
+      `/${identifier(tunnel)}/configurations`,
+      'PUT',
+      // Cloudflare requires a last rule for everything else.
+      { config: { ingress: [...routes, { service: 'http_status:404' }] } },
+    )
+  }
+  async deleteTunnel(account: string, tunnel: string) {
+    await this.tunnel(account, `/${identifier(tunnel)}`, 'DELETE')
+  }
+  /** Point a name at a tunnel. Records that already exist are never replaced. */
+  async publishTunnel(zone: string, name: string, tunnel: string) {
+    const existing = (await this.records(zone)).filter(
+      (record) =>
+        record.name.toLowerCase() === name &&
+        ['A', 'AAAA', 'CNAME'].includes(record.type),
+    )
+    if (existing.length)
+      throw new HTTPException(409, {
+        message: `${name} already has a DNS record. Remove it in Cloud DNS first, or choose another name.`,
+      })
+    return this.create(zone, {
+      type: 'CNAME',
+      name,
+      content: `${tunnel}.cfargotunnel.com`,
+      ttl: 1,
+      proxied: true,
+    } as DnsRecord)
+  }
+  /** Remove that record, unless someone pointed it elsewhere since. */
+  async unpublishTunnel(zone: string, id: string, tunnel: string) {
+    const record = await this.record(zone, id)
+    if (record.content === `${tunnel}.cfargotunnel.com`)
+      await this.delete(zone, id)
   }
 }

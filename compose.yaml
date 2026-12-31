@@ -95,6 +95,7 @@ services:
       dockerfile: apps/website/Dockerfile
     labels:
       kloud.internal: 'true'
+      kloud.dashboard: 'true'
     environment:
       API_UPSTREAM: api:3000
     ports:

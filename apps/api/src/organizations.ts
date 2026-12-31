@@ -1,3 +1,4 @@
+import { sweepCloudflare } from './cloudflare-tunnels.js'
 import {
   accountsEnabled,
   withAccounts,
@@ -348,6 +349,8 @@ export async function cleanOrganizationExpirations() {
         `WITH a AS (DELETE FROM challenges WHERE expires<now()), b AS (DELETE FROM sessions WHERE expires<now()), c AS (DELETE FROM invitations WHERE expires<now()), d AS (DELETE FROM setup_challenges WHERE expires<now()) DELETE FROM login_attempts WHERE expires<now()`,
       ),
     )
+  for (const organization of rows)
+    await runWithOrganization(organization, sweepCloudflare)
   if (accountsEnabled())
     await withAccounts(() =>
       pool.query(

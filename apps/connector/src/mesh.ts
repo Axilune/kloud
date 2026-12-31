@@ -15,6 +15,7 @@ import {
   type MeshPeer,
   type MeshPublish,
   type MeshReport,
+  type MeshServe,
 } from '@kloud/protocol/mesh'
 import type { ConnectorConfig } from './config.js'
 import type { PortsDesired, PortsStatus } from './ports-node.js'
@@ -72,12 +73,11 @@ async function loadKey(root: string) {
   return key
 }
 
-const portsName = 'kloud-ports'
-const missing = (error: unknown) =>
-  error instanceof Error && /failed \(404\):/.test(error.message)
-
-export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
-  const root = resolve(config.deploymentsDir, 'mesh')
+export function dockerTools(
+  config: ConnectorConfig,
+  root: string,
+  signal: AbortSignal,
+) {
   const docker = ['--host', dockerHost(config.dockerSocket)]
   const call = (method: string, path: string, body?: unknown) =>
     engine(config.dockerSocket, method, path, body)
@@ -89,14 +89,14 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
       throw error
     }
   }
-  const run = async (args: string[]) => {
+  const run = async (args: string[], timeout = 60000) => {
     let output = ''
     try {
       return await runCommand(
         'docker',
         [...docker, ...args],
         root,
-        AbortSignal.any([signal, AbortSignal.timeout(60000)]),
+        AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
         (text) => {
           output = (output + text).slice(-2000)
         },
@@ -115,6 +115,81 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
         throw error
     }
   }
+  return { call, find, run, attach }
+}
+/** The server itself, as containers on this network see it. */
+const gateway = (current: any, network: string): string => {
+  const value = current.NetworkSettings.Networks[network].Gateway
+  if (!value) throw new Error('The address of this server is unknown')
+  return value
+}
+/**
+ * Address of the thing a rule forwards to. The forwarding container joins its
+ * Docker network, so the target itself is never changed.
+ */
+export async function locate(
+  item: MeshServe,
+  current: any,
+  docker: {
+    name: string
+    find: (path: string) => Promise<any>
+    attach: (network: string, container: string) => Promise<void>
+  },
+): Promise<{ host: string; joined: boolean }> {
+  if (item.gateway)
+    return { host: gateway(current, docker.name), joined: false }
+  let name = item.container
+  if (item.dashboard) {
+    const filters = JSON.stringify({ label: ['kloud.dashboard=true'] })
+    const found = await docker.find(
+      `/containers/json?filters=${encodeURIComponent(filters)}`,
+    )
+    if (found?.length !== 1)
+      throw new Error(
+        found?.length
+          ? 'More than one Kloud dashboard runs on this server'
+          : 'The Kloud dashboard does not run on this server',
+      )
+    name = found[0].Id as string
+  }
+  if (!name) return { host: item.host!, joined: false }
+  const target = await docker.find(
+    `/containers/${encodeURIComponent(name)}/json`,
+  )
+  const labels = target?.Config.Labels ?? {}
+  if (!target?.State.Running)
+    throw new Error(`Container ${name} is not running`)
+  if (
+    (labels['kloud.internal'] === 'true' && !item.dashboard) ||
+    (item.service &&
+      (labels['kloud.project'] !== item.project ||
+        labels['kloud.application'] !== item.service))
+  )
+    throw new Error(`Container ${name} may not be shared`)
+  // It has no address of its own and answers on the server's.
+  if (target.HostConfig.NetworkMode === 'host' && !item.service)
+    return { host: gateway(current, docker.name), joined: false }
+  const networks = target.NetworkSettings.Networks ?? {}
+  const network =
+    item.network ??
+    Object.keys(networks)
+      .sort()
+      .find((key) => networks[key].IPAddress)
+  const host = network && networks[network]?.IPAddress
+  if (!network || !host)
+    throw new Error(`Container ${name} is not on the selected network`)
+  const joined = !current.NetworkSettings.Networks?.[network]
+  if (joined) await docker.attach(network, docker.name)
+  return { host, joined }
+}
+
+const portsName = 'kloud-ports'
+const missing = (error: unknown) =>
+  error instanceof Error && /failed \(404\):/.test(error.message)
+
+export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
+  const root = resolve(config.deploymentsDir, 'mesh')
+  const { call, find, run, attach } = dockerTools(config, root, signal)
   async function container() {
     const found = await find(`/containers/${meshName}/json`)
     if (found && found.Config.Labels?.['kloud.mesh'] !== 'true')
@@ -190,11 +265,6 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
     return (await container())!
   }
 
-  const gateway = (current: any): string => {
-    const value = current.NetworkSettings.Networks[meshName].Gateway
-    if (!value) throw new Error('The address of this server is unknown')
-    return value
-  }
   // A separate container on the host network: opening another port must not
   // interrupt the tunnel or connections on the ports already open.
   const portsRoot = resolve(config.deploymentsDir, 'ports')
@@ -326,46 +396,12 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
           )
           for (const item of state.serve)
             try {
-              let host = item.gateway ? gateway(current) : item.host
-              let joined: Record<string, any> = {}
-              if (item.container) {
-                const target = await find(
-                  `/containers/${encodeURIComponent(item.container)}/json`,
-                )
-                const labels = target?.Config.Labels ?? {}
-                if (!target?.State.Running)
-                  throw new Error(`Container ${item.container} is not running`)
-                if (
-                  labels['kloud.internal'] === 'true' ||
-                  (item.service &&
-                    (labels['kloud.project'] !== item.project ||
-                      labels['kloud.application'] !== item.service))
-                )
-                  throw new Error(
-                    `Container ${item.container} may not be shared`,
-                  )
-                joined = target.NetworkSettings.Networks ?? {}
-                // It has no address of its own and answers on the server's.
-                if (target.HostConfig.NetworkMode === 'host' && !item.service)
-                  host = gateway(current)
-              }
-              if (item.container && !host) {
-                const networks = joined
-                const network =
-                  item.network ??
-                  Object.keys(networks)
-                    .sort()
-                    .find((name) => networks[name].IPAddress)
-                host = network && networks[network]?.IPAddress
-                if (!network || !host)
-                  throw new Error(
-                    `Container ${item.container} is not on the selected network`,
-                  )
-                if (!current.NetworkSettings.Networks?.[network]) {
-                  await attach(network, meshName)
-                  current = (await container())!
-                }
-              }
+              const found = await locate(item, current, {
+                name: meshName,
+                find,
+                attach,
+              })
+              if (found.joined) current = (await container())!
               for (const bind of item.local
                 ? (['mesh', 'local'] as const)
                 : (['mesh'] as const))
@@ -374,7 +410,7 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
                   bind,
                   protocol: item.protocol ?? 'tcp',
                   port: item.port,
-                  host: host!,
+                  host: found.host,
                   target_port: item.target_port,
                 })
             } catch (error) {

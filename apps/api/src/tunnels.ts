@@ -7,6 +7,10 @@ import { z } from 'zod'
 import type { MeshPublish } from '@kloud/protocol/mesh'
 import { tunnelSchema, type Tunnel } from '@kloud/protocol/tunnels'
 import { requireUser, type Env } from './auth.js'
+import {
+  publishThroughCloudflare,
+  sweepCloudflare,
+} from './cloudflare-tunnels.js'
 import { reserveRoutePort } from './mesh.js'
 import { demandServer, permissionTransaction } from './permissions.js'
 
@@ -53,7 +57,7 @@ export async function tunnelPorts(
 export async function proxyRoutes(db: Database, connector: string) {
   const services = (
     await db.query(
-      'SELECT project,service,config,mesh_port FROM service_domains WHERE connector_id=$1 ORDER BY id',
+      'SELECT project,service,config,mesh_port FROM service_domains WHERE connector_id=$1 AND cloudflare_tunnel IS NULL ORDER BY id',
       [connector],
     )
   ).rows.map(({ mesh_port, ...route }) =>
@@ -94,7 +98,32 @@ tunnels.post('/tunnels', async (c) => {
   // Any device a server can reach may be named, so this is not a project role.
   demandServer(c.get('user'), 'connectors.manage')
   const body: Tunnel = tunnelSchema.parse(await c.req.json())
+  if (body.entry.kind === 'cloudflare') {
+    const { hostname, zone } = body.entry
+    const id = await publishThroughCloudflare(
+      c.get('user'),
+      { project: null, connector: body.connector_id, zone, hostname },
+      async (_, actor) => demandServer(actor, 'connectors.manage'),
+      async (db, route) => {
+        await db.query(
+          'INSERT INTO tunnels(id,name,connector_id,entry_connector,target,entry,mesh_port,cloudflare_tunnel) VALUES($1,$2,$3,$3,$4,$5,$6,$7)',
+          [
+            route.id,
+            body.name,
+            body.connector_id,
+            body.target,
+            { kind: 'cloudflare', hostname },
+            route.port,
+            route.tunnel,
+          ],
+        )
+      },
+      'tunnels',
+    )
+    return c.json({ id }, 201)
+  }
   const id = randomUUID()
+  const { entry } = body
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'connectors.manage')
     // Also serializes with other domains, so a hostname has one owner.
@@ -103,7 +132,7 @@ tunnels.post('/tunnels', async (c) => {
       body.entry_connector,
       body.connector_id,
     )
-    if (body.entry.kind === 'domain') {
+    if (entry.kind === 'domain') {
       const proxy = await db.query(
         "SELECT 1 FROM connectors WHERE id=$1 AND 'proxy'=ANY(capabilities)",
         [body.entry_connector],
@@ -115,16 +144,16 @@ tunnels.post('/tunnels', async (c) => {
       const used = await db.query(
         `SELECT 1 FROM service_domains WHERE config->>'hostname'=$1
          UNION ALL SELECT 1 FROM tunnels WHERE entry->>'hostname'=$1 LIMIT 1`,
-        [body.entry.hostname],
+        [entry.hostname],
       )
       if (used.rowCount)
         throw new HTTPException(409, { message: 'This domain is already used' })
-    } else {
+    } else if (entry.kind === 'port') {
       const used = await db.query(
         `SELECT 1 FROM tunnels WHERE entry_connector=$1 AND entry->>'protocol'=$2 AND (entry->>'port')::int=$3
          UNION ALL SELECT 1 FROM service_listeners WHERE connector_id=$1 AND (config->>'enabled')::boolean AND config->>'protocol'=$2 AND (config->>'port')::int=$3
          LIMIT 1`,
-        [body.entry_connector, body.entry.protocol, body.entry.port],
+        [body.entry_connector, entry.protocol, entry.port],
       )
       if (used.rowCount)
         throw new HTTPException(409, {
@@ -152,5 +181,6 @@ tunnels.delete('/tunnels/:id', async (c) => {
     demandServer(actor, 'connectors.manage')
     await db.query('DELETE FROM tunnels WHERE id=$1', [id])
   })
+  await sweepCloudflare()
   return c.json({ removed: true })
 })

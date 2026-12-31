@@ -3,6 +3,7 @@ import { connectorUpdates } from './connector-updates.js'
 import { registryConnections } from './registry-connections.js'
 import { forwarding, forwardingWorker } from './forwarding.js'
 import { mesh, meshWorker } from './mesh.js'
+import { cloudflareWorker } from './cloudflare-tunnels.js'
 import { tunnels } from './tunnels.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
@@ -57,7 +58,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh)\/(claim|proxy|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -112,6 +113,7 @@ app.route('/', deploymentHooks)
 app.route('/', platformWorker)
 app.route('/', forwardingWorker)
 app.route('/', meshWorker)
+app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
 app.route('/', deployments)
 app.route('/', sites)

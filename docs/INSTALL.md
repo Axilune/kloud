@@ -46,6 +46,25 @@ different database volume and different keys, so do not swap one file for the ot
 on an existing installation. To move, keep using `compose.yaml` or migrate the database
 and copy your existing keys into the `secrets` volume first.
 
+### Keep the dashboard off the internet
+
+To open the dashboard only over the private network, let it listen where just the server
+itself can reach it:
+
+```dotenv
+KLOUD_LISTEN=172.17.0.1:8080
+PUBLIC_ORIGIN=http://172.17.0.1:8080
+```
+
+`172.17.0.1` is Docker's usual address for the server; check it with `ip addr show docker0`.
+For the first setup, open an SSH tunnel with `ssh -L 8080:172.17.0.1:8080 you@server`, and
+add `ALLOWED_ORIGINS=http://localhost:8080`. Install the connector on this server with
+`API_URL=http://172.17.0.1:8080/api/`, add it to the private network with its public
+address, choose **Share the dashboard**, and add your devices.
+
+Connectors on other servers and webhooks from GitHub or Forgejo need to reach the dashboard
+too. If you use those, keep a public HTTPS address for it.
+
 ## 2. Connector
 
 In **Administration / Connectors**, create a connector. The dashboard shows commands to

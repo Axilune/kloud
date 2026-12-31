@@ -238,7 +238,7 @@ test('servers join the private network and share a service', async ({
   await page.getByLabel('Address', { exact: true }).fill('192.168.1.20')
   await page.getByLabel('Service port').fill('9000')
   await page.getByLabel('Port in the network').fill('9000')
-  await page.getByRole('button', { name: /^Share/ }).click()
+  await page.getByRole('button', { name: 'Share service' }).click()
   await expect(
     page.getByText('kloud-mesh:9000 to 192.168.1.20:9000 on Home'),
   ).toBeVisible()
@@ -266,4 +266,78 @@ test('servers join the private network and share a service', async ({
     target: { kind: 'container', container: 'mc', port: 25565 },
     entry: { kind: 'port', protocol: 'tcp', port: 25565, proxy_protocol: true },
   })
+})
+
+test('a website goes through Cloudflare and a laptop joins the network', async ({
+  page,
+}) => {
+  const node = {
+    id: host,
+    name: 'VPS',
+    host: 'vps',
+    supported: true,
+    cloudflare: true,
+    online: true,
+    suggested: null,
+    enabled: true,
+    address: '100.127.0.1',
+    endpoint: '203.0.113.5',
+    error: null,
+    reporting: true,
+    connected: [],
+  }
+  const calls = await open(page, '/admin/network', {
+    'GET /mesh': {
+      nodes: [
+        node,
+        { ...node, id: home, name: 'Bot host', enabled: false, address: null },
+      ],
+      services: [],
+      tunnels: [],
+      devices: [],
+      containers: [],
+      zones: [{ id: connection, name: 'example.com' }],
+    },
+    'POST /tunnels': { id: 't' },
+    'POST /mesh/devices': { id: 'd', config: '[Interface]\nPrivateKey = x\n' },
+    'POST /mesh/services': { id: 's' },
+  })
+  // A server outside the network can only use Cloudflare.
+  await page.getByLabel('What to open').selectOption('web')
+  await page.getByLabel('Tunnel name').fill('Bot')
+  await page.getByLabel('It runs on').selectOption(home)
+  await page.getByLabel('How it runs there').selectOption('server')
+  await page.getByLabel('Its port').fill('3000')
+  await expect(page.getByLabel('Visitors connect to')).toHaveValue('cloudflare')
+  await page.getByLabel('Domain', { exact: true }).fill('bot.other.org')
+  await page.getByRole('button', { name: 'Open tunnel' }).click()
+  await expect(
+    page.getByText('Use a name in one of your Cloudflare domains: example.com'),
+  ).toBeVisible()
+  await page.getByLabel('Domain', { exact: true }).fill('bot.example.com')
+  await page.getByRole('button', { name: 'Open tunnel' }).click()
+  await expect
+    .poll(() => calls[0]?.body)
+    .toMatchObject({
+      connector_id: home,
+      entry_connector: home,
+      entry: {
+        kind: 'cloudflare',
+        hostname: 'bot.example.com',
+        zone: connection,
+      },
+    })
+  await page.getByRole('button', { name: 'Share the dashboard' }).click()
+  await expect
+    .poll(() => calls[1]?.body.target)
+    .toEqual({
+      kind: 'dashboard',
+      port: 8080,
+    })
+  await page.getByLabel('Device name').fill('Laptop')
+  await page.getByRole('button', { name: 'Add device' }).click()
+  await expect(page.getByAltText('WireGuard configuration code')).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: 'Download configuration' }),
+  ).toHaveAttribute('download', 'kloud.conf')
 })

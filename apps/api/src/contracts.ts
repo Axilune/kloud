@@ -1,5 +1,8 @@
 import { tunnelSchema } from '@kloud/protocol/tunnels'
-import { meshEndpointSchema, meshTargetSchema } from '@kloud/protocol/mesh'
+import {
+  meshEndpointSchema,
+  meshSharedTargetSchema,
+} from '@kloud/protocol/mesh'
 import { z, type OpenAPIHono } from '@hono/zod-openapi'
 import {
   setupSchema,
@@ -1054,7 +1057,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
       name: z.string(),
       connector_id: z.string().uuid(),
       port: z.number().int(),
-      target: meshTargetSchema,
+      target: meshSharedTargetSchema,
     }),
     true,
     201,
@@ -1063,6 +1066,21 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     'delete',
     '/mesh/services/{id}',
     'Stop sharing a service with the private network',
+    flexible,
+  )
+  route(
+    'post',
+    '/mesh/devices',
+    'Add a laptop or phone to the private network; its WireGuard configuration is shown once',
+    z.object({ id: z.string().uuid(), config: z.string() }),
+    z.object({ name: z.string(), entry_connector: z.string().uuid() }),
+    true,
+    201,
+  )
+  route(
+    'delete',
+    '/mesh/devices/{id}',
+    'Disconnect a laptop or phone for good',
     flexible,
   )
   route(

@@ -12,7 +12,8 @@ import { startListener } from './forwarding.js'
 export interface PortsDesired {
   // Address of the private network container on this server.
   address: string
-  ports: MeshPublish[]
+  // `host` replaces that address for a single port.
+  ports: (MeshPublish & { host?: string })[]
 }
 /** An empty string means the port is open. */
 export type PortsStatus = Record<string, string>
@@ -52,7 +53,7 @@ export async function applyPorts(
                 target_port: rule.mesh_port,
                 sources: rule.sources,
               },
-              desired.address,
+              rule.host ?? desired.address,
               { proxyProtocol: rule.proxy_protocol },
             ),
           )

@@ -1,6 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { meshName, type MeshTarget } from '@kloud/protocol/mesh'
+import {
+  meshName,
+  type MeshSharedTarget,
+  type MeshTarget,
+} from '@kloud/protocol/mesh'
 import { api } from './api'
 import { ErrorMessage, usePolling } from './components'
 import { Badge } from './components/ui/badge'
@@ -14,6 +18,7 @@ import {
   FieldSet,
 } from './components/ui/field'
 import { Form } from './components/ui/form'
+import { DevicesCard, type MeshDevice } from './mesh-devices'
 import {
   describeTarget,
   TunnelsCard,
@@ -26,6 +31,7 @@ interface MeshServer {
   name: string
   host: string | null
   supported: boolean
+  cloudflare?: boolean
   online: boolean
   suggested: string | null
   enabled: boolean
@@ -39,8 +45,9 @@ interface MeshService {
   id: string
   name: string
   port: number
+  address?: string
   connector_id: string
-  target: MeshTarget
+  target: MeshSharedTarget
   error: string | null
 }
 
@@ -53,6 +60,8 @@ export function MeshAdmin() {
     services: MeshService[]
     containers?: MeshContainer[]
     tunnels?: TunnelRow[]
+    zones?: { id: string; name: string }[]
+    devices?: MeshDevice[]
   }>('/mesh', refresh)
   async function act(path: string, method: string, body?: unknown) {
     setBusy(true)
@@ -69,6 +78,7 @@ export function MeshAdmin() {
     }
   }
   const members = data?.nodes.filter((node) => node.enabled) ?? []
+  const dashboard = data?.services.find((s) => s.target.kind === 'dashboard')
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
@@ -101,12 +111,32 @@ export function MeshAdmin() {
       </Card>
       {data && (
         <TunnelsCard
-          key={members.map((node) => node.id).join()}
+          key={data.nodes
+            .map((node) => `${node.id}${node.enabled}${node.cloudflare}`)
+            .join()}
           members={members}
+          servers={data.nodes.filter((node) => node.enabled || node.cloudflare)}
+          zones={data.zones ?? []}
           containers={data.containers ?? []}
           tunnels={data.tunnels ?? []}
           busy={busy}
           act={act}
+        />
+      )}
+      {data && (
+        <DevicesCard
+          members={members}
+          devices={data.devices ?? []}
+          dashboard={
+            dashboard && {
+              id: dashboard.id,
+              address: dashboard.address ?? '',
+              error: dashboard.error,
+            }
+          }
+          busy={busy}
+          act={act}
+          onAdded={() => setRefresh((n) => n + 1)}
         />
       )}
       <Card>
@@ -122,36 +152,43 @@ export function MeshAdmin() {
             <code>{meshName}</code> with the port shown. Backups can use{' '}
             <code>http://{meshName}:port</code> as their S3 endpoint.
           </p>
-          {data?.services.map((service) => (
-            <div
-              key={service.id}
-              className="flex items-center justify-between gap-3 rounded-md border border-border p-3"
-            >
-              <div className="min-w-0">
-                <p className="font-medium">{service.name}</p>
-                <p className="text-sm break-all text-muted-foreground">
-                  {meshName}:{service.port} to {describeTarget(service.target)}{' '}
-                  on{' '}
-                  {data.nodes.find((n) => n.id === service.connector_id)
-                    ?.name ?? 'unknown server'}
-                </p>
-                {service.error && (
-                  <p className="text-sm text-destructive">{service.error}</p>
-                )}
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled={busy}
-                aria-label={`Remove ${service.name}`}
-                onClick={() =>
-                  void act(`/mesh/services/${service.id}`, 'DELETE')
-                }
+          {data?.services
+            .filter((service) => service !== dashboard)
+            .map((service) => (
+              <div
+                key={service.id}
+                className="flex items-center justify-between gap-3 rounded-md border border-border p-3"
               >
-                <Trash2 />
-              </Button>
-            </div>
-          ))}
+                <div className="min-w-0">
+                  <p className="font-medium">{service.name}</p>
+                  <p className="text-sm break-all text-muted-foreground">
+                    {meshName}:{service.port} to{' '}
+                    {describeTarget(service.target)} on{' '}
+                    {data.nodes.find((n) => n.id === service.connector_id)
+                      ?.name ?? 'unknown server'}
+                  </p>
+                  {service.address && (
+                    <p className="text-sm text-muted-foreground">
+                      From your devices: {service.address}
+                    </p>
+                  )}
+                  {service.error && (
+                    <p className="text-sm text-destructive">{service.error}</p>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  disabled={busy}
+                  aria-label={`Remove ${service.name}`}
+                  onClick={() =>
+                    void act(`/mesh/services/${service.id}`, 'DELETE')
+                  }
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            ))}
           {members.length ? (
             <ShareService members={members} busy={busy} act={act} />
           ) : (

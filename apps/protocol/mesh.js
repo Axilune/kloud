@@ -8,6 +8,9 @@ export const meshPort = 51820
 export const meshServicePorts = { min: 1024, max: 29999 }
 export const meshRoutePorts = { min: 30000, max: 39999 }
 
+// Addresses for personal devices such as laptops and phones.
+export const meshDeviceNumbers = { min: 64000, max: 65000 }
+
 export const meshAddress = (number) => `100.127.${number >> 8}.${number & 255}`
 
 const port = z.number().int().min(1).max(65535)
@@ -54,6 +57,25 @@ export const meshTargetSchema = z.discriminatedUnion('kind', [
   // A program that runs directly on the server, outside Docker.
   z.object({ kind: z.literal('server'), port }).strict(),
 ])
+/** Also the Kloud dashboard itself, which only the private network may show. */
+export const meshSharedTargetSchema = z.union([
+  meshTargetSchema,
+  z.object({ kind: z.literal('dashboard'), port }).strict(),
+])
+export const meshServeSchema = z.object({
+  key: z.string().uuid(),
+  port,
+  local: z.boolean(),
+  protocol: protocol.optional(),
+  gateway: z.boolean().optional(),
+  dashboard: z.boolean().optional(),
+  host: z.string().max(253).optional(),
+  container: container.optional(),
+  network: z.string().max(256).optional(),
+  project: z.string().optional(),
+  service: z.string().optional(),
+  target_port: port,
+})
 export const meshStateSchema = z.object({
   // Null when an administrator has not added this server to the network.
   node: z
@@ -73,21 +95,7 @@ export const meshStateSchema = z.object({
     z.object({ port, address: z.ipv4(), protocol: protocol.optional() }),
   ),
   // Services on this server that other servers can use.
-  serve: z.array(
-    z.object({
-      key: z.string().uuid(),
-      port,
-      local: z.boolean(),
-      protocol: protocol.optional(),
-      gateway: z.boolean().optional(),
-      host: z.string().max(253).optional(),
-      container: container.optional(),
-      network: z.string().max(256).optional(),
-      project: z.string().optional(),
-      service: z.string().optional(),
-      target_port: port,
-    }),
-  ),
+  serve: z.array(meshServeSchema),
   // Ports this server opens to the internet.
   publish: z.array(
     z.object({

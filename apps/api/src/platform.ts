@@ -1,3 +1,4 @@
+import type { PoolClient } from 'pg'
 import { dispatchSecrets } from './build-inputs.js'
 import { validateRegistryInputs } from './registry-connections.js'
 import { maskBuildInputs, preserveBuildInputs } from './build-inputs.js'
@@ -33,6 +34,11 @@ import { rolloutControls } from './rollout-controls.js'
 import { proxyRoutes } from './tunnels.js'
 import { registerRolloutRoutes, routesDigest } from './rollout-api.js'
 import { reserveRoutePort } from './mesh.js'
+import { cloudflareError, cloudflareOpen } from './cloudflare-provider.js'
+import {
+  publishThroughCloudflare,
+  sweepCloudflare,
+} from './cloudflare-tunnels.js'
 import { latestCommit, resolveGitSource } from './git-connections.js'
 import { requireSiteRelease, siteBlob } from './sites.js'
 
@@ -915,7 +921,9 @@ platform.get(`${base}/domains`, async (c) => {
   return c.json(
     (
       await pool.query(
-        "SELECT d.*,s.desired,s.applied,COALESCE(s.error,n.status->>'error',n.status->'services'->>(d.id::text)) AS error,s.certificates FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'",
+        `SELECT d.*,s.desired,s.applied,s.certificates,${cloudflareOpen('d', 'f')} AS open,
+          CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
+         FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],
       )
     ).rows,
@@ -927,10 +935,62 @@ platform.post(`${base}/domains`, async (c) => {
       connector_id: uuid,
       // The server running the container, when another one receives visitors.
       target_connector: uuid.optional(),
+      // Let Cloudflare receive the visitors for a name in this DNS zone.
+      cloudflare: z.object({ zone: uuid }).strict().optional(),
       config: domainSchema,
     })
     .strict()
     .parse(await c.req.json())
+  const project = c.req.param('project'),
+    service = c.req.param('service')
+  const ownsContainer = async (
+    db: Pick<PoolClient, 'query'>,
+    connector: string,
+  ) => {
+    const target = await db.query(
+      `SELECT 1 FROM (${inventoryQuery}) inventory WHERE project=$1 AND application=$2 AND connector_id=$3 AND data->>'name'=$4`,
+      [project, service, connector, body.config.container],
+    )
+    if (!target.rowCount)
+      throw new HTTPException(400, {
+        message: 'Choose a running container assigned to this service',
+      })
+  }
+  if (body.cloudflare) {
+    if (body.target_connector || body.config.path !== '/')
+      throw new HTTPException(400, {
+        message: 'A Cloudflare Tunnel serves the whole domain',
+      })
+    await publishThroughCloudflare(
+      c.get('user'),
+      {
+        project,
+        connector: body.connector_id,
+        zone: body.cloudflare.zone,
+        hostname: body.config.hostname,
+      },
+      async (db, actor) => {
+        await demandService(actor, project, 'deploy', service, db)
+        await ownsContainer(db, body.connector_id)
+      },
+      async (db, route) => {
+        await db.query(
+          'INSERT INTO service_domains(id,project,service,connector_id,config,mesh_port,cloudflare_tunnel) VALUES($1,$2,$3,$4,$5,$6,$7)',
+          [
+            route.id,
+            project,
+            service,
+            body.connector_id,
+            { ...body.config, https: true, redirect: true },
+            route.port,
+            route.tunnel,
+          ],
+        )
+      },
+      'service_domains',
+    )
+    return c.json({ saved: true }, 201)
+  }
   const runsOn = body.target_connector ?? body.connector_id
   const remote = runsOn !== body.connector_id
   await permissionTransaction(c.get('user'), async (db, actor) => {
@@ -971,13 +1031,14 @@ platform.post(`${base}/domains`, async (c) => {
       })
     const peers = (
       await db.query(
-        "SELECT connector_id,config FROM service_domains WHERE config->>'hostname'=$1",
+        "SELECT connector_id,config,cloudflare_tunnel FROM service_domains WHERE config->>'hostname'=$1",
         [body.config.hostname],
       )
     ).rows
     if (
       peers.some(
         (peer) =>
+          peer.cloudflare_tunnel ||
           peer.connector_id !== body.connector_id ||
           peer.config.https !== body.config.https ||
           peer.config.redirect !== body.config.redirect,
@@ -986,21 +1047,7 @@ platform.post(`${base}/domains`, async (c) => {
       throw new HTTPException(409, {
         message: 'Routes for a hostname must share one host and HTTPS policy',
       })
-    const target = (
-      await db.query(
-        `SELECT 1 FROM (${inventoryQuery}) inventory WHERE project=$1 AND application=$2 AND connector_id=$3 AND data->>'name'=$4`,
-        [
-          c.req.param('project'),
-          c.req.param('service'),
-          runsOn,
-          body.config.container,
-        ],
-      )
-    ).rowCount
-    if (!target)
-      throw new HTTPException(400, {
-        message: 'Choose a running container assigned to this service',
-      })
+    await ownsContainer(db, runsOn)
     const meshPort = remote
       ? await reserveRoutePort(db, body.connector_id, runsOn)
       : null
@@ -1095,6 +1142,7 @@ platform.delete(`${base}/domains/:id`, async (c) => {
       ],
     )
   })
+  await sweepCloudflare()
   return c.json({ removed: true })
 })
 

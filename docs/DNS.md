@@ -18,6 +18,8 @@ Use **Create Cloudflare API token** in the provider setup form to open Cloudflar
 with Zone Read, DNS Edit (which includes read), and the name `Kloud DNS`
 prefilled. The template includes all zones; optionally restrict it to the desired
 zones before creating the token, then copy and paste the token into the form.
+Add **Account / Cloudflare Tunnel / Edit** to the token as well if you want to use
+[Cloudflare Tunnels](PRIVATE_CONNECTIVITY.md#cloudflare-tunnels).
 Use Administration → DNS providers for shared connections, or Project → Cloud
 DNS → Private providers for a connection restricted to one project.
 Tokens are encrypted with AES-256-GCM and are never returned by any API.

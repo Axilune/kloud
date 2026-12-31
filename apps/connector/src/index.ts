@@ -1,6 +1,7 @@
 import { connectorUpdater } from './updates.js'
 import { forwardingWorker } from './forwarding.js'
 import { meshWorker } from './mesh.js'
+import { cloudflareWorker } from './cloudflare.js'
 import { databaseWorker } from './postgres-recovery.js'
 import { publicAddressDiscovery } from './public-addresses.js'
 import { createServer } from 'node:http'
@@ -37,6 +38,9 @@ const forwarding = forwardingEnabled
 const meshEnabled = config.dockerEnabled && process.env.MESH_ENABLED === 'true'
 const mesh = meshEnabled
   ? meshWorker(config, shutdown.signal)
+  : Promise.resolve()
+const cloudflare = config.dockerEnabled
+  ? cloudflareWorker(config, shutdown.signal)
   : Promise.resolve()
 const databasesEnabled =
   config.dockerEnabled && process.env.DATABASES_ENABLED === 'true'
@@ -194,6 +198,9 @@ try {
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),
               ...(meshEnabled && newCapabilities ? ['mesh-v1'] : []),
+              ...(config.dockerEnabled && newCapabilities
+                ? ['cloudflare-v1']
+                : []),
               ...(databasesEnabled ? ['postgres'] : []),
               ...(forwardingEnabled ? ['forwarding'] : []),
               ...(pm2 ? ['pm2'] : []),
@@ -374,6 +381,7 @@ try {
   await databases
   await forwarding
   await mesh
+  await cloudflare
   await proxy
   await addresses.work
   runtime.close()

@@ -60,8 +60,15 @@ export const allowedOrigins = originConfiguration(
   publicOrigin,
   process.env.ALLOWED_ORIGINS,
 )
+// The dashboard's own addresses in the private network, kept up to date from
+// what administrators share there.
+const privateOrigins = new Map<string, Set<string>>()
+export const setPrivateOrigins = (owner: string, origins: string[]) =>
+  void privateOrigins.set(owner, new Set(origins))
 export const isAllowedOrigin = (origin: string | undefined): origin is string =>
-  !!origin && allowedOrigins.has(origin)
+  !!origin &&
+  (allowedOrigins.has(origin) ||
+    [...privateOrigins.values()].some((origins) => origins.has(origin)))
 // Only an explicitly configured browser origin determines cookie security; forwarded
 // headers and Host can be supplied by an untrusted client or changed by a proxy.
 export function browserOrigin(c: Context) {

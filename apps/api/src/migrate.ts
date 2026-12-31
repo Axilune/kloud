@@ -1,6 +1,7 @@
 import { migrateConnectorUpdates } from './migrations-connector-updates.js'
 import { migrateForwarding } from './forwarding.js'
-import { migrateMesh } from './mesh.js'
+import { migrateMesh, migrateMeshDevices } from './mesh.js'
+import { migrateCloudflareTunnels } from './cloudflare-tunnels.js'
 import { migrateTunnels } from './tunnels.js'
 import { migrateRecovery } from './migrations-recovery.js'
 import { migrateGit } from './migrations-git.js'
@@ -325,6 +326,8 @@ export async function migrateDatabase(db: PoolClient) {
     await db.query(
       'ALTER TABLE dns_zones ADD COLUMN account_id text; INSERT INTO migrations(version) VALUES(37)',
     )
+  await migrateCloudflareTunnels(db)
+  await migrateMeshDevices(db)
 }
 export async function migrate() {
   await transaction(migrateDatabase)

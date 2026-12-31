@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { unseal } from './platform-secrets.js'
 import { pool, transaction } from './db.js'
 import { meshApplied } from './mesh.js'
+import { cloudflareApplied } from './cloudflare-tunnels.js'
 const stages = [
   'prepared',
   'dependency-restart',
@@ -79,10 +80,43 @@ async function serviceRoutes(
 ) {
   return (
     await db.query(
-      'SELECT id,config,target_connector FROM service_domains WHERE project=$1 AND service=$2 AND COALESCE(target_connector,connector_id)=$3 FOR UPDATE',
+      'SELECT id,config,target_connector,cloudflare_tunnel FROM service_domains WHERE project=$1 AND service=$2 AND COALESCE(target_connector,connector_id)=$3 FOR UPDATE',
       [project, service, connector],
     )
-  ).rows as { id: string; config: any; target_connector: string | null }[]
+  ).rows as ServiceRoute[]
+}
+interface ServiceRoute {
+  id: string
+  config: any
+  target_connector: string | null
+  cloudflare_tunnel: string | null
+}
+/** Every way visitors reach these containers follows the current routes. */
+async function routesApplied(
+  db: Pick<typeof pool, 'query'>,
+  connector: string,
+  desired: string,
+  domains: ServiceRoute[],
+) {
+  if (
+    domains.some((d) => !d.target_connector && !d.cloudflare_tunnel) &&
+    !(
+      await db.query(
+        'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
+        [connector, desired],
+      )
+    ).rowCount
+  )
+    return false
+  if (
+    domains.some((d) => d.target_connector) &&
+    !(await meshApplied(db as any, connector))
+  )
+    return false
+  return (
+    !domains.some((d) => d.cloudflare_tunnel) ||
+    (await cloudflareApplied(db as any, connector))
+  )
 }
 export function registerRolloutRoutes(
   worker: Hono<{ Variables: { connector: string } }>,
@@ -153,16 +187,15 @@ export function registerRolloutRoutes(
           row.service,
           c.get('connector'),
         )
-        const applied =
-          ((domains.length > 0 && domains.every((d) => d.target_connector)) ||
-            !!(
+        // Without domains the proxy itself confirms that nothing changed.
+        const applied = domains.length
+          ? await routesApplied(db, c.get('connector'), desired, domains)
+          : !!(
               await db.query(
                 'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
                 [c.get('connector'), desired],
               )
-            ).rowCount) &&
-          (!domains.some((d) => d.target_connector) ||
-            (await meshApplied(db, c.get('connector'))))
+            ).rowCount
         if (applied) {
           await db.query(
             'UPDATE service_release_state SET serving=$3,paused=false,reason=NULL,updated=now() WHERE project=$1 AND service=$2',
@@ -394,16 +427,7 @@ export function registerRolloutRoutes(
               [body.candidate, domain.id],
             )
         const desired = await routesHash(db, c.get('connector'))
-        applied =
-          (domains.every((d) => d.target_connector) ||
-            !!(
-              await db.query(
-                'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-                [c.get('connector'), desired],
-              )
-            ).rowCount) &&
-          (!domains.some((d) => d.target_connector) ||
-            (await meshApplied(db, c.get('connector'))))
+        applied = await routesApplied(db, c.get('connector'), desired, domains)
         await db.query('UPDATE service_rollouts SET desired=$1 WHERE run=$2', [
           desired,
           id,
@@ -427,17 +451,7 @@ export function registerRolloutRoutes(
           run.service,
           c.get('connector'),
         )
-        if (
-          (domains.some((d) => !d.target_connector) &&
-            !(
-              await db.query(
-                'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-                [c.get('connector'), desired],
-              )
-            ).rowCount) ||
-          (domains.some((d) => d.target_connector) &&
-            !(await meshApplied(db, c.get('connector'))))
-        )
+        if (!(await routesApplied(db, c.get('connector'), desired, domains)))
           throw new HTTPException(409, {
             message: 'Managed proxy has not confirmed this release',
           })

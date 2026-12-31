@@ -205,6 +205,7 @@ export function attachConnectors(server: Server) {
                     'forwarding',
                     'static-v1',
                     'mesh-v1',
+                    'cloudflare-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.
