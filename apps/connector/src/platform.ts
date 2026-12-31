@@ -22,13 +22,24 @@ import {
   dockerHost,
 } from './deployment-process.js'
 import { downloadSite } from './static-site.js'
+import type { Guest } from '@kloud/protocol/spaces'
+import {
+  demandGuestImage,
+  guestCompose,
+  guestComposeNetworks,
+  guestHost,
+  guestNetworks,
+  guestOf,
+  guestRuntime,
+  isolatedCompose,
+} from './guest.js'
 import {
   replaceContainer,
   executeDeployment,
   deployArtifact,
 } from './deployments.js'
 
-export function applyRuntime(spec: any, runtime: RuntimeConfig) {
+export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
   const ports = Object.fromEntries(
     runtime.ports.map((p) => [
       `${p.container}/${p.protocol}`,
@@ -74,6 +85,7 @@ export function applyRuntime(spec: any, runtime: RuntimeConfig) {
       Binds: [],
       Memory: runtime.memoryMb ? runtime.memoryMb * 1024 * 1024 : 0,
       NanoCpus: runtime.cpus ? runtime.cpus * 1e9 : 0,
+      ...(guest ? guestHost(guest, runtime.networks[0]!) : {}),
     },
     NetworkingConfig: {
       EndpointsConfig: Object.fromEntries(runtime.networks.map((n) => [n, {}])),
@@ -113,6 +125,17 @@ export async function executeServiceRun(
   const rollout = rolloutContext(job, desired.deployment, config, signal)
   if (job.reconcile)
     return reconcileServiceRun(job, config, rollout, signal, log)
+  const guest = guestOf(job)
+  if (guest) {
+    const compose =
+      desired.source.type === 'compose' ||
+      (desired.source.type === 'github' &&
+        desired.source.config.kind === 'compose')
+    if (!compose) {
+      desired.runtime = guestRuntime(desired.runtime, guest, job.project)
+      await guestNetworks(config, signal, job.project, desired.runtime)
+    }
+  }
   log('Preparing saved service revision.\n')
   if (desired.source.type === 'github' || desired.source.type === 'static') {
     const upload = desired.source.type === 'static' ? desired.source : undefined
@@ -253,6 +276,7 @@ export async function executeServiceRun(
         'GET',
         `/images/${encodeURIComponent(image)}/json`,
       )
+      if (guest) await demandGuestImage(config, inspected.Id)
       const jobSpec: DeploymentJob = {
         id: job.id,
         deployment_id: job.revision,
@@ -297,8 +321,23 @@ export async function executeServiceRun(
         'This Compose stack requires a verified selective-service compatibility plan; blue/green never duplicates database dependencies',
       )
     const source = join(directory, 'compose.yaml')
+    const project = `kloud-${job.project}-${job.service}`
     log('Validating Compose definition.\n')
-    await writeFile(source, desired.source.content, { mode: 0o600 })
+    await writeFile(
+      source,
+      guest
+        ? JSON.stringify(
+            await isolatedCompose(
+              config,
+              directory,
+              desired.source.content,
+              project,
+              signal,
+            ),
+          )
+        : desired.source.content,
+      { mode: 0o600 },
+    )
     const envFile = join(directory, 'runtime.env')
     await writeFile(
       envFile,
@@ -315,7 +354,7 @@ export async function executeServiceRun(
       '--file',
       source,
     ]
-    const parsed = JSON.parse(
+    let parsed = JSON.parse(
       await runComposeConfig(
         [...prefix, 'config', '--format', 'json'],
         directory,
@@ -324,6 +363,15 @@ export async function executeServiceRun(
     )
     if (!Object.keys(parsed.services ?? {}).length)
       throw new Error('Compose must define at least one service')
+    if (guest) {
+      const limited = guestCompose(parsed, guest, {
+        project: job.project,
+        service: job.service,
+        compose: project,
+      })
+      parsed = limited.model
+      await guestComposeNetworks(config, signal, job.project, limited.networks)
+    }
     for (const [name, service] of Object.entries(parsed.services) as [
       string,
       any,
@@ -376,6 +424,7 @@ export async function executeServiceRun(
         'GET',
         `/images/${encodeURIComponent(service.image)}/json`,
       )
+      if (guest) await demandGuestImage(config, image.Id)
       const pinned = `kloud/retained:${job.id}-${name}`
       await engine(
         config.dockerSocket,
@@ -422,7 +471,12 @@ export async function executeServiceRun(
   } finally {
     await rm(auth, { recursive: true, force: true })
     // Canonical runtime definitions can contain secrets; keep only encrypted API revisions.
-    for (const file of ['compose.yaml', 'runtime.json', 'runtime.env'])
+    for (const file of [
+      'guest.yaml',
+      'compose.yaml',
+      'runtime.json',
+      'runtime.env',
+    ])
       await rm(join(directory, file), { force: true })
   }
 }

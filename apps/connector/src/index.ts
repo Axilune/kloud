@@ -193,7 +193,7 @@ try {
                 ? [
                     'deploy',
                     'rollout-v1',
-                    ...(newCapabilities ? ['static-v1'] : []),
+                    ...(newCapabilities ? ['static-v1', 'restricted-v1'] : []),
                   ]
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),

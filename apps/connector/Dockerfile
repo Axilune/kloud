@@ -19,7 +19,7 @@ ARG CONNECTOR_VERSION=0.1.0
 ARG CONNECTOR_REVISION=unknown
 ENV CONNECTOR_VERSION=$CONNECTOR_VERSION
 ENV CONNECTOR_REVISION=$CONNECTOR_REVISION
-RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates iproute2 wireguard-tools && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates iproute2 wireguard-tools nftables && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/lib/kloud/deployments && chown node:node /var/lib/kloud/deployments
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins

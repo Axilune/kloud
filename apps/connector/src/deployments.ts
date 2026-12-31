@@ -17,6 +17,13 @@ import {
 export { repositoryPath, runCommand } from './deployment-process.js'
 import { sandboxBuild, cleanupExpiredBuilds } from './build-sandbox.js'
 import { applyRuntime } from './platform.js'
+import {
+  demandGuestImage,
+  demandSelfContained,
+  guestCompose,
+  guestComposeNetworks,
+  guestOf,
+} from './guest.js'
 import type { RuntimeConfig } from '@kloud/protocol/platform'
 import { applyComposeRelease } from './compose-rollout.js'
 import { runBlueGreen, type RolloutContext } from './rollout.js'
@@ -207,6 +214,7 @@ export async function replaceContainer(
           Healthcheck: newImage.Config.Healthcheck,
         },
         runtime,
+        guestOf(rollout.job),
       )
     const driver = {
       inspect: (id: string) =>
@@ -271,7 +279,11 @@ export async function replaceContainer(
       'POST',
       `/containers/create?name=${encodeURIComponent(name)}`,
       runtime
-        ? applyRuntime(initialContainerSpec(job, image), runtime)
+        ? applyRuntime(
+            initialContainerSpec(job, image),
+            runtime,
+            guestOf(rollout.job),
+          )
         : initialContainerSpec(job, image),
     )
     try {
@@ -309,6 +321,7 @@ export async function replaceContainer(
         Healthcheck: newImage.Config.Healthcheck,
       },
       runtime,
+      guestOf(rollout.job),
     )
   signal.throwIfAborted()
   const backup = `${name}-backup-${job.id}`
@@ -399,6 +412,7 @@ export async function executeDeployment(
     checkout,
     sourceAuth ?? job.source_auth,
     buildInputs,
+    !!guestOf(rollout.job),
   )
   await deployArtifact(
     job,
@@ -445,6 +459,8 @@ export async function executeDeployment(
       `/images/${encodeURIComponent(image.Id)}/tag?repo=kloud%2Fretained&tag=${tag}`,
     )
     service.image = `kloud/retained:${tag}`
+    // A rollback has nothing to pull.
+    service.pull_policy = 'never'
   }
   await writeFile(manifestPath, JSON.stringify(manifest))
   return { directory: result.directory, project, commit: job.commit }
@@ -504,7 +520,13 @@ export async function deployArtifact(
   rollout?: RolloutContext,
 ) {
   log('\nDeploying built artifacts on the service host.\n')
-  if (job.config.kind !== 'compose')
+  const guest = guestOf(rollout?.job)
+  if (job.config.kind !== 'compose') {
+    if (guest)
+      await demandGuestImage(
+        config,
+        retainedImage ?? `kloud/${job.deployment_id}:${job.commit}`,
+      )
     return replaceContainer(
       job,
       config.dockerSocket,
@@ -514,6 +536,7 @@ export async function deployArtifact(
       runtime,
       rollout,
     )
+  }
   if (
     !rollout ||
     (!rollout.policy.compose &&
@@ -526,6 +549,8 @@ export async function deployArtifact(
   const manifest = JSON.parse(
     await readFile(join(directory, 'output', 'compose.json'), 'utf8'),
   )
+  // Resolving the model below would read these from this server.
+  if (guest) demandSelfContained(manifest)
   // Rebase source paths for retained runtime bind mounts. Compose's canonical
   // output already preserves escaped dollars and must not be escaped a second time.
   const rebase = (value: any): any => {
@@ -597,6 +622,20 @@ export async function deployArtifact(
         signal,
       ),
     )
+    if (guest) {
+      const limited = guestCompose(
+        resolved,
+        guest,
+        { project: job.project, service: job.application, compose: project },
+        (image) =>
+          image.startsWith(`kloud/${job.deployment_id}:`) ||
+          image.startsWith(
+            `kloud/retained:${rollout.job.artifacts ? '' : '-'}`,
+          ),
+      )
+      resolved = limited.model
+      await guestComposeNetworks(config, signal, job.project, limited.networks)
+    }
     await writeFile(file, JSON.stringify(resolved), { mode: 0o600 })
     for (const service of Object.values(resolved.services) as any[]) {
       if (service.pull_policy === 'never') continue
@@ -608,6 +647,9 @@ export async function deployArtifact(
         log,
       )
     }
+    if (guest)
+      for (const service of Object.values(resolved.services) as any[])
+        await demandGuestImage(config, service.image)
     if (rollout.policy.compose)
       return await applyComposeRelease({
         model: resolved,

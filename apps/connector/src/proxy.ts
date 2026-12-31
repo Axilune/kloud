@@ -56,6 +56,7 @@ export function renderNginx(
   return `worker_processes auto;\nerror_log /dev/stderr warn;\npid /var/run/nginx.pid;\nevents { worker_connections 4096; }\nhttp { access_log /dev/stdout; map $http_upgrade $connection_upgrade { default upgrade; '' close; } server { listen 8081; location = /revision { return 200 '${revision}'; } } server { listen 80 default_server; server_name _; ${challenge} location / { return 404; } } ${servers} }\n`
 }
 
+class RouteError extends Error {}
 export async function proxyWorker(
   config: ConnectorConfig,
   signal: AbortSignal,
@@ -213,12 +214,15 @@ export async function proxyWorker(
       throw e
     }
   }
+  // An API from before this feature refuses the extra field.
+  let partial = false,
+    skipped: string[] = []
   while (!signal.aborted) {
     try {
       const state = await platformPost(
         config,
         'proxy',
-        { applied, error, certificates },
+        { applied, error, certificates, ...(partial ? { skipped } : {}) },
         signal,
       )
       const targets: {
@@ -229,61 +233,77 @@ export async function proxyWorker(
       }[] = []
       const nextCertificates: typeof certificates = {}
       const networks = new Set<string>()
+      partial = state.partial === true
+      const left: string[] = []
       for (const route of state.routes) {
-        const domain = domainSchema.parse(route.config)
-        // The container runs on another server. Its private network container
-        // checks ownership there; this one only hands over the traffic.
-        const remote = typeof route.mesh_port === 'number'
-        const target = await engine(
-          config.dockerSocket,
-          'GET',
-          `/containers/${encodeURIComponent(remote ? meshName : domain.container)}/json`,
-        )
-        if (
-          remote
-            ? target.Config.Labels?.['kloud.mesh'] !== 'true'
-            : target.Config.Labels?.['kloud.project'] !== route.project ||
-              target.Config.Labels?.['kloud.application'] !== route.service ||
-              target.Config.Labels?.['kloud.internal'] === 'true'
-        )
-          throw new Error('Route target is not owned by its service')
-        const attached = target.NetworkSettings.Networks ?? {}
-        const network = remote
-          ? meshName
-          : (domain.network ??
-            Object.keys(attached)
-              .sort()
-              .find((key) => attached[key].IPAddress))
-        const address = network && attached[network]?.IPAddress
-        if (!address)
-          throw new Error('Route network is not attached to its container')
-        networks.add(network)
-        let certificate = false
-        if (domain.https)
-          try {
-            const pem = await readFile(
-              join(
-                root,
-                'certificates',
-                'live',
-                domain.hostname,
-                'fullchain.pem',
-              ),
+        try {
+          const domain = domainSchema.parse(route.config)
+          // The container runs on another server. Its private network container
+          // checks ownership there; this one only hands over the traffic.
+          const remote = typeof route.mesh_port === 'number'
+          const target = await engine(
+            config.dockerSocket,
+            'GET',
+            `/containers/${encodeURIComponent(remote ? meshName : domain.container)}/json`,
+          )
+          if (
+            remote
+              ? target.Config.Labels?.['kloud.mesh'] !== 'true'
+              : target.Config.Labels?.['kloud.project'] !== route.project ||
+                target.Config.Labels?.['kloud.application'] !== route.service ||
+                target.Config.Labels?.['kloud.internal'] === 'true'
+          )
+            throw new RouteError('Route target is not owned by its service')
+          const attached = target.NetworkSettings.Networks ?? {}
+          const network = remote
+            ? meshName
+            : (domain.network ??
+              Object.keys(attached)
+                .sort()
+                .find((key) => attached[key].IPAddress))
+          const address = network && attached[network]?.IPAddress
+          if (!address)
+            throw new RouteError(
+              'Route network is not attached to its container',
             )
-            const leaf = new X509Certificate(pem)
-            certificate =
-              Date.parse(leaf.validTo) > Date.now() &&
-              Date.parse(leaf.validFrom) <= Date.now() &&
-              !!leaf.checkHost(domain.hostname)
-          } catch {}
-        if (domain.https)
-          nextCertificates[domain.hostname] = certificate ? 'ready' : 'pending'
-        targets.push({
-          config: remote ? { ...domain, port: route.mesh_port } : domain,
-          address,
-          certificate,
-          ...(route.external ? { external: true } : {}),
-        })
+          networks.add(network)
+          let certificate = false
+          if (domain.https)
+            try {
+              const pem = await readFile(
+                join(
+                  root,
+                  'certificates',
+                  'live',
+                  domain.hostname,
+                  'fullchain.pem',
+                ),
+              )
+              const leaf = new X509Certificate(pem)
+              certificate =
+                Date.parse(leaf.validTo) > Date.now() &&
+                Date.parse(leaf.validFrom) <= Date.now() &&
+                !!leaf.checkHost(domain.hostname)
+            } catch {}
+          if (domain.https)
+            nextCertificates[domain.hostname] = certificate
+              ? 'ready'
+              : 'pending'
+          targets.push({
+            config: remote ? { ...domain, port: route.mesh_port } : domain,
+            address,
+            certificate,
+            ...(route.external ? { external: true } : {}),
+          })
+        } catch (error) {
+          // One broken app must not hold up the domains of everyone else.
+          // Without an answer from Docker, nothing is known about any of them.
+          const known =
+            error instanceof RouteError ||
+            (error as Error).message?.startsWith('Docker GET failed (404):')
+          if (!partial || !known) throw error
+          left.push(`${route.project}/${route.service}`)
+        }
       }
       certificates = nextCertificates
       const hash = createHash('sha256')
@@ -426,6 +446,7 @@ export async function proxyWorker(
         renewal = Date.now()
       }
       applied = activeHash ? state.desired : null
+      skipped = [...new Set(left)].sort()
       error = null
     } catch (e) {
       error =

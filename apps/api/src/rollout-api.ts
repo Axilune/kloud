@@ -97,13 +97,14 @@ async function routesApplied(
   connector: string,
   desired: string,
   domains: ServiceRoute[],
+  app: string,
 ) {
   if (
     domains.some((d) => !d.target_connector && !d.cloudflare_tunnel) &&
     !(
       await db.query(
-        'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
-        [connector, desired],
+        'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL AND NOT skipped ? $3',
+        [connector, desired, app],
       )
     ).rowCount
   )
@@ -189,7 +190,13 @@ export function registerRolloutRoutes(
         )
         // Without domains the proxy itself confirms that nothing changed.
         const applied = domains.length
-          ? await routesApplied(db, c.get('connector'), desired, domains)
+          ? await routesApplied(
+              db,
+              c.get('connector'),
+              desired,
+              domains,
+              `${row.project}/${row.service}`,
+            )
           : !!(
               await db.query(
                 'SELECT 1 FROM proxy_status WHERE connector_id=$1 AND applied=$2 AND error IS NULL',
@@ -427,7 +434,13 @@ export function registerRolloutRoutes(
               [body.candidate, domain.id],
             )
         const desired = await routesHash(db, c.get('connector'))
-        applied = await routesApplied(db, c.get('connector'), desired, domains)
+        applied = await routesApplied(
+          db,
+          c.get('connector'),
+          desired,
+          domains,
+          `${run.project}/${run.service}`,
+        )
         await db.query('UPDATE service_rollouts SET desired=$1 WHERE run=$2', [
           desired,
           id,
@@ -451,7 +464,15 @@ export function registerRolloutRoutes(
           run.service,
           c.get('connector'),
         )
-        if (!(await routesApplied(db, c.get('connector'), desired, domains)))
+        if (
+          !(await routesApplied(
+            db,
+            c.get('connector'),
+            desired,
+            domains,
+            `${run.project}/${run.service}`,
+          ))
+        )
           throw new HTTPException(409, {
             message: 'Managed proxy has not confirmed this release',
           })

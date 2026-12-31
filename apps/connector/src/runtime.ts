@@ -8,6 +8,7 @@ import {
 } from './deployment-process.js'
 import type { ConnectorConfig } from './config.js'
 import { openTerminal } from './terminal.js'
+import { removeApp } from './guest.js'
 
 export function runtimeOperations(config: ConnectorConfig) {
   const sessions = new Map<
@@ -34,6 +35,14 @@ export function runtimeOperations(config: ConnectorConfig) {
       sessions.clear()
     },
     async execute(raw: any) {
+      if (raw.action === 'remove-app') {
+        if (
+          typeof raw.project !== 'string' ||
+          typeof raw.application !== 'string'
+        )
+          throw new Error('Invalid app')
+        return removeApp(config, raw.project, raw.application)
+      }
       const request = runtimeRequestSchema.parse({
         action: raw.action,
         session: raw.session,

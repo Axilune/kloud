@@ -47,6 +47,8 @@ export async function migrateSpaces(db: PoolClient) {
       name text NOT NULL, memory_mb integer NOT NULL, cpus numeric NOT NULL,
       PRIMARY KEY(project,name)
     );
+    -- Apps whose domains the proxy left out, as project/service.
+    ALTER TABLE proxy_status ADD COLUMN skipped jsonb NOT NULL DEFAULT '[]';
     INSERT INTO migrations(version) VALUES(41);
   `)
 }

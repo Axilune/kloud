@@ -16,6 +16,7 @@ import { join, resolve, relative, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ConnectorConfig } from './config.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
+import { guard, guestHost, guestNetwork, guestOf } from './guest.js'
 import {
   fileChecksum,
   retentionPlan,
@@ -43,6 +44,7 @@ type Job = {
   upload: any
   reconciliation?: { unknown_job: string; unknown_kind: string }
   destination?: any
+  guest?: unknown
 }
 const uuidPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -169,6 +171,13 @@ async function provision(
     )
       throw e
   }
+  const guest = guestOf(job)
+  if (guest) {
+    await guestNetwork(config, signal, network, job.project, {
+      'kloud.database-network': 'true',
+    })
+    await guard(config, signal)
+  }
   try {
     await engine(config.dockerSocket, 'GET', `/networks/${network}`)
   } catch (e) {
@@ -177,14 +186,15 @@ async function provision(
       !e.message.startsWith('Docker GET failed (404):')
     )
       throw e
-    await engine(config.dockerSocket, 'POST', '/networks/create', {
-      Name: network,
-      Internal: false,
-      Labels: {
-        'kloud.project': job.project,
-        'kloud.database-network': 'true',
-      },
-    })
+    if (!guest)
+      await engine(config.dockerSocket, 'POST', '/networks/create', {
+        Name: network,
+        Internal: false,
+        Labels: {
+          'kloud.project': job.project,
+          'kloud.database-network': 'true',
+        },
+      })
   }
   const image = 'postgres:17.6-alpine'
   await docker(config, ['pull', image], signal)
@@ -227,6 +237,7 @@ async function provision(
           Type: 'json-file',
           Config: { 'max-size': '10m', 'max-file': '3' },
         },
+        ...(guest ? guestHost(guest, network) : {}),
       },
       NetworkingConfig: {
         EndpointsConfig: { [network]: { Aliases: [container] } },

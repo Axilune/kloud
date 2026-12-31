@@ -9,6 +9,7 @@ import {
 import type { BuildInputs } from '@kloud/protocol/platform'
 import type { ConnectorConfig } from './config.js'
 import { engine, runCommand, dockerHost } from './deployment-process.js'
+import { guard, guestNetwork } from './guest.js'
 
 /** Builder has no host socket, mounts or connector credentials. */
 export function buildkitSpec(
@@ -107,6 +108,7 @@ export async function sandboxBuild(
   checkout?: string,
   sourceAuth?: SourceAuth,
   buildInputs?: BuildInputs,
+  guest = false,
 ) {
   await mkdir(config.deploymentsDir, { recursive: true })
   const directory = await mkdtemp(
@@ -173,12 +175,16 @@ export async function sandboxBuild(
       }
     }
     log('Creating a temporary rootless builder and isolated build helper.\n')
-    await engine(config.dockerSocket, 'POST', '/networks/create', {
-      Name: network,
-      Labels: labels,
-      CheckDuplicate: true,
-    })
+    // Commands in a Dockerfile run here, with the same limits as the app.
+    if (guest) await guestNetwork(config, signal, network, job.project, labels)
+    else
+      await engine(config.dockerSocket, 'POST', '/networks/create', {
+        Name: network,
+        Labels: labels,
+        CheckDuplicate: true,
+      })
     hasNetwork = true
+    if (guest) await guard(config, signal)
     await engine(config.dockerSocket, 'POST', '/volumes/create', {
       Name: volume,
       Labels: labels,

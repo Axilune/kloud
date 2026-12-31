@@ -943,16 +943,20 @@ platform.get(`${base}/domains`, async (c) => {
   return c.json(
     (
       await pool.query(
-        `SELECT d.*,s.desired,s.applied,s.certificates,${cloudflareOpen('d', 'f')} AS open,
-          CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
+        `SELECT d.*,s.desired,s.applied,s.certificates,s.error AS proxy_error,${cloudflareOpen('d', 'f')} AS open,
+          CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (d.project||'/'||d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],
       )
     ).rows.map((row) =>
       // The proxy is shared, so its message may name the app of someone else.
-      inSpace && row.error
-        ? { ...row, error: 'This server cannot route the domain right now.' }
-        : row,
+      inSpace && row.proxy_error
+        ? {
+            ...row,
+            error: 'This server cannot route the domain right now.',
+            proxy_error: undefined,
+          }
+        : { ...row, proxy_error: undefined },
     ),
   )
 })
@@ -1431,22 +1435,25 @@ platformWorker.post('/connectors/platform/proxy', async (c) => {
       certificates: z
         .record(z.string(), z.enum(['ready', 'pending', 'error']))
         .optional(),
+      skipped: z.array(z.string().max(300)).max(5000).default([]),
     })
     .strict()
     .parse(await c.req.json())
   const routes = await proxyRoutes(pool, connector)
   const desired = routesDigest(routes)
   await pool.query(
-    'INSERT INTO proxy_status(connector_id,desired,applied,error,certificates) VALUES($1,$2,$3,$4,$5) ON CONFLICT(connector_id) DO UPDATE SET desired=$2,applied=$3,error=$4,certificates=$5,updated=now()',
+    'INSERT INTO proxy_status(connector_id,desired,applied,error,certificates,skipped) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(connector_id) DO UPDATE SET desired=$2,applied=$3,error=$4,certificates=$5,skipped=$6,updated=now()',
     [
       connector,
       desired,
       report.applied,
       report.error,
       report.certificates ?? {},
+      JSON.stringify(report.skipped),
     ],
   )
-  return c.json({ routes, desired })
+  // Tells the connector that it may leave out a broken route and say so.
+  return c.json({ routes, desired, partial: true })
 })
 
 registerRolloutRoutes(platformWorker)
