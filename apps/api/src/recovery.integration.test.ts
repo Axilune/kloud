@@ -86,7 +86,7 @@ test(
       ).json()) as any
       assert.equal(credentials.username, 'kloud')
       assert.ok(!('adminPassword' in credentials))
-      assert.equal(credentials.public, false)
+      assert.equal(credentials.public, null)
       assert.deepEqual(await (await request('', 'POST', body)).json(), data)
       assert.equal(
         (await request('', 'POST', { ...body, slug: 'different' })).status,
@@ -242,6 +242,45 @@ test(
         )
       ).rows[0].encrypted_credentials
       assert.ok(!stored.includes(credentials.password))
+      // A database is private until it is opened, and needs no certificate.
+      const open = `/${data.resource}/public`
+      assert.equal(credentials.public, null)
+      assert.equal((await request(open, 'PUT', {})).status, 409)
+      await pool.query(
+        "UPDATE connectors SET capabilities=capabilities||ARRAY['database-public-v1'] WHERE id=$1",
+        [host],
+      )
+      assert.equal((await request(open, 'PUT', {}, 1)).status, 403)
+      assert.equal((await request(open, 'PUT', { port: 22 })).status, 400)
+      const opened = await request(open, 'PUT', {})
+      assert.equal(opened.status, 200, await opened.clone().text())
+      const shown = ((await opened.json()) as any).public
+      assert.equal(shown.port, 5432)
+      assert.equal(shown.open, false)
+      const wanted = (await (await machine('public', { reports: [] })).json())
+        .databases
+      assert.deepEqual(
+        wanted.map((item: any) => [item.id, item.project, item.port]),
+        [[data.resource, 'demo', 5432]],
+      )
+      await machine('public', {
+        reports: [
+          {
+            id: data.resource,
+            generation: wanted[0].generation,
+            error: null,
+          },
+        ],
+      })
+      assert.equal(
+        ((await (await request(open)).json()) as any).public.open,
+        true,
+      )
+      assert.equal((await request(open, 'DELETE')).status, 200)
+      assert.deepEqual(
+        await (await machine('public', { reports: [] })).json(),
+        { databases: [] },
+      )
       await pool.query('UPDATE connectors SET revoked=true WHERE id=$1', [host])
       assert.equal((await machine('claim', {})).status, 401)
     } finally {

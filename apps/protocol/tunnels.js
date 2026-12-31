@@ -66,7 +66,3 @@ export const tunnelSchema = z
       value.connector_id === value.entry_connector,
     'Cloudflare connects to the server that runs the service',
   )
-  .refine(
-    (value) => value.entry.kind !== 'port' || value.target.port !== 5432,
-    'PostgreSQL cannot be opened to the internet. Share it on the private network instead.',
-  )

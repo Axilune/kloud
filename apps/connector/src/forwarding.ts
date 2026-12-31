@@ -232,14 +232,6 @@ export async function forwardingWorker(
               throw new Error(
                 'Target does not match the configured Compose service',
               )
-            if (
-              /postgres/i.test(target.Config.Image ?? '') ||
-              /postgres/i.test((target.Config.Cmd ?? []).join(' ')) ||
-              target.Config.Labels?.['kloud.database']
-            )
-              throw new Error(
-                'PostgreSQL public forwarding is blocked until native TLS and certificate renewal are verified',
-              )
             const address =
               target.NetworkSettings.Networks?.[rule.network]?.IPAddress
             if (!address || !net.isIP(address))

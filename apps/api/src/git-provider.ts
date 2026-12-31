@@ -74,7 +74,7 @@ export function providerOrigin(provider: Provider, raw?: string) {
     .split(',')
     .map((value) => value.trim())
     .filter(Boolean)
-  if (!allowed.includes(url.origin))
+  if (url.origin !== 'https://codeberg.org' && !allowed.includes(url.origin))
     throw new HTTPException(400, {
       message:
         'An administrator must add this self-hosted origin to GIT_PROVIDER_ORIGINS before it can receive credentials.',

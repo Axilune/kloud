@@ -201,7 +201,12 @@ try {
               ...(config.dockerEnabled && newCapabilities
                 ? ['cloudflare-v1']
                 : []),
-              ...(databasesEnabled ? ['postgres'] : []),
+              ...(databasesEnabled
+                ? [
+                    'postgres',
+                    ...(newCapabilities ? ['database-public-v1'] : []),
+                  ]
+                : []),
               ...(forwardingEnabled ? ['forwarding'] : []),
               ...(pm2 ? ['pm2'] : []),
               ...(config.hostTerminal ? ['host-terminal'] : []),

@@ -1,3 +1,4 @@
+import { migrateDatabasePublic } from './database-public.js'
 import { migrateApps } from './apps.js'
 import { migrateSpaces } from './spaces.js'
 import { migrateConnectorUpdates } from './migrations-connector-updates.js'
@@ -332,6 +333,7 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateMeshDevices(db)
   await migrateApps(db)
   await migrateSpaces(db)
+  await migrateDatabasePublic(db)
 }
 export async function migrate() {
   await transaction(migrateDatabase)

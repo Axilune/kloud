@@ -7,8 +7,10 @@ import { cloudflareWorker } from './cloudflare-tunnels.js'
 import { tunnels } from './tunnels.js'
 import { apps } from './apps.js'
 import { spaces } from './spaces.js'
+import { databasePublic } from './database-public.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
+import { gitLink } from './git-link.js'
 import { githubAppSetup } from './github-app-setup.js'
 import { gitAdmin } from './git-admin.js'
 import { siteLimits } from '@kloud/protocol'
@@ -117,6 +119,7 @@ app.route('/', forwardingWorker)
 app.route('/', meshWorker)
 app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
+app.route('/', databasePublic)
 app.route('/', deployments)
 app.route('/', sites)
 app.route('/', platform)
@@ -127,6 +130,7 @@ app.route('/', apps)
 app.route('/', spaces)
 app.route('/', recovery)
 app.route('/', gitConnections)
+app.route('/', gitLink)
 app.route('/', gitAdmin)
 app.route('/', registryConnections)
 app.route('/', pm2)

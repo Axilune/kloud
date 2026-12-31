@@ -18,6 +18,12 @@ import {
   demandServerAllowed,
   reserve,
 } from './space-limits.js'
+import {
+  capabilities,
+  demandDatabase,
+  type Capability,
+} from './database-permissions.js'
+import { publicAccess, syncPublicDatabases } from './database-public.js'
 import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 import { nextBackupRun } from './recovery-schedule.js'
 
@@ -26,47 +32,7 @@ const slug = z
   .string()
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(80)
-const capabilities = [
-  'read',
-  'manage',
-  'backup',
-  'restore',
-  'destinations',
-  'reveal',
-] as const
-type Capability = (typeof capabilities)[number]
 type DB = Pick<import('pg').PoolClient, 'query'>
-async function demandDatabase(
-  user: User,
-  project: string,
-  capability: Capability,
-  resource: string | null,
-  db: DB = pool,
-) {
-  const access = await projectAccess(user, project, db)
-  if (
-    !access.can_manage_access &&
-    !(
-      await db.query(
-        'SELECT 1 FROM database_grants WHERE user_id=$1 AND project=$2 AND capability=$3 AND (resource IS NULL OR resource=$4)',
-        [user.id, project, capability, resource],
-      )
-    ).rowCount
-  )
-    throw new HTTPException(403, {
-      message: `Database ${capability} permission required`,
-    })
-  if (
-    resource &&
-    !(
-      await db.query(
-        'SELECT 1 FROM database_resources WHERE id=$1 AND project=$2',
-        [resource, project],
-      )
-    ).rowCount
-  )
-    throw new HTTPException(404)
-}
 const createBody = z
   .object({
     slug,
@@ -321,7 +287,14 @@ recovery.get(`${base}/:id`, async (c) => {
         [id],
       )
     ).rows[0] ?? null
-  return c.json({ ...row, jobs, archives, policies, runtime })
+  return c.json({
+    ...row,
+    jobs,
+    archives,
+    policies,
+    runtime,
+    public: await publicAccess(pool, id),
+  })
 })
 recovery.get(`${base}/:id/credentials`, async (c) => {
   const result = await permissionTransaction(
@@ -343,7 +316,7 @@ recovery.get(`${base}/:id/credentials`, async (c) => {
         hostname: `kloud-postgres-${id}`,
         port: 5432,
         network: `kloud-db-${c.req.param('project')}`,
-        public: false,
+        public: await publicAccess(db, id),
       }
     },
   )
@@ -981,6 +954,11 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
   })
   return c.json({ job })
 })
+recoveryWorker.post('/connectors/recovery/public', async (c) =>
+  c.json(
+    await syncPublicDatabases(pool, c.get('connector'), await c.req.json()),
+  ),
+)
 recoveryWorker.get('/connectors/recovery/:id/archive', async (c) => {
   const row = (
     await pool.query(

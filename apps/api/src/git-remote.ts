@@ -17,6 +17,16 @@ import type { Credentials, GitConnection, Repository } from './git-provider.js'
 const fail = (message: string, status: 400 | 409 | 422 = 400) =>
   new HTTPException(status, { message })
 
+/** The server answered, but does not show this repository. */
+export class RepositoryRefused extends HTTPException {
+  constructor() {
+    super(422, {
+      message:
+        'Git could not read this repository. Check the address, and that the SSH key or token has access to it.',
+    })
+  }
+}
+
 /** Splits an address into a reusable origin, a repository and credentials. */
 export function parseRemote(raw: string): {
   ssh: boolean
@@ -77,7 +87,7 @@ export function parseRemote(raw: string): {
 }
 
 /** Refuses private addresses unless an administrator listed the origin. */
-async function hostAddress(origin: string) {
+export async function hostAddress(origin: string) {
   const url = new URL(origin)
   const bare = `${url.protocol}//${url.host}`
   const trusted = (process.env.GIT_PROVIDER_ORIGINS ?? '')
@@ -271,10 +281,17 @@ async function withGit<T>(
           'The repository refused the commit. The key or token needs write access, and the branch must accept direct pushes.',
           409,
         )
-      throw fail(
-        'Git could not read this repository. Check the address, and that the SSH key or token has access to it.',
-        422,
+      if (
+        !result.stderr.trim() ||
+        /Could(?:n't| not) (?:connect|resolve)|Failed to connect|timed out|refused|SSL|TLS|error: 5\d\d/i.test(
+          result.stderr,
+        )
       )
+        throw fail(
+          `${origin.hostname} did not answer. Check the address and try again.`,
+          422,
+        )
+      throw new RepositoryRefused()
     }
     return action(git, url)
   })

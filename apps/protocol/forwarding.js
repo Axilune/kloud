@@ -84,15 +84,17 @@ export const listenerSchema = z
     application_protocol: z.enum(['generic', 'postgresql']),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    if (
-      value.enabled &&
-      (value.application_protocol === 'postgresql' ||
-        value.target_port === 5432)
+/** Databases that a server opens to the internet, each on its own port. */
+export const publicDatabasesSchema = z.object({
+  databases: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        project: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+        port: z.number().int().min(1024).max(65535),
+        sources: z.array(z.string().refine(validCidr)),
+        generation: z.string().uuid(),
+      }),
     )
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          'Public PostgreSQL requires verified native TLS and certificate renewal. This listener cannot be enabled until those prerequisites are available.',
-      })
-  })
+    .max(500),
+})

@@ -151,15 +151,22 @@ may bind successfully while a backend is temporarily unreachable. Failed binding
 and target-validation failures are reported; inspect backend connectivity from an
 external allowed client before announcing availability.
 
-## PostgreSQL TLS gate
+## Public PostgreSQL
 
-Public PostgreSQL listeners cannot be enabled in this implementation. The API
-rejects PostgreSQL rules and the connector additionally rejects recognized
-PostgreSQL targets. Private/VPN encryption and raw TCP forwarding do not establish
-native PostgreSQL TLS. Supporting this workflow requires an owned certificate and
-hostname model, issuance/import, renewal and reload, `hostssl` access controls,
-plaintext rejection and tests with `sslmode=verify-full`. An HTTP proxy certificate
-or a generic TLS terminator does not establish those properties.
+A database is private until someone with the `manage` permission opens it with
+`PUT /projects/:project/databases/:id/public`. No certificate is needed: visitors
+sign in with the generated username and random password, which PostgreSQL checks
+with SCRAM, so the password itself is never sent. The rest of the connection is
+not encrypted. `sources` can limit who may connect.
+
+The server opens the port through a small container next to the database, so the
+database itself does not restart. Without a chosen port, Kloud takes the first
+free one from 5432, or from the port range of a shared space. On Docker Desktop
+and for some IPv6 visitors, Docker hides the real address, so `sources` then
+refuses them.
+
+Service port forwarding and tunnels also accept PostgreSQL. A password that you
+set yourself there should be long and random.
 
 ## Host acceptance checks still required
 

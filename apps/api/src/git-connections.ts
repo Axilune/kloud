@@ -52,18 +52,18 @@ import {
 } from './git-provider.js'
 import { suggestDockerfile } from './repository-suggestions.js'
 import { detectDeployments } from './repository-detection.js'
+import {
+  anonymousConnection,
+  demandPublicOrigin,
+  isPublicSource,
+  publicGitHosts,
+} from './git-public.js'
 
 type Database = Pick<PoolClient, 'query'>
 const uuid = z.string().uuid()
 // Plain Git servers may nest repositories in groups.
 const anyRepository = repositorySchema
 const branchName = branchSchema
-const publicGitHosts = [
-  'github.com',
-  'gitlab.com',
-  'codeberg.org',
-  'bitbucket.org',
-]
 const path = '/projects/:project/git-connections'
 export const gitConnections = new Hono<Env>()
 gitConnections.use('/projects/:project/git-connections*', requireUser)
@@ -94,7 +94,7 @@ async function connection(db: Database, project: string, id: string) {
     })
   return row
 }
-async function usable(
+export async function usable(
   db: Database,
   user: User,
   project: string,
@@ -151,6 +151,23 @@ export async function validateGitSource(
   service: string,
   config: DeploymentConfig,
 ) {
+  if (isPublicSource(config)) {
+    await demandService(user, project, 'deploy', service, db)
+    await demandPublicOrigin(db, project, config.provider_url!, user)
+    const repository = await getRepository(
+      anonymousConnection(config.provider_url!),
+      '',
+      config.repository,
+    )
+    await db.query(
+      'DELETE FROM legacy_source_grants WHERE project=$1 AND service=$2',
+      [project, service],
+    )
+    config.repository_id = repository.id
+    // Nobody connected this repository, so nothing announces new pushes.
+    config.enabled = false
+    return
+  }
   if (!config.connection_id) {
     if (user.admin) {
       await db.query(
@@ -203,7 +220,7 @@ export async function autoDeployAvailable(
   config: DeploymentConfig,
 ) {
   if (!config.enabled) return false
-  if (!config.connection_id) return true
+  if (!config.connection_id) return !isPublicSource(config)
   const row = (
     await db.query(
       'SELECT webhook_mode,config FROM deployments WHERE project=$1 AND application=$2',
@@ -223,6 +240,11 @@ export async function resolveGitSource(
   service: string,
   config: DeploymentConfig,
 ): Promise<SourceAuth | undefined> {
+  if (isPublicSource(config)) {
+    await demandPublicOrigin(db, project, config.provider_url!)
+    // Naming the address keeps the server's own GitHub token out of it.
+    return { url: `${config.provider_url}/${config.repository}.git` }
+  }
   if (!config.connection_id) {
     if (!(await legacySourceAllowed(db, project, service, config)))
       throw new HTTPException(403, {
@@ -277,32 +299,44 @@ export async function latestCommit(
   project: string,
   config: DeploymentConfig,
 ) {
+  if (isPublicSource(config)) {
+    await demandPublicOrigin(db, project, config.provider_url!)
+    return branchCommit(
+      anonymousConnection(config.provider_url!),
+      '',
+      config.repository,
+      config.branch,
+    )
+  }
   if (!config.connection_id) return null
   const row = await connection(db, project, config.connection_id)
   const token = await accessToken(row, unseal(row.encrypted_credentials))
   return branchCommit(row, token, config.repository, config.branch)
 }
 
-gitConnections.get(path, async (c) => {
-  const project = c.req.param('project')
-  const service = z.string().min(1).parse(c.req.query('service'))
-  await demandService(c.get('user'), project, 'deploy', service)
-  const rows = (
-    await pool.query(
+/** The connections this person may choose for an app. */
+export async function visibleConnections(
+  db: Database,
+  user: User,
+  project: string,
+  service: string,
+) {
+  return (
+    await db.query(
       `SELECT c.id,c.name,c.provider,c.origin,c.owner,c.identity,c.created,
       CASE WHEN c.owner=$2 THEN ARRAY(SELECT g.project FROM git_connection_projects g WHERE g.connection=c.id ORDER BY g.project) END AS shared_projects
       FROM git_connections c
     WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR (c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$1 AND p.space IS NOT NULL)))) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
     AND (c.owner IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$1)))) ORDER BY c.name,c.id`,
-      [
-        project,
-        c.get('user').id,
-        hasServer(c.get('user'), 'git.manage'),
-        service,
-      ],
+      [project, user.id, hasServer(user, 'git.manage'), service],
     )
   ).rows
-  return c.json(rows)
+}
+gitConnections.get(path, async (c) => {
+  const project = c.req.param('project')
+  const service = z.string().min(1).parse(c.req.query('service'))
+  await demandService(c.get('user'), project, 'deploy', service)
+  return c.json(await visibleConnections(pool, c.get('user'), project, service))
 })
 gitConnections.post(path, async (c) => {
   const body = z
@@ -537,6 +571,60 @@ gitConnections.get(`${path}/:id/repositories`, async (c) => {
   )
   return c.json(result)
 })
+async function branchPage(
+  row: GitConnection,
+  token: string,
+  name: string,
+  page: number,
+) {
+  if (row.provider === 'git')
+    return {
+      branches: (await remoteBranches(row, name)).branches,
+      next_page: null,
+    }
+  const branches = z
+    .array(
+      z.object({
+        name: z.string(),
+        commit: z.object({
+          sha: z.string().optional(),
+          id: z.string().optional(),
+        }),
+      }),
+    )
+    .parse(
+      await providerRequest(
+        row,
+        token,
+        `/repos/${name}/branches?${row.provider.startsWith('github') ? 'per_page' : 'limit'}=100&page=${page}`,
+      ),
+    )
+  return {
+    branches: branches.map((branch) => ({
+      name: branch.name,
+      commit: z.string().parse(branch.commit.sha ?? branch.commit.id),
+    })),
+    next_page: branches.length === 100 ? page + 1 : null,
+  }
+}
+export async function listBranches(
+  row: GitConnection,
+  token: string,
+  name: string,
+) {
+  const all: { name: string; commit: string }[] = []
+  for (let page: number | null = 1; page && page <= 10;) {
+    const result: Awaited<ReturnType<typeof branchPage>> = await branchPage(
+      row,
+      token,
+      name,
+      page,
+    )
+    all.push(...result.branches)
+    page = result.next_page
+  }
+  return all
+}
 gitConnections.get(`${path}/:id/branches`, async (c) => {
   const service = z.string().min(1).parse(c.req.query('service'))
   const name = anyRepository.parse(c.req.query('repository'))
@@ -560,38 +648,7 @@ gitConnections.get(`${path}/:id/branches`, async (c) => {
         unseal(access.row.encrypted_credentials),
       )
       allowed(access, await getRepository(access.row, token, name))
-      if (access.row.provider === 'git')
-        return {
-          branches: (await remoteBranches(access.row, name)).branches,
-          next_page: null,
-        }
-      const branches = await providerRequest(
-        access.row,
-        token,
-        `/repos/${name}/branches?${access.row.provider.startsWith('github') ? 'per_page' : 'limit'}=100&page=${page}`,
-      )
-      return {
-        branches: z
-          .array(
-            z
-              .object({
-                name: z.string(),
-                commit: z
-                  .object({
-                    sha: z.string().optional(),
-                    id: z.string().optional(),
-                  })
-                  .passthrough(),
-              })
-              .passthrough(),
-          )
-          .parse(branches)
-          .map((branch) => ({
-            name: branch.name,
-            commit: z.string().parse(branch.commit.sha ?? branch.commit.id),
-          })),
-        next_page: branches.length === 100 ? page + 1 : null,
-      }
+      return branchPage(access.row, token, name, page)
     }),
   )
 })
@@ -680,6 +737,98 @@ gitConnections.put(`${path}/:id/sharing`, async (c) => {
   })
   return c.json({ saved: true })
 })
+/**
+ * How a branch can be deployed. `link` is the folder or file that a pasted
+ * link points at, and takes the place of the app root.
+ */
+export async function inspectRepository(
+  row: GitConnection,
+  token: string,
+  repository: string,
+  branch: string,
+  options: {
+    app_root?: string
+    context?: string
+    build_file?: string
+    link?: string
+  } = {},
+) {
+  const link = options.link || undefined
+  const parent = link?.includes('/')
+    ? link.slice(0, link.lastIndexOf('/'))
+    : '.'
+  const roots = link ? [link, parent] : [options.app_root ?? '.']
+  const wanted = [
+    ...new Set([
+      'package.json',
+      'pnpm-workspace.yaml',
+      'pnpm-lock.yaml',
+      'package-lock.json',
+      ...roots.flatMap((root) => {
+        const prefix = root === '.' ? '' : `${root}/`
+        return [
+          `${prefix}package.json`,
+          `${prefix}pnpm-lock.yaml`,
+          `${prefix}package-lock.json`,
+          ...(link ? [`${prefix}Dockerfile`] : []),
+        ]
+      }),
+      ...(link ? [link] : [options.build_file ?? 'Dockerfile']),
+    ]),
+  ]
+  const read = async () => {
+    if (row.provider === 'git')
+      return remoteSnapshot(row, repository, branch, wanted)
+    const commit = await branchCommit(row, token, repository, branch)
+    const ref = commit ?? branch
+    const tree = await repositoryPaths(row, token, repository, ref)
+    const files: Record<string, string | null> = Object.fromEntries(
+      await Promise.all(
+        wanted.map(async (path) => [
+          path,
+          await repositoryFile(row, token, repository, path, ref),
+        ]),
+      ),
+    )
+    return { commit, tree, files }
+  }
+  const { commit, tree, files } = await read()
+  const isFile = !!link && tree.includes(link)
+  if (link && !isFile && !tree.some((path) => path.startsWith(`${link}/`)))
+    throw new HTTPException(422, {
+      message: 'The folder in this link does not exist on that branch.',
+    })
+  const root = link ? (isFile ? parent : link) : (options.app_root ?? '.')
+  const context = link ? root : (options.context ?? '.')
+  const definition =
+    isFile && /(?:^|\/)[^/]*(?:Dockerfile|compose)[^/]*$/.test(link!)
+  const build_file = link
+    ? definition
+      ? link
+      : `${root === '.' ? '' : `${root}/`}Dockerfile`
+    : (options.build_file ?? 'Dockerfile')
+  const detected = detectDeployments(tree, files, root)
+  // What the link points at comes before the rest of the repository.
+  const near = (item: (typeof detected)[number]) =>
+    definition
+      ? item.build_file === link && item.kind !== 'static'
+      : item.app_root === root
+  return {
+    ...suggestDockerfile(files, root, context),
+    options: link
+      ? [...detected.filter(near), ...detected.filter((item) => !near(item))]
+      : detected,
+    commit,
+    build_file,
+    committed: files[build_file] != null,
+    app_root: root,
+    context,
+    message:
+      files[build_file] == null
+        ? `${build_file} is not in the repository yet.`
+        : 'The selected ref contains the configured build file.',
+  }
+}
 gitConnections.post(`${path}/:id/inspect`, async (c) => {
   const relative = z
     .string()
@@ -715,65 +864,13 @@ gitConnections.post(`${path}/:id/inspect`, async (c) => {
         unseal(access.row.encrypted_credentials),
       )
       allowed(access, await getRepository(access.row, token, body.repository))
-      const prefix = body.app_root === '.' ? '' : `${body.app_root}/`
-      const paths = [
-        ...new Set([
-          'package.json',
-          'pnpm-workspace.yaml',
-          'pnpm-lock.yaml',
-          'package-lock.json',
-          `${prefix}package.json`,
-          `${prefix}pnpm-lock.yaml`,
-          `${prefix}package-lock.json`,
-          body.build_file,
-        ]),
-      ]
-      const read = async () => {
-        if (access.row.provider === 'git')
-          return remoteSnapshot(access.row, body.repository, body.ref, paths)
-        const commit = await branchCommit(
-          access.row,
-          token,
-          body.repository,
-          body.ref,
-        )
-        const ref = commit ?? body.ref
-        const tree = await repositoryPaths(
-          access.row,
-          token,
-          body.repository,
-          ref,
-        )
-        const files: Record<string, string | null> = Object.fromEntries(
-          await Promise.all(
-            paths.map(async (path) => [
-              path,
-              await repositoryFile(
-                access.row,
-                token,
-                body.repository,
-                path,
-                ref,
-              ),
-            ]),
-          ),
-        )
-        return { commit, tree, files }
-      }
-      const { commit, tree, files } = await read()
-      return {
-        ...suggestDockerfile(files, body.app_root, body.context),
-        options: detectDeployments(tree, files, body.app_root),
-        commit,
-        build_file: body.build_file,
-        committed: files[body.build_file] !== null,
-        app_root: body.app_root,
-        context: body.context,
-        message:
-          files[body.build_file] === null
-            ? `${body.build_file} is not in the repository yet.`
-            : 'The selected ref contains the configured build file.',
-      }
+      return inspectRepository(
+        access.row,
+        token,
+        body.repository,
+        body.ref,
+        body,
+      )
     }),
   )
 })

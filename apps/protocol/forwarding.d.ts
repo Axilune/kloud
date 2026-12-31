@@ -16,3 +16,11 @@ export function validCidr(input: string): boolean
 export function sourceAllowed(source: string, cidrs: string[]): boolean
 export const protectedPorts: number[]
 export const listenerSchema: z.ZodType<ListenerConfig>
+export interface PublicDatabase {
+  id: string
+  project: string
+  port: number
+  sources: string[]
+  generation: string
+}
+export const publicDatabasesSchema: z.ZodType<{ databases: PublicDatabase[] }>

@@ -140,15 +140,6 @@ test(
         ).status,
         400,
       )
-      assert.equal(
-        (
-          await request(`${base}/${id}`, 'PUT', {
-            connector_id: host,
-            config: { ...config, target_port: 5432 },
-          })
-        ).status,
-        400,
-      )
       const sync = await machine()
       assert.equal(sync.status, 200, await sync.clone().text())
       const rows = ((await sync.json()) as any).listeners

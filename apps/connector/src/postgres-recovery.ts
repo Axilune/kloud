@@ -16,6 +16,7 @@ import { join, resolve, relative, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ConnectorConfig } from './config.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
+import { publicDatabases } from './database-public.js'
 import { guard, guestHost, guestNetwork, guestOf } from './guest.js'
 import {
   fileChecksum,
@@ -908,6 +909,9 @@ export async function databaseWorker(
       throw new Error(`Recovery API returned ${response.status}`)
     return response
   }
+  void publicDatabases(config, signal, async (reports) =>
+    (await request('public', { reports })).json(),
+  )
   while (!signal.aborted) {
     try {
       const { job } = (await (await request('claim', {})).json()) as {

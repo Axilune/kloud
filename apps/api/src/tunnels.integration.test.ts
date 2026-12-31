@@ -114,10 +114,6 @@ test(
           { kind: 'port', protocol: 'udp', port: 5000, proxy_protocol: true },
           {},
         ],
-        [
-          { kind: 'port', protocol: 'tcp', port: 5000 },
-          { target: { kind: 'container', container: 'db', port: 5432 } },
-        ],
       ] as const)
         assert.equal(
           (await call('/tunnels', 'POST', tunnel(entry, extra))).status,

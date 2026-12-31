@@ -47,21 +47,19 @@ test('CIDRs validate without discarding bad entries and match both address famil
   assert.ok(!sourceAllowed('10.1.2.3', ['10.0.0.0/8', 'INVALID']))
   assert.ok(!sourceAllowed('not-an-ip', []))
 })
-test('listeners default disabled and reject protected ports, invalid allowlists and PostgreSQL without native TLS', () => {
+test('listeners default disabled and reject protected ports, and invalid allowlists', () => {
   const { enabled, ...input } = rule
   assert.equal(listenerSchema.parse(input).enabled, false)
   assert.ok(!listenerSchema.safeParse({ ...rule, port: 3000 }).success)
   assert.ok(
     !listenerSchema.safeParse({ ...rule, sources: ['invalid'] }).success,
   )
+  // A password is enough, so PostgreSQL is a port like any other.
   assert.ok(
-    !listenerSchema.safeParse({ ...rule, enabled: true, target_port: 5432 })
-      .success,
-  )
-  assert.ok(
-    !listenerSchema.safeParse({
+    listenerSchema.safeParse({
       ...rule,
       enabled: true,
+      target_port: 5432,
       application_protocol: 'postgresql',
     }).success,
   )

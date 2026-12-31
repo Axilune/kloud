@@ -90,8 +90,7 @@ export function ServiceListeners({
       <p className="text-sm text-muted-foreground">
         Optional host-local TCP/UDP forwarding is independent of HTTP domains
         and VPN connectivity. The organization administrator must enable
-        forwarding and approve bind addresses. PostgreSQL listeners stay blocked
-        until native TLS and renewal are verified. Connections may end when a
+        forwarding and approve bind addresses. Connections may end when a
         release is replaced.
       </p>
       <ErrorMessage message={error || loadError} />
@@ -272,9 +271,7 @@ export function ServiceListeners({
                     }
                   >
                     <option value="generic">Generic application</option>
-                    <option value="postgresql">
-                      PostgreSQL (native TLS prerequisites required)
-                    </option>
+                    <option value="postgresql">PostgreSQL</option>
                   </NativeSelect>
                 </Field>
                 <Field>

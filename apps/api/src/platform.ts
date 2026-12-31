@@ -695,7 +695,7 @@ platform.post(`${base}/deploy`, async (c) => {
         : null)
     if (config.source.type === 'github' && !commit && !body.rollback)
       throw new HTTPException(400, {
-        message: config.source.config.connection_id
+        message: config.source.config.provider_url
           ? `The branch ${config.source.config.branch} no longer exists. Choose another branch or enter a commit.`
           : 'Enter a full commit SHA for Git deployments',
       })

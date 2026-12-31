@@ -209,6 +209,7 @@ export function attachConnectors(server: Server) {
                     'mesh-v1',
                     'cloudflare-v1',
                     'restricted-v1',
+                    'database-public-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.
