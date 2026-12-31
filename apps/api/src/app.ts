@@ -6,6 +6,7 @@ import { mesh, meshWorker } from './mesh.js'
 import { cloudflareWorker } from './cloudflare-tunnels.js'
 import { tunnels } from './tunnels.js'
 import { apps } from './apps.js'
+import { spaces } from './spaces.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
 import { githubAppSetup } from './github-app-setup.js'
@@ -123,6 +124,7 @@ app.route('/', forwarding)
 app.route('/', mesh)
 app.route('/', tunnels)
 app.route('/', apps)
+app.route('/', spaces)
 app.route('/', recovery)
 app.route('/', gitConnections)
 app.route('/', gitAdmin)

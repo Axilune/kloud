@@ -23,6 +23,16 @@ import {
 import { pool, transaction } from './db.js'
 import { requireUser, currentUser, type Env, type User } from './auth.js'
 import { streamSSE } from 'hono/streaming'
+import {
+  allowedServers,
+  demandConfigAllowed,
+  demandHostnameAllowed,
+  demandOutsideSpace,
+  demandServerAllowed,
+  reserve,
+  spaceOf,
+  SpaceLimitError,
+} from './space-limits.js'
 import { demandService, serviceAccess } from './service-permissions.js'
 import { permissionTransaction, projectAccess } from './permissions.js'
 import { inventoryQuery } from './dashboard.js'
@@ -83,12 +93,18 @@ platform.get('/projects/:project/hosts', async (c) => {
   )
   if (!access.allows('create') && !access.allows('deploy') && !grants.rowCount)
     throw new HTTPException(403)
+  const servers = await allowedServers(pool, c.req.param('project'))
+  const hosts = (
+    await pool.query(
+      'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
+      [servers],
+    )
+  ).rows
+  // A space learns where visitors go, not how the server is reached privately.
   return c.json(
-    (
-      await pool.query(
-        'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh FROM connectors WHERE NOT revoked ORDER BY name',
-      )
-    ).rows,
+    servers
+      ? hosts.map((row) => ({ ...row, host: row.name, private_addresses: [] }))
+      : hosts,
   )
 })
 platform.get(`${base}/configuration`, async (c) => {
@@ -176,6 +192,7 @@ platform.put(`${base}/configuration`, async (c) => {
         c.req.param('service'),
         db,
       )
+    await demandConfigAllowed(db, c.req.param('project'), body.config)
     // Serialize draft writers on the service, including initial draft creation.
     await db.query(
       'SELECT 1 FROM services WHERE project_slug=$1 AND slug=$2 FOR UPDATE',
@@ -562,6 +579,7 @@ platform.post(`${base}/deploy`, async (c) => {
     ).rows[0]
     if (!row) throw new HTTPException(404)
     const config = unseal(row.encrypted_config)
+    await demandConfigAllowed(db, c.req.param('project'), config)
     await requireSingleQueuedHost(
       db,
       c.req.param('project'),
@@ -861,6 +879,9 @@ platform.post(
         .parse(c.req.param('container'))
     const actor = await currentUser(c)
     if (!actor) throw new HTTPException(401)
+    // Memory and CPU of a space are set when it deploys, never on the side.
+    if (body.action === 'update')
+      await demandOutsideSpace(pool, actor, c.req.param('project'))
     const row = await containerPermission(
       actor,
       c.req.param('project'),
@@ -918,6 +939,7 @@ platform.get(`${base}/domains`, async (c) => {
     'read',
     c.req.param('service'),
   )
+  const inSpace = !!(await spaceOf(pool, c.req.param('project')))
   return c.json(
     (
       await pool.query(
@@ -926,7 +948,12 @@ platform.get(`${base}/domains`, async (c) => {
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],
       )
-    ).rows,
+    ).rows.map((row) =>
+      // The proxy is shared, so its message may name the app of someone else.
+      inSpace && row.error
+        ? { ...row, error: 'This server cannot route the domain right now.' }
+        : row,
+    ),
   )
 })
 platform.post(`${base}/domains`, async (c) => {
@@ -943,6 +970,12 @@ platform.post(`${base}/domains`, async (c) => {
     .parse(await c.req.json())
   const project = c.req.param('project'),
     service = c.req.param('service')
+  const demandAllowed = async (db: Pick<PoolClient, 'query'>) => {
+    await demandServerAllowed(db, project, body.connector_id)
+    if (body.target_connector)
+      await demandServerAllowed(db, project, body.target_connector)
+    await demandHostnameAllowed(db, project, body.config.hostname)
+  }
   const ownsContainer = async (
     db: Pick<PoolClient, 'query'>,
     connector: string,
@@ -971,6 +1004,7 @@ platform.post(`${base}/domains`, async (c) => {
       },
       async (db, actor) => {
         await demandService(actor, project, 'deploy', service, db)
+        await demandAllowed(db)
         await ownsContainer(db, body.connector_id)
       },
       async (db, route) => {
@@ -1019,6 +1053,7 @@ platform.post(`${base}/domains`, async (c) => {
       })
     // Shared with tunnels, so a hostname cannot be claimed twice at once.
     await db.query('SELECT pg_advisory_xact_lock(842196)')
+    await demandAllowed(db)
     if (
       (
         await db.query("SELECT 1 FROM tunnels WHERE entry->>'hostname'=$1", [
@@ -1240,6 +1275,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
     const desired = unseal(encrypted_config)
     let source_auth
     let site
+    let guest
     try {
       const actor = (
         await db.query(
@@ -1249,6 +1285,12 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       ).rows[0]
       if (!actor) throw new Error('Deployment actor unavailable')
       await demandService(actor, row.project, 'deploy', row.service, db)
+      // The limits may have changed since this was queued.
+      await demandConfigAllowed(db, row.project, desired)
+      guest = await reserve(db, row.project, row.service, {
+        memory_mb: desired.runtime.memoryMb,
+        cpus: desired.runtime.cpus,
+      })
       const established = (
         await db.query(
           'SELECT connector_id FROM service_release_state WHERE project=$1 AND service=$2',
@@ -1281,14 +1323,16 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
         row.service,
         desired.build_inputs,
       )
-    } catch {
+    } catch (error) {
       await db.query(
         "UPDATE service_runs SET status='failed',finished=now(),log=$2 WHERE id=$1",
         [
           row.id,
-          desired.source.type === 'static'
-            ? 'The uploaded files or deployment permission are no longer available. Publish the site again.'
-            : 'Source connection authorization is no longer available; select an authorized connection before deploying again',
+          error instanceof SpaceLimitError
+            ? error.message
+            : desired.source.type === 'static'
+              ? 'The uploaded files or deployment permission are no longer available. Publish the site again.'
+              : 'Source connection authorization is no longer available; select an authorized connection before deploying again',
         ],
       )
       return null
@@ -1308,6 +1352,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       config: desired,
       source_auth,
       site,
+      ...(guest ? { guest } : {}),
       serving: release?.serving,
       compose_state: release?.compose_state,
     }

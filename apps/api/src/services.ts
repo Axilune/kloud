@@ -1,3 +1,5 @@
+import { connectorRpc } from './connector-rpc.js'
+import { allowedServers, spaceOf } from './space-limits.js'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
@@ -80,7 +82,8 @@ services.get(`${base}/:service/connectors`, async (c) => {
   return c.json(
     (
       await pool.query(
-        'SELECT id,name FROM connectors WHERE NOT revoked ORDER BY name',
+        'SELECT id,name FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
+        [await allowedServers(pool, c.req.param('project'))],
       )
     ).rows.map(({ id, name }) => ({ id, name })),
   )
@@ -112,7 +115,27 @@ services.put(`${base}/:service`, async (c) => {
   })
   return c.json({ ok: true })
 })
+/** Stops and removes the containers of an app. Its volumes are kept. */
+async function removeContainers(project: string, service: string) {
+  const servers = await pool.query(
+    `SELECT DISTINCT r.connector_id AS id FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id
+     WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked`,
+    [project, service],
+  )
+  for (const { id } of servers.rows)
+    await connectorRpc(id, {
+      kind: 'runtime',
+      action: 'remove-app',
+      project,
+      application: service,
+    })
+}
 services.delete(`${base}/:service`, async (c) => {
+  const project = c.req.param('project')
+  await demandService(c.get('user'), project, 'delete', c.req.param('service'))
+  // Containers nobody can see any more would still use what a space has.
+  if (c.req.query('containers') === 'remove' || (await spaceOf(pool, project)))
+    await removeContainers(project, c.req.param('service'))
   await permissionTransaction(c.get('user'), async (db, actor) => {
     await demandService(
       actor,
@@ -171,6 +194,10 @@ services.delete(`${base}/:service`, async (c) => {
       'DELETE FROM service_grants WHERE project_slug=$1 AND service=$2',
       [c.req.param('project'), c.req.param('service')],
     )
+    await db.query('DELETE FROM space_usage WHERE project=$1 AND name=$2', [
+      c.req.param('project'),
+      c.req.param('service'),
+    ])
     if (deployment)
       await db.query('DELETE FROM deployments WHERE id=$1', [deployment.id])
     // An app without a project leaves nothing behind to manage.

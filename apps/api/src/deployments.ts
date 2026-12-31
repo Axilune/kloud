@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg'
+import { spaceOf } from './space-limits.js'
 import { scopedApiUrl } from './organization-context.js'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -35,6 +37,11 @@ export function verifySignature(
   )
 }
 
+/** These older jobs carry no limits, so a space deploys through its app. */
+async function demandNoSpace(db: Pick<PoolClient, 'query'>, project: string) {
+  if (await spaceOf(db, project))
+    throw new HTTPException(409, { message: 'Deploy this app from its page' })
+}
 export const deploymentHooks = new Hono()
 deploymentHooks.post('/hooks/github/:id', async (c) => {
   const id = z.string().uuid().parse(c.req.param('id'))
@@ -230,6 +237,7 @@ deploymentHooks.post('/connectors/deployments/claim', async (c) => {
           )
         ).rows[0]
         if (!actor) throw new Error('Deployment actor unavailable')
+        await demandNoSpace(db, row.project)
         if (!actor.admin)
           await demandService(actor, row.project, 'deploy', row.application, db)
         const source_auth = await resolveGitSource(
@@ -385,6 +393,7 @@ deployments.post(base, async (c) => {
         )
         return
       }
+      await demandNoSpace(db, c.req.param('project'))
       await db.query(
         'INSERT INTO deployment_builds(id,deployment_id,delivery,commit,config,requested_by) VALUES($1,$2,$3,$4,$5,$6)',
         [
@@ -422,6 +431,7 @@ deployments.put(base, async (c) => {
           db,
         )
       await projectAccess(actor, c.req.param('project')!, db)
+      await demandNoSpace(db, c.req.param('project')!)
       await validateGitSource(
         db,
         actor,

@@ -30,6 +30,7 @@ import { services } from './services.js'
 import { serviceAccess } from './service-permissions.js'
 import { dns } from './dns.js'
 import { connectorView } from './connector-view.js'
+import { spaceOf } from './space-limits.js'
 
 export const dashboard = new Hono<Env>()
 dashboard.use('*', requireUser)
@@ -492,6 +493,11 @@ dashboard.put('/admin/containers/:connector/:container', async (c) => {
         ).rowCount
       )
         throw new HTTPException(404, { message: 'Project not found' })
+      // It started without the limits of a space, and would open a way out.
+      if (body && (await spaceOf(db, body.project)))
+        throw new HTTPException(409, {
+          message: 'Containers in a shared space must be deployed there',
+        })
       if (body)
         await db.query(
           'INSERT INTO assignments(connector_id,container_id,project_slug,application) VALUES($1,$2,$3,$4) ON CONFLICT(connector_id,container_id) DO UPDATE SET project_slug=$3,application=$4',

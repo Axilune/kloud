@@ -58,13 +58,19 @@ const uuid = z.string().uuid()
 // Plain Git servers may nest repositories in groups.
 const anyRepository = repositorySchema
 const branchName = branchSchema
+const publicGitHosts = [
+  'github.com',
+  'gitlab.com',
+  'codeberg.org',
+  'bitbucket.org',
+]
 const path = '/projects/:project/git-connections'
 export const gitConnections = new Hono<Env>()
 gitConnections.use('/projects/:project/git-connections*', requireUser)
 async function connection(db: Database, project: string, id: string) {
   const row = (
     await db.query<GitConnection>(
-      `SELECT c.*, (c.all_projects OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$2)) AS project_access FROM git_connections c WHERE c.id=$1 AND NOT c.revoked`,
+      `SELECT c.*, ((c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$2 AND p.space IS NOT NULL)) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$2)) AS project_access FROM git_connections c WHERE c.id=$1 AND NOT c.revoked`,
       [id, project],
     )
   ).rows[0]
@@ -286,7 +292,7 @@ gitConnections.get(path, async (c) => {
       `SELECT c.id,c.name,c.provider,c.origin,c.owner,c.identity,c.created,
       CASE WHEN c.owner=$2 THEN ARRAY(SELECT g.project FROM git_connection_projects g WHERE g.connection=c.id ORDER BY g.project) END AS shared_projects
       FROM git_connections c
-    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR c.all_projects)) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
+    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR (c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$1 AND p.space IS NOT NULL)))) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
     AND (c.owner IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$1)))) ORDER BY c.name,c.id`,
       [
         project,
@@ -340,6 +346,16 @@ gitConnections.post(path, async (c) => {
       )
       const remote =
         body.provider === 'git' ? parseRemote(body.url ?? '') : undefined
+      const address = remote?.origin ?? body.origin
+      // This API opens the address, so a space cannot point it at a private one.
+      if (
+        !hasServer(actor, 'git.create') &&
+        address &&
+        !publicGitHosts.includes(new URL(address).hostname)
+      )
+        throw new HTTPException(403, {
+          message: `Use a repository on ${publicGitHosts.join(', ')}`,
+        })
       const key = remote?.ssh ? await sshKey(body.private_key) : undefined
       const host = remote?.ssh ? await scanHostKeys(remote.origin) : undefined
       const origin = providerOrigin(

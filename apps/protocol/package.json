@@ -48,6 +48,10 @@
       "types": "./dockerfiles.d.ts",
       "default": "./dockerfiles.js"
     },
+    "./spaces": {
+      "types": "./spaces.d.ts",
+      "default": "./spaces.js"
+    },
     "./mesh": {
       "types": "./mesh.d.ts",
       "default": "./mesh.js"

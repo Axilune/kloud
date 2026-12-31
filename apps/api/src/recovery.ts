@@ -11,6 +11,13 @@ import {
 } from './permissions.js'
 import { seal, unseal } from './platform-secrets.js'
 import { digest } from './security.js'
+import {
+  allowedServers,
+  demandOutsideSpace,
+  demandRestrictions,
+  demandServerAllowed,
+  reserve,
+} from './space-limits.js'
 import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 import { nextBackupRun } from './recovery-schedule.js'
 
@@ -139,6 +146,8 @@ async function resource(
   input: z.infer<typeof createBody>,
 ) {
   await activeHost(db, input.connector_id)
+  if (await demandServerAllowed(db, project, input.connector_id))
+    await demandRestrictions(db, input.connector_id)
   const id = randomUUID(),
     credentials = {
       username: 'kloud',
@@ -158,6 +167,7 @@ async function resource(
       seal(credentials),
     ],
   )
+  await reserve(db, project, `database:${id}`)
   return id
 }
 async function enqueue(
@@ -236,7 +246,8 @@ recovery.get(`${base}/hosts/list`, async (c) => {
   return c.json(
     (
       await pool.query(
-        "SELECT id,name,seen,capabilities FROM connectors WHERE NOT revoked AND 'postgres'=ANY(capabilities) ORDER BY name",
+        "SELECT id,name,seen,capabilities FROM connectors WHERE NOT revoked AND 'postgres'=ANY(capabilities) AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name",
+        [await allowedServers(pool, c.req.param('project'))],
       )
     ).rows,
   )
@@ -402,6 +413,8 @@ recovery.get(`${base}/destinations/list`, async (c) => {
 recovery.post(`${base}/destinations`, async (c) => {
   const body = destinationBody.parse(await c.req.json())
   const id = await permissionTransaction(c.get('user'), async (db, user) => {
+    // A destination is a folder or address that the server itself opens.
+    await demandOutsideSpace(db, user, c.req.param('project'))
     await demandDatabase(user, c.req.param('project'), 'destinations', null, db)
     await activeHost(db, body.connector_id)
     const id = randomUUID()
@@ -843,6 +856,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       )
     ).rows[0]
     if (!row) return null
+    let guest
     const actor = (
       await db.query(
         'SELECT id,username,admin,capabilities FROM users WHERE id=$1 AND NOT disabled',
@@ -872,6 +886,11 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
             : row.resource,
         db,
       )
+      if (['create', 'restore', 'import'].includes(row.kind)) {
+        if (await demandServerAllowed(db, row.project, row.connector_id))
+          await demandRestrictions(db, row.connector_id)
+      }
+      guest = await reserve(db, row.project, `database:${row.resource}`)
     } catch {
       await db.query(
         "UPDATE database_jobs SET state='cancelled',finished=now(),log='Current database permission or account access was revoked' WHERE id=$1",
@@ -952,6 +971,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       version: row.version,
       kind: row.kind,
       credentials: unseal(row.encrypted_credentials),
+      ...(guest ? { guest } : {}),
       backup,
       archive,
       upload,

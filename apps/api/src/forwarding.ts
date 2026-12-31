@@ -9,6 +9,7 @@ import { permissionTransaction } from './permissions.js'
 import { demandService } from './service-permissions.js'
 import { inventoryQuery } from './dashboard.js'
 import { digest } from './security.js'
+import { demandPortAllowed, demandServerAllowed } from './space-limits.js'
 const uuid = z.string().uuid()
 const base = '/projects/:project/services/:service/listeners'
 const actorAuthorized = `EXISTS(SELECT 1 FROM users u WHERE u.id=l.actor AND NOT u.disabled AND (u.admin OR 'projects.manage'=ANY(u.capabilities) OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=l.project AND (m.role='admin' OR EXISTS(SELECT 1 FROM service_grants g WHERE g.user_id=u.id AND g.project_slug=l.project AND g.capability='deploy' AND (g.service IS NULL OR g.service=l.service))))))`
@@ -65,6 +66,12 @@ forwarding.put(`${base}/:id`, async (c) => {
       throw new HTTPException(409, {
         message: 'This server has not enabled host-local forwarding.',
       })
+    const space = await demandServerAllowed(
+      db,
+      c.req.param('project'),
+      body.connector_id,
+    )
+    demandPortAllowed(space, body.config.port)
     const existing = (
       await db.query(
         'SELECT project,service FROM service_listeners WHERE id=$1',

@@ -1,5 +1,4 @@
 import { Hono } from 'hono'
-import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { slug } from '@kloud/protocol'
@@ -9,13 +8,13 @@ import { requireUser, type Env } from './auth.js'
 import { pool } from './db.js'
 import { inventoryQuery } from './dashboard.js'
 import {
-  demandServer,
   hasServer,
   permissionTransaction,
   visibleContainer,
 } from './permissions.js'
 import { unseal } from './platform-secrets.js'
 import { serviceAccess } from './service-permissions.js'
+import { createProject, memberSpaces } from './spaces.js'
 
 export async function migrateApps(db: PoolClient) {
   if (
@@ -67,7 +66,7 @@ apps.use('/activity', requireUser)
 async function visibleProjects(user: Env['Variables']['user']) {
   return (
     await pool.query(
-      `SELECT p.slug,p.name,p.standalone,($1::boolean OR m.role='admin') IS TRUE AS can_manage FROM projects p
+      `SELECT p.slug,p.name,p.standalone,p.space,($1::boolean OR m.role='admin') IS TRUE AS can_manage FROM projects p
        LEFT JOIN memberships m ON m.project_slug=p.slug AND m.user_id=$2
        WHERE $1::boolean OR m.user_id IS NOT NULL ORDER BY p.standalone,p.name`,
       [hasServer(user, 'projects.manage'), user.id],
@@ -76,6 +75,7 @@ async function visibleProjects(user: Env['Variables']['user']) {
     slug: string
     name: string
     standalone: boolean
+    space: string | null
     can_manage: boolean
   }[]
 }
@@ -208,6 +208,10 @@ apps.get('/apps', async (c) => {
   }
   return c.json({
     can_create_project: hasServer(user, 'projects.create'),
+    spaces: (await memberSpaces(pool, user)).map(({ id, name }) => ({
+      id,
+      name,
+    })),
     projects: projects.map((project) => ({
       ...project,
       can_create: access.get(project.slug)!.allows('create'),
@@ -242,33 +246,19 @@ apps.post('/apps', async (c) => {
       slug,
       name: z.string().trim().min(1).max(100),
       type: z.enum(['application', 'compose']),
+      space: z.string().uuid().optional(),
     })
     .strict()
     .parse(await c.req.json())
   const project = await permissionTransaction(
     c.get('user'),
     async (db, actor) => {
-      demandServer(actor, 'projects.create')
-      // A project may already use the name, so later ones get a number.
-      const used = new Set(
-        (await db.query('SELECT slug FROM projects')).rows.map(
-          (row) => row.slug as string,
-        ),
-      )
-      let project = body.slug
-      for (let n = 2; used.has(project); n++) {
-        if (n > 999)
-          throw new HTTPException(409, { message: 'Choose another name.' })
-        project = `${body.slug.slice(0, 90).replace(/-+$/, '')}-${n}`
-      }
-      await db.query(
-        'INSERT INTO projects(slug,name,standalone) VALUES($1,$2,true)',
-        [project, body.name],
-      )
-      await db.query(
-        "INSERT INTO memberships(user_id,project_slug,role) VALUES($1,$2,'admin')",
-        [actor.id, project],
-      )
+      const project = await createProject(db, actor, {
+        slug: body.slug,
+        name: body.name,
+        space: body.space,
+        standalone: true,
+      })
       await db.query(
         "INSERT INTO services(project_slug,slug,name,description,type) VALUES($1,$2,$3,'',$4)",
         [project, body.slug, body.name, body.type],

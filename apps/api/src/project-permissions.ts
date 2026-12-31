@@ -20,6 +20,7 @@ import {
   normalizeServiceGrants,
 } from './service-permissions.js'
 import { digest, token, browserOrigin } from './security.js'
+import { demandOutsideSpace } from './space-limits.js'
 import {
   administratorState,
   demandProjectAdmin,
@@ -140,6 +141,7 @@ projectPermissions.put('/projects/:project/access/settings', async (c) => {
     body = settingsBody.parse(await c.req.json())
   await permissionTransaction(c.get('user'), async (db, actor) => {
     await demandProjectAdmin(actor, project, db)
+    await demandOutsideSpace(db, actor, project)
     await db.query('UPDATE projects SET grant_mode=$2 WHERE slug=$1', [
       project,
       body.grant_mode,
@@ -158,6 +160,7 @@ projectPermissions.post('/projects/:project/access/members', async (c) => {
       c.get('user'),
       async (db, actor) => {
         await demandProjectAdmin(actor, project, db)
+        await demandOutsideSpace(db, actor, project)
         return inviteAccount(
           db,
           actor,
@@ -196,6 +199,7 @@ projectPermissions.post('/projects/:project/access/members', async (c) => {
     c.get('user'),
     async (db, actor) => {
       await demandProjectAdmin(actor, project, db)
+      await demandOutsideSpace(db, actor, project)
       // Match bootstrap's table locking: invitations must not race first-account setup.
       await db.query('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE')
       let user = (
@@ -252,6 +256,7 @@ projectPermissions.put('/projects/:project/access/members/:id', async (c) => {
     body = memberBody.parse(await c.req.json())
   await permissionTransaction(c.get('user'), async (db, actor) => {
     await demandProjectAdmin(actor, project, db)
+    await demandOutsideSpace(db, actor, project)
     const before = await administratorState(db)
     const updated = await db.query(
       'UPDATE memberships SET role=$3 WHERE user_id=$1 AND project_slug=$2 RETURNING user_id',
@@ -275,6 +280,7 @@ projectPermissions.delete(
       id = memberId.parse(c.req.param('id'))
     await permissionTransaction(c.get('user'), async (db, actor) => {
       await demandProjectAdmin(actor, project, db)
+      await demandOutsideSpace(db, actor, project)
       const before = await administratorState(db)
       if (
         !(

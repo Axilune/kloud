@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg'
 import type { User } from './auth.js'
 import { demandServer } from './permissions.js'
 import { demandService } from './service-permissions.js'
+import { spaceOf } from './space-limits.js'
 
 export async function demandGitCreation(
   db: Pick<PoolClient, 'query'>,
@@ -10,7 +11,9 @@ export async function demandGitCreation(
   project: string,
   service?: string,
 ) {
-  demandServer(actor, 'git.create')
+  // People in a space bring their own account, for their own apps.
+  if (!(service && (await spaceOf(db, project))))
+    demandServer(actor, 'git.create')
   if (service) await demandService(actor, project, 'deploy', service, db)
   else {
     demandServer(actor, 'git.manage')
