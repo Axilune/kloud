@@ -33,7 +33,7 @@ const slug = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(80)
 type DB = Pick<import('pg').PoolClient, 'query'>
-const createBody = z
+export const createBody = z
   .object({
     slug,
     name: z.string().trim().min(1).max(100),
@@ -173,6 +173,19 @@ async function enqueue(
     })
   return existing.id
 }
+/** The caller has checked that this person may create databases here. */
+export async function createDatabase(
+  db: DB,
+  user: User,
+  project: string,
+  body: z.infer<typeof createBody>,
+) {
+  const id = await resource(db, project, body)
+  return {
+    resource: id,
+    id: await enqueue(db, user, id, 'create', body.request_key),
+  }
+}
 recovery.get(base, async (c) => {
   const user = c.get('user'),
     project = c.req.param('project')
@@ -244,11 +257,7 @@ recovery.post(base, async (c) => {
           })
         return { id: previous.id, resource: previous.resource }
       }
-      const id = await resource(db, project, body)
-      return {
-        resource: id,
-        id: await enqueue(db, user, id, 'create', body.request_key),
-      }
+      return createDatabase(db, user, project, body)
     },
   )
   return c.json(result, 202)

@@ -286,6 +286,25 @@ test(
       assert.deepEqual(made.body, { project: 'shop-2', slug: 'shop' })
       assert.deepEqual(names(await request('maker', '/apps')), ['shop-2/shop'])
       assert.deepEqual(names(await request('member', '/apps')), ['shop/web'])
+      const database = {
+        slug: 'notes',
+        name: 'Notes',
+        type: 'database',
+        connector_id: host,
+        request_key: randomUUID(),
+      }
+      assert.equal(
+        (await request('maker', '/apps', 'POST', database)).status,
+        409,
+        'the server does not manage databases yet',
+      )
+      await pool.query("UPDATE connectors SET capabilities=ARRAY['postgres']")
+      const created = await request('maker', '/apps', 'POST', database)
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      assert.deepEqual(names(await request('maker', '/apps')), [
+        'notes/notes',
+        'shop-2/shop',
+      ])
       assert.equal(
         (await request('maker', '/projects/shop-2/services/shop', 'DELETE'))
           .status,

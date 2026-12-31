@@ -13,6 +13,7 @@ import {
   visibleContainer,
 } from './permissions.js'
 import { unseal } from './platform-secrets.js'
+import { createBody, createDatabase } from './recovery.js'
 import { serviceAccess } from './service-permissions.js'
 import { createProject, memberSpaces } from './spaces.js'
 
@@ -240,18 +241,23 @@ export async function listApps(user: User) {
 }
 apps.get('/apps', async (c) => c.json(await listApps(c.get('user'))))
 
-/** Creates one app without making a project for it first. */
+/** Creates one app or database without making a project for it first. */
 apps.post('/apps', async (c) => {
+  const space = z.string().uuid().optional()
   const body = z
-    .object({
-      slug,
-      name: z.string().trim().min(1).max(100),
-      type: z.enum(['application', 'compose']),
-      space: z.string().uuid().optional(),
-    })
-    .strict()
+    .union([
+      z
+        .object({
+          slug,
+          name: z.string().trim().min(1).max(100),
+          type: z.enum(['application', 'compose']),
+          space,
+        })
+        .strict(),
+      createBody.extend({ type: z.literal('database'), space }).strict(),
+    ])
     .parse(await c.req.json())
-  const project = await permissionTransaction(
+  const result = await permissionTransaction(
     c.get('user'),
     async (db, actor) => {
       const project = await createProject(db, actor, {
@@ -260,14 +266,20 @@ apps.post('/apps', async (c) => {
         space: body.space,
         standalone: true,
       })
+      // Whoever creates a project manages it, including its databases.
+      if (body.type === 'database') {
+        const { type: _, space: _space, ...database } = body
+        const made = await createDatabase(db, actor, project, database)
+        return { project, database: made.resource, job: made.id }
+      }
       await db.query(
         "INSERT INTO services(project_slug,slug,name,description,type) VALUES($1,$2,$3,'',$4)",
         [project, body.slug, body.name, body.type],
       )
-      return project
+      return { project }
     },
   )
-  return c.json({ project, slug: body.slug }, 201)
+  return c.json({ ...result, slug: body.slug }, 201)
 })
 
 apps.get('/activity', async (c) => {
