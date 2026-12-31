@@ -257,13 +257,14 @@ test(
       const shown = ((await opened.json()) as any).public
       assert.equal(shown.port, 5432)
       assert.equal(shown.open, false)
-      const wanted = (await (await machine('public', { reports: [] })).json())
-        .databases
+      const synced = await machine('sync', { reports: [] })
+      assert.equal(synced.status, 200, await synced.clone().text())
+      const wanted = ((await synced.json()) as any).databases
       assert.deepEqual(
         wanted.map((item: any) => [item.id, item.project, item.port]),
         [[data.resource, 'demo', 5432]],
       )
-      await machine('public', {
+      await machine('sync', {
         reports: [
           {
             id: data.resource,
@@ -277,10 +278,9 @@ test(
         true,
       )
       assert.equal((await request(open, 'DELETE')).status, 200)
-      assert.deepEqual(
-        await (await machine('public', { reports: [] })).json(),
-        { databases: [] },
-      )
+      assert.deepEqual(await (await machine('sync', { reports: [] })).json(), {
+        databases: [],
+      })
       await pool.query('UPDATE connectors SET revoked=true WHERE id=$1', [host])
       assert.equal((await machine('claim', {})).status, 401)
     } finally {

@@ -954,7 +954,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
   })
   return c.json({ job })
 })
-recoveryWorker.post('/connectors/recovery/public', async (c) =>
+recoveryWorker.post('/connectors/recovery/sync', async (c) =>
   c.json(
     await syncPublicDatabases(pool, c.get('connector'), await c.req.json()),
   ),

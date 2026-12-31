@@ -910,7 +910,7 @@ export async function databaseWorker(
     return response
   }
   void publicDatabases(config, signal, async (reports) =>
-    (await request('public', { reports })).json(),
+    (await request('sync', { reports })).json(),
   )
   while (!signal.aborted) {
     try {
