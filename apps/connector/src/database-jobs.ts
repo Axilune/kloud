@@ -17,6 +17,7 @@ import {
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ConnectorConfig } from './config.js'
+import { mayWork, resting } from './activity.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
 import { keepKloudBackup, type KloudBackupJob } from './kloud-backup.js'
 import { publicDatabases } from './database-public.js'
@@ -1302,9 +1303,9 @@ export async function databaseWorker(
   )
   while (!signal.aborted) {
     try {
-      const { job } = (await (await request('claim', {})).json()) as {
-        job: Job | null
-      }
+      const { job } = mayWork('databases')
+        ? ((await (await request('claim', {})).json()) as { job: Job | null })
+        : { job: null }
       if (job) {
         let result: any
         try {
@@ -1363,6 +1364,7 @@ export async function databaseWorker(
           e instanceof Error ? e.message : 'Unavailable',
         )
     }
+    resting('databases')
     await delay(2000, undefined, { signal }).catch(() => {})
   }
 }

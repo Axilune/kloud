@@ -1,4 +1,5 @@
 import type { DeployStep } from '@kloud/protocol/platform'
+import { mayWork, resting } from './activity.js'
 import { deploySteps, step, stepOfStage } from './deploy-step.js'
 import { mkdir, writeFile, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -522,7 +523,9 @@ export async function serviceWorker(
 ) {
   while (!signal.aborted) {
     try {
-      const { job } = await platformPost(config, 'claim', {}, signal)
+      const { job } = mayWork('services')
+        ? await platformPost(config, 'claim', {}, signal)
+        : { job: null }
       if (job) {
         let result: any
         let output = ''
@@ -636,6 +639,7 @@ export async function serviceWorker(
           error instanceof Error ? error.message : 'Unavailable',
         )
     }
+    resting('services')
     await delay(5000, undefined, { signal }).catch(() => {})
   }
 }

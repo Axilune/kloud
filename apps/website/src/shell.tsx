@@ -12,6 +12,7 @@ import {
   Network,
   Plug,
   Plus,
+  RefreshCw,
   Rocket,
   Search,
   Server,
@@ -45,6 +46,7 @@ import {
 } from './deploy-indicator'
 import type { DeploymentNow } from './deployments'
 import { attentionOf, ownSpace, useWorkspace } from './workspace'
+import { useKloudVersion } from './kloud-version'
 import { cn } from '@/lib/utils'
 
 export interface NavItem {
@@ -151,6 +153,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const workspace = useWorkspace()
   const { user, space, spaces, spaceName, choose, projects } = workspace
   const navigate = useNavigate()
+  const version = useKloudVersion()
   const pathname = useLocation({ select: (location) => location.pathname })
   const [more, setMore] = useState(false),
     [search, setSearch] = useState(false),
@@ -254,6 +257,12 @@ export function Shell({ children }: { children: ReactNode }) {
   const account = (
     <div className="mt-auto flex flex-col gap-1 pt-3">
       <DeployIndicator rows={deploying} onDone={() => setTurn((n) => n + 1)} />
+      {version.outdated && (
+        <Button variant="outline" onClick={() => location.reload()}>
+          <RefreshCw aria-hidden="true" />
+          Load the new version
+        </Button>
+      )}
       <ErrorMessage message={error} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -283,7 +292,21 @@ export function Shell({ children }: { children: ReactNode }) {
             </DropdownMenuItem>
           )}
           <DropdownMenuItem asChild>
-            <Link to="/about">About</Link>
+            {version.now?.update ? (
+              <Link to="/manage" search={{ tab: 'updates' }}>
+                Update to {version.now.update}
+                <span className="ml-auto text-[12.5px] text-dim tabular-nums">
+                  {version.now.version}
+                </span>
+              </Link>
+            ) : (
+              <Link to="/about">
+                About Kloud
+                <span className="ml-auto text-[12.5px] text-dim tabular-nums">
+                  {version.now?.version}
+                </span>
+              </Link>
+            )}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem

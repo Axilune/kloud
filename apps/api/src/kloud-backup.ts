@@ -109,6 +109,20 @@ export function startBackup() {
     .finally(() => (working = undefined))
   return working
 }
+/** Why there is no fresh backup, or null. Without a plan there is nothing to do. */
+export async function backUpNow() {
+  if (!(await settings())?.enabled) return null
+  await working
+  await startBackup()
+  const last = (
+    await rawPool.query(
+      'SELECT state,error FROM kloud_backups ORDER BY created DESC LIMIT 1',
+    )
+  ).rows[0]
+  return last?.state === 'complete'
+    ? null
+    : ((last?.error as string) ?? 'The backup did not work')
+}
 async function make() {
   const plan = await settings()
   if (!plan) return
@@ -400,7 +414,7 @@ export async function backupProblem() {
 }
 
 /** Only for the people who run the whole installation. */
-function demandOperator(user: User) {
+export function demandOperator(user: User) {
   const slug = currentOrganization()?.slug ?? 'default'
   if (!user.admin || slug !== 'default')
     throw new HTTPException(403, {

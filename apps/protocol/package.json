@@ -75,6 +75,10 @@
     "./ship": {
       "types": "./ship.d.ts",
       "default": "./ship.js"
+    },
+    "./version": {
+      "types": "./version.d.ts",
+      "default": "./version.js"
     }
   },
   "dependencies": {

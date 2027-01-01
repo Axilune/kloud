@@ -1,10 +1,18 @@
-name: Publish container images
+# A push to the default branch publishes the "edge" images, which no installation
+# follows by itself. Actions > Publish images > Run workflow with a version makes
+# a release: numbered images, then "latest" and the release on GitHub. Running
+# installations look for that release and update to it.
+name: Publish images
 
 on:
   push:
-    branches: ['**']
-    tags: ['v*']
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 0.1.0. Empty publishes only "edge".
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -14,12 +22,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only a new number, from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          ON_DEFAULT: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: |
+          if [ -z "$VERSION" ]; then exit 0; fi
+          echo "$VERSION" | grep -Eq '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' || { echo "::error::Use a number such as 0.1.0"; exit 1; }
+          [ "$ON_DEFAULT" = true ] || { echo "::error::Releases are made from the default branch"; exit 1; }
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Version $VERSION was already released"; exit 1
+          fi
+
   publish:
+    needs: check
     name: Publish ${{ matrix.image }}
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) ||
-      startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -62,9 +84,8 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           flavor: latest=false
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=edge,enable=${{ inputs.version == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            type=raw,value=${{ inputs.version }},enable=${{ inputs.version != '' }}
             type=sha,format=long
 
       - name: Set up QEMU
@@ -91,9 +112,44 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            CONNECTOR_VERSION=${{ github.ref_name }}
-            CONNECTOR_REVISION=${{ github.sha }}
+            KLOUD_VERSION=${{ inputs.version }}
+            KLOUD_REVISION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  release:
+    name: Release
+    needs: publish
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Sign in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Only now, so that nobody gets half of a release.
+      - name: Point "latest" at this release
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          for image in api website connector build-helper; do
+            name="ghcr.io/${OWNER,,}/kloud-$image"
+            docker buildx imagetools create --tag "$name:latest" "$name:$VERSION"
+          done
+
+      - name: Create the release on GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "Kloud $VERSION" --generate-notes --latest

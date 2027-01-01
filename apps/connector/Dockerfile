@@ -15,10 +15,6 @@ RUN pnpm --filter @kloud/connector run build
 
 FROM docker:29-cli AS docker-cli
 FROM node:26-bookworm-slim AS runtime
-ARG CONNECTOR_VERSION=0.1.0
-ARG CONNECTOR_REVISION=unknown
-ENV CONNECTOR_VERSION=$CONNECTOR_VERSION
-ENV CONNECTOR_REVISION=$CONNECTOR_REVISION
 RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates iproute2 wireguard-tools nftables && rm -rf /var/lib/apt/lists/* \
   && mkdir -p /var/lib/kloud/deployments && chown node:node /var/lib/kloud/deployments
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
@@ -33,6 +29,13 @@ COPY --from=build --chown=node:node /app/apps/protocol ./apps/protocol
 COPY --from=build --chown=node:node /app/apps/connector/node_modules ./apps/connector/node_modules
 COPY --from=build --chown=node:node /app/apps/connector/package.json ./apps/connector/package.json
 COPY --from=build --chown=node:node /app/apps/connector/dist ./apps/connector/dist
+# The updater takes the next Compose file from the new image.
+COPY --chmod=755 scripts/kloud-update.sh ./scripts/kloud-update.sh
+COPY compose.connector.yaml ./compose.connector.yaml
+ARG KLOUD_VERSION=
+ARG KLOUD_REVISION=unknown
+ENV CONNECTOR_VERSION=$KLOUD_VERSION
+ENV CONNECTOR_REVISION=$KLOUD_REVISION
 USER node
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + process.env.HEALTH_PORT + '/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

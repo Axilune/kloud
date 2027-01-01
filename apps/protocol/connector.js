@@ -14,10 +14,8 @@ export const connectorStatusSchema = z
         checked_at: z.iso.datetime().nullable(),
         completed_at: z.iso.datetime().nullable(),
         error: z.string().max(200).nullable(),
-      })
-      .strict(),
+      }),
   })
-  .strict()
 export const connectorUpdateSchema = z.discriminatedUnion('action', [
   z
     .object({ kind: z.literal('connector-update'), action: z.literal('check') })

@@ -1,57 +1,61 @@
-# Connector versions and automatic updates
+# Versions and automatic updates
 
-The connector overview shows the **running** release name, commit hash, start time, update policy, and last check. `/health` on the connector host also returns that status. Newly published connector images embed the source commit and release name during CI. Existing images must be replaced once before they can report this information; `unknown` means the running artifact did not contain a commit. For source installations set `CONNECTOR_REVISION` to `git rev-parse HEAD` when starting the process. Version reports describe the authenticated connector, not a remotely attested build.
+**Manage Kloud > Versions and updates** shows what the dashboard runs, what every server
+runs, and what changed in newer releases. Releases are numbered, such as `0.1.0`, and are
+listed on [GitHub](https://github.com/Axilune/kloud/releases). Kloud looks there once an
+hour. Nothing about your installation is sent.
 
-Only organization administrators or members with connector management permission can request an update check or change its automatic update policy. The selected policy survives reconnects. Automatic updates are enabled by default whenever a trusted updater is configured. The recommended single-file Compose installation includes that updater. Source installations must configure an absolute `CONNECTOR_UPDATE_COMMAND` executable path on the connector host; without one, automatic updates are unavailable. Set `CONNECTOR_AUTO_UPDATE=false` to explicitly opt out. An existing saved dashboard policy takes precedence over the host default and is not reset by upgrading. Dashboard requests cannot supply commands, arguments, image names, repository URLs, or environment variables. Automatic checks run every 15 minutes; `CONNECTOR_UPDATE_INTERVAL_MS` permits 60 seconds to 24 hours. Only one local check runs at a time, with a 10-minute limit. Restarting the connector briefly interrupts inventory and host operations.
+## What happens
 
-The executable must be owned and writable only by the trusted host operator. It runs as the connector's OS user, with its environment. Keep update output free of secrets. The dashboard reports generic errors; inspect the host's update log for details. A completed check means the configured executable exited successfully; the running commit after reconnection establishes which build actually started. An updater that schedules background work acknowledges scheduling, not successful replacement.
+1. The dashboard waits until no deployment, database job or move is running.
+2. If [backups of Kloud](KLOUD_BACKUP.md) are set up, it makes one and tests it. If that
+   fails, nothing is updated.
+3. It asks the `updater` service for the release. The updater downloads it, stops the API,
+   copies the database inside PostgreSQL, and starts the new version. The dashboard is away
+   for less than a minute on most servers. Apps keep running.
+4. If the new version is not healthy within five minutes, the updater brings back the
+   database, the Compose file, `.env` and the version from before. The reason is on the
+   same page and on Home. Kloud does not try that release again by itself.
+5. Each server then installs the release that the dashboard runs, after its own jobs are
+   finished, and goes back the same way if it does not start.
 
-## Docker Compose installations
+An update changes `KLOUD_VERSION` in `.env`, so that starting Kloud by hand later uses the
+same version. It also replaces the Compose file with the one of the new release, unless you
+changed that file. Then it stays, and you have to add new services to it yourself. The
+copy of the database stays as `kloud_before_update` until the next update.
 
-### Single-file installation
+Turn it off for the dashboard on that page, and for a server under **Settings** of the
+server. **Update now** and **Check for updates now** still work. A connector that is older
+than the dashboard keeps working. Only features it does not know are missing.
 
-`compose.connector.yaml` includes all capability mounts and the embedded updater.
-No separate script or overlays are needed. Requires Docker Compose 2.23.1 or newer.
-Place it beside `.env` and run Compose from that folder. These settings are optional:
+## Who can do what
 
-```dotenv
-CONNECTOR_IMAGE=ghcr.io/ashmwtech/kloud-connector:latest
-KLOUD_UPDATE_DIRECTORY=/absolute/path/to/your/kloud
-```
+The updater has the Docker socket, so the API does not need it. It has no network, and the
+API can only leave a release number for it. Image names, files and the folder come from the
+running installation. It refuses anything that is not a number, and older releases. The same
+script, `scripts/kloud-update.sh`, runs on servers, where the dashboard can also send only a
+release number.
 
-Find the absolute directory with `pwd -P`; do not use `~` in `.env`. Keep your
-existing API URL, token, host name, socket group, and capability settings. See
-[container setup](CONTAINER_IMAGES.md) for the complete `.env` capability list
-and storage permissions. Automatic updates are enabled by default.
+Automatic updates need Linux, and the Compose files inside the project folder. They do not
+work with images fixed by digest. The registry has to allow downloads without signing in.
 
-For an existing installation, find its project name with `docker compose ls` and
-reuse it:
+| Setting in `.env`              | Meaning                                                            |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `KLOUD_VERSION`                | The release that runs. Updates change it                           |
+| `KLOUD_RELEASES_URL`           | Dashboard: another list of releases, in the format of GitHub       |
+| `KLOUD_UPDATER_IMAGE`          | The Docker CLI image that carries out updates, `docker:29-cli`     |
+| `CONNECTOR_AUTO_UPDATE`        | Connector: `false` turns it off, unless the dashboard has a choice |
+| `CONNECTOR_UPDATE_INTERVAL_MS` | Connector: how often it checks, 15 minutes by default              |
 
-```sh
-docker compose -p YOUR_EXISTING_PROJECT -f compose.connector.yaml up -d
-```
+To see what an update did on a server, run `docker logs kloud-update-connector-PROJECT`, or
+`kloud-update-dashboard-PROJECT` for the dashboard. `docker compose ls` shows the project.
 
-The updater uses the same project name automatically. Remove old overlay filenames
-from `KLOUD_UPDATE_COMPOSE_FILES`, or remove that setting entirely. It defaults to
-`compose.connector.yaml`; if you rename the file, set it to the new filename.
-Keep all existing absolute storage and PM2 paths when migrating so the connector
-continues to use the same data. The former auto, PM2, SSH, and update connector
-Compose variants have been consolidated into this file.
-
-The legacy `KLOUD_BACKUP_DIRECTORY` host backup location is still honored; its
-container destination remains `BACKUP_DISK_ROOT`. Preserve it when migrating a
-recovery installation so existing backup destination paths keep working.
-
-Keep `CONNECTOR_IMAGE` on the release channel you intend to follow, such as
-`ghcr.io/ashmwtech/kloud-connector:latest`. Immutable digests intentionally never
-advance. Updates refresh the image, not the host Compose file. Pin
-`KLOUD_UPDATER_IMAGE` to an approved Docker CLI digest if required by host policy.
-
-The trusted script launches an independent Docker CLI helper, pulls the configured connector image, then asks Compose to replace **only the connector** and wait for its health check. The helper continues running while the old connector exits. It uses the host Docker socket and a read-only bind mount of the configured host directory; that directory must exist on the same Docker daemon. Existing Compose environment, volumes, groups, and overlays are retained. A failed pull leaves the existing connector running. A failed replacement is reported in the helper logs and requires operator inspection; automatic rollback is not performed.
-
-The fixed helper name prevents overlapping replacements. Its last result/log remains available with `docker ps -a --filter name=kloud-update-` and `docker logs <helper-name>` until the next check replaces the stopped helper. The helper has `kloud.internal=true` and is excluded from discovered application containers. Registry authentication inside the helper is separate from host `docker login`; for private images provide an operator-reviewed custom updater with appropriate registry credentials. Do not put registry secrets in dashboard commands.
+`edge` images are built from every change on the default branch. They have no number, and an
+installation that uses them does not update by itself.
 
 ## PM2 source installations
+
+These follow a branch and not the releases.
 
 Use a dedicated, clean connector checkout owned by the same OS user as the PM2 connector process. Install `git`, `pnpm`, Node.js, PM2, and Linux `flock` in the process PATH. Configure:
 

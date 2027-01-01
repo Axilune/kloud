@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
-import { api, hasServer, type Project } from '../api'
+import { api, currentOrganization, hasServer, type Project } from '../api'
 import { AppearanceSettings } from '../appearance'
 import { ErrorMessage, useLive } from '../components'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
@@ -16,6 +16,7 @@ import { useAction } from '../use-action'
 import { ownSpace, useWorkspace } from '../workspace'
 import { Accounts, SpaceCards, SpaceForm, type SpaceList } from './people'
 import { SpaceUsage } from './space-usage'
+import { Updates } from './updates'
 
 export function SettingsPage() {
   const { user, space, spaceName, refresh, choose } = useWorkspace()
@@ -156,6 +157,7 @@ export function ManagePage({ tab: wanted }: { tab?: string }) {
   const [turn, setTurn] = useState(0)
   const action = useAction(() => setTurn((n) => n + 1))
   const inventory = hasServer(user, 'inventory.manage')
+  const operator = user.admin && currentOrganization() === 'default'
   const { data: projects } = useLive<Project[]>(inventory ? '/projects' : null)
   const tabs = [
     ...(hasServer(user, 'projects.manage')
@@ -165,6 +167,7 @@ export function ManagePage({ tab: wanted }: { tab?: string }) {
       ? [{ id: 'accounts', label: 'Accounts' }]
       : []),
     ...(inventory ? [{ id: 'containers', label: 'Assign containers' }] : []),
+    ...(operator ? [{ id: 'updates', label: 'Versions and updates' }] : []),
     { id: 'organization', label: 'Organization' },
   ]
   const tab = activeTab(tabs, wanted)
@@ -185,6 +188,7 @@ export function ManagePage({ tab: wanted }: { tab?: string }) {
           <Pm2Inventory projects={projects ?? []} />
         </>
       )}
+      {tab === 'updates' && <Updates />}
       {tab === 'organization' && <OrganizationSwitcher admin={user.admin} />}
     </Page>
   )

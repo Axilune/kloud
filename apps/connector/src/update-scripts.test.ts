@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const dockerScript = new URL(
-  '../../../scripts/update-connector-docker.sh',
+  '../../../scripts/kloud-update.sh',
   import.meta.url,
 ).pathname
 const pm2Script = new URL(
@@ -14,38 +14,45 @@ const pm2Script = new URL(
   import.meta.url,
 ).pathname
 
-test('Docker updater schedules independent internal Compose helper with operator-selected configuration', async () => {
+test('Docker updater starts a container of its own for a newer release only', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'kloud-update-'))
   const log = join(directory, 'calls')
-  try {
-    await writeFile(
-      join(directory, 'docker'),
-      '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_LOG"\nif [ "$1" = inspect ]; then exit 1; fi\n',
-      { mode: 0o755 },
-    )
-    execFileSync('/bin/sh', [dockerScript], {
+  const start = (...args: string[]) =>
+    execFileSync('/bin/sh', [dockerScript, 'start', ...args], {
+      stdio: 'pipe',
       env: {
         ...process.env,
         PATH: directory + ':' + process.env.PATH,
         TEST_LOG: log,
-        HOSTNAME: 'connector-id',
-        KLOUD_UPDATE_DIRECTORY: '/opt/connector',
         KLOUD_UPDATE_PROJECT: 'existing-project',
-        KLOUD_UPDATE_COMPOSE_FILES: 'compose.connector.yaml',
       },
     })
+  try {
+    await writeFile(
+      join(directory, 'docker'),
+      `#!/bin/sh
+printf '%s\\n' "$*" >> "$TEST_LOG"
+case "$*" in
+  ps*) echo connector-id ;;
+  *working_dir*) echo /opt/connector ;;
+  *config_files*) echo /opt/connector/compose.connector.yaml ;;
+  *Config.Image*) echo ghcr.io/axilune/kloud-connector:0.1.0 ;;
+  'inspect --type container'*) exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    for (const wrong of ['0.0.9', 'latest', '0.2.0;id', '../0.2.0'])
+      assert.throws(() => start(wrong), wrong)
+    assert.ok(!(await readFile(log, 'utf8')).includes('run --detach'))
+    start('0.2.0')
     const calls = await readFile(log, 'utf8')
     assert.match(
       calls,
-      /run --detach --init --name kloud-update-existing-project --label kloud.internal=true/,
+      /run --detach --init --name kloud-update-connector-existing-project --label kloud.internal=true/,
     )
-    assert.match(
-      calls,
-      /type=bind,src=\/opt\/connector,dst=\/opt\/connector,readonly/,
-    )
-    assert.match(calls, /KLOUD_UPDATE_PROJECT=existing-project/)
-    assert.match(calls, /KLOUD_UPDATE_COMPOSE_FILES=compose.connector.yaml/)
-    assert.match(calls, /--no-deps --wait --wait-timeout 120 connector/)
+    assert.match(calls, /type=bind,src=\/opt\/connector,dst=\/opt\/connector /)
+    assert.match(calls, /KLOUD_UPDATE_TO=0.2.0/)
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

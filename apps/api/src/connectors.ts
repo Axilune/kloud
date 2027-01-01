@@ -6,6 +6,7 @@ import { snapshotSchema } from '@kloud/protocol'
 import { recordMetrics } from './metrics.js'
 import { pool, transaction } from './db.js'
 import { digest } from './security.js'
+import { running } from './version.js'
 import { registerRpc, acceptRpc } from './connector-rpc.js'
 import { acceptPm2Snapshot } from './pm2-inventory.js'
 import { findOrganization } from './organizations.js'
@@ -262,7 +263,7 @@ export function attachConnectors(server: Server) {
                     .then((result) => {
                       const enabled = result.rows[0]?.auto_update
                       if (
-                        typeof enabled === 'boolean' &&
+                        result.rowCount &&
                         ws.readyState === WebSocket.OPEN &&
                         message.capabilities.includes('connector-update-v1')
                       )
@@ -270,6 +271,10 @@ export function attachConnectors(server: Server) {
                           JSON.stringify({
                             type: 'connector-settings',
                             auto_update: enabled,
+                            // Servers follow the release of the dashboard.
+                            release: running.release
+                              ? running.version
+                              : undefined,
                           }),
                         )
                     })

@@ -7,6 +7,7 @@ import {
   type SourceAuth,
 } from '@kloud/protocol'
 import type { ConnectorConfig } from './config.js'
+import { mayWork, resting } from './activity.js'
 import { formatComposeEnvironment } from './compose-environment.js'
 import {
   engine,
@@ -773,7 +774,9 @@ export async function deploymentWorker(
         await cleanupExpiredBuilds(config, (s) => console.log(s.trim()))
         lastCleanup = Date.now()
       }
-      const { job: raw } = await post('connectors/deployments/claim')
+      const { job: raw } = mayWork('deployments')
+        ? await post('connectors/deployments/claim')
+        : { job: null }
       if (raw) {
         const job = deploymentJobSchema.parse(raw)
         let log = '',
@@ -816,6 +819,7 @@ export async function deploymentWorker(
           error instanceof Error ? error.message : 'Unknown error',
         )
     }
+    resting('deployments')
     await delay(5000, undefined, { signal }).catch(() => {})
   }
 }

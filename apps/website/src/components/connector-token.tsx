@@ -2,13 +2,20 @@ import { copyText } from '../copy-text'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, X } from 'lucide-react'
 import { Alert, AlertTitle, AlertDescription } from './ui/alert'
+import { useKloudVersion } from '../kloud-version'
 import { Button, Input, Textarea } from './ui/controls'
 import { Field, FieldLabel } from './ui/field'
 import { usePolling } from '../components'
 import type { Organization } from '../api'
 
 /** One paste on a new Linux server. The file comes from this dashboard. */
-export function connectorSetup(apiUrl: string, token: string, origin: string) {
+export function connectorSetup(
+  apiUrl: string,
+  token: string,
+  origin: string,
+  /** The release of the dashboard, so that the server starts with the same. */
+  release?: string,
+) {
   const reachable = (value: string) => {
     const url = new URL(value)
     // Inside the container, localhost is the container itself.
@@ -19,7 +26,7 @@ export function connectorSetup(apiUrl: string, token: string, origin: string) {
   return [
     'mkdir -p kloud && cd kloud',
     `curl -fsSL ${origin}/install/compose.connector.yaml -o compose.connector.yaml`,
-    `(umask 077; printf 'API_URL=%s\\nCONNECTOR_TOKEN=%s\\n' '${reachable(apiUrl)}' '${token}' > .env)`,
+    `(umask 077; printf 'API_URL=%s\\nCONNECTOR_TOKEN=%s\\n${release ? `KLOUD_VERSION=${release}\\n` : ''}' '${reachable(apiUrl)}' '${token}' > .env)`,
     'docker compose -f compose.connector.yaml up -d',
   ].join('\n')
 }
@@ -38,6 +45,8 @@ export function ConnectorToken({
   )
   const descriptionId = useId()
   const input = useRef<HTMLInputElement>(null)
+  const { now } = useKloudVersion()
+  const release = now?.release ? now.version : undefined
   const [status, setStatus] = useState('')
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -136,6 +145,7 @@ export function ConnectorToken({
                 organization.api_url,
                 token,
                 location.origin,
+                release,
               )}
               onFocus={(event) => event.currentTarget.select()}
             />

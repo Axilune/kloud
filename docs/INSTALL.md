@@ -33,7 +33,7 @@ Forgejo webhooks also need `PUBLIC_ORIGIN` to be reachable from outside.
 | Optional setting       | Meaning                                                                   |
 | ---------------------- | ------------------------------------------------------------------------- |
 | `KLOUD_LISTEN`         | Port or `address:port` to listen on, default `8080`                       |
-| `KLOUD_VERSION`        | Image tag, default `latest`                                               |
+| `KLOUD_VERSION`        | The release to run. Updates change it                                     |
 | `ALLOWED_ORIGINS`      | Extra browser addresses, comma-separated                                  |
 | `GIT_PROVIDER_ORIGINS` | Forgejo, Gitea or private Git server addresses you trust, comma-separated |
 | `SMTP_*`               | Email delivery, see [account security](AUTHENTICATION.md)                 |
@@ -41,7 +41,8 @@ Forgejo webhooks also need `PUBLIC_ORIGIN` to be reachable from outside.
 Before you rely on it, set up [a daily backup of Kloud](KLOUD_BACKUP.md) and keep its recovery
 code somewhere else.
 
-Upgrade with `docker compose -f compose.dashboard.yaml pull` followed by `up -d`.
+Kloud installs new releases by itself, and goes back if one does not start. Turn that off
+under **Manage Kloud > Versions and updates**; see [updates](CONNECTOR_UPDATES.md).
 Run only one copy of the API.
 
 `compose.yaml` still builds everything from source for development. It uses a
@@ -81,7 +82,7 @@ server. Set `DEPLOYMENTS_ENABLED`, `RUNTIME_ENABLED`, `DATABASES_ENABLED` or
 
 The connector controls Docker on its server, which is equivalent to root access there.
 Install it only for a dashboard you trust, and keep its `.env` private.
-It updates itself every 15 minutes from the `latest` image; set
+It installs the release that the dashboard runs; set
 `CONNECTOR_AUTO_UPDATE=false` to stop that. More options are in
 [container setup](CONTAINER_IMAGES.md).
 

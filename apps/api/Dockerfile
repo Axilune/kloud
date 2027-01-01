@@ -25,7 +25,7 @@ FROM node:26-bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates postgresql-common \
   && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
   && apt-get install -y --no-install-recommends postgresql-client-17 && rm -rf /var/lib/apt/lists/*
-RUN install -d -o node -g node -m 700 /var/lib/kloud-backups
+RUN install -d -o node -g node -m 700 /var/lib/kloud-backups /var/lib/kloud-requests
 ENV NODE_ENV=production
 ENV PORT=3000
 WORKDIR /app
@@ -34,6 +34,13 @@ COPY --from=production-dependencies --chown=node:node /app/apps/api/node_modules
 COPY --from=production-dependencies --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=production-dependencies --chown=node:node /app/apps/protocol ./apps/protocol
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
+# The updater takes its script and the next Compose file from this image.
+COPY scripts/kloud-update.sh ./scripts/kloud-update.sh
+COPY compose.dashboard.yaml ./compose.dashboard.yaml
+ARG KLOUD_VERSION=
+ARG KLOUD_REVISION=
+ENV KLOUD_BUILD_VERSION=$KLOUD_VERSION
+ENV KLOUD_BUILD_REVISION=$KLOUD_REVISION
 USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

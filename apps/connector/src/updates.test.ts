@@ -55,7 +55,7 @@ test('running build reports version/revision and normalizes missing or invalid r
     runningVersion({ CONNECTOR_REVISION: '<script>' }).revision,
     'unknown',
   )
-  assert.equal(runningVersion({}).version, '0.1.0')
+  assert.equal(runningVersion({}).version, '0.1.0-source')
 })
 
 test('update checks serialize, preserve actual running version, and mask executable failures', async () => {
@@ -134,6 +134,38 @@ test('automatic policy schedules checks and can be disabled without stopping rep
     await new Promise((resolve) => setTimeout(resolve, 25))
     assert.equal(calls, before)
     assert.equal(worker.snapshot().version, release.version)
+  } finally {
+    abort.abort()
+  }
+})
+
+test('servers follow the release of the dashboard, and a refused one is not tried again', async () => {
+  const abort = new AbortController()
+  const calls: string[][] = []
+  const worker = connectorUpdater(
+    abort.signal,
+    { command: '/app/scripts/kloud-update.sh', enabled: true, interval: 60000 },
+    async (_command, _signal, args) => {
+      calls.push(args)
+      return args[0] === 'status' ? '1.3.0 back It did not start.' : ''
+    },
+    { version: '1.2.3', revision: 'a'.repeat(40) },
+  )
+  try {
+    worker.follow('1.2.3')
+    await worker.check()
+    assert.ok(!calls.some(([kind]) => kind === 'start'))
+    worker.follow('1.3.0')
+    await worker.check()
+    assert.deepEqual(
+      calls.find(([kind]) => kind === 'start'),
+      ['start', '1.3.0'],
+    )
+    assert.equal(worker.snapshot().updater.state, 'failed')
+    assert.equal(
+      worker.snapshot().updater.error,
+      'Version 1.3.0: It did not start.',
+    )
   } finally {
     abort.abort()
   }

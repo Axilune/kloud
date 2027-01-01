@@ -6,6 +6,7 @@ import { cloudflareError } from './cloudflare-provider.js'
 import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
+import { updateProblem } from './kloud-updates.js'
 import { failureReason, wasCancelled } from './deploy-steps.js'
 import { demandServer, hasServer } from './permissions.js'
 import { volumesOn } from './usage-limits.js'
@@ -22,6 +23,8 @@ export interface Fix {
     server?: string
     /** The backups of Kloud itself. */
     kloud?: true
+    /** The version of Kloud and its updates. */
+    updates?: true
     /** The page of one deployment. */
     deployment?: string
     view?:
@@ -376,6 +379,17 @@ async function listAttention(user: User): Promise<Attention[]> {
             open: { kloud: true },
           },
         ],
+      })
+    const update = await updateProblem()
+    if (update)
+      list.push({
+        id: 'kloud:update',
+        level: 'warning',
+        title: update.title,
+        detail: update.detail,
+        app: null,
+        since: update.since.toISOString(),
+        fixes: [{ label: 'Look at the update', open: { updates: true } }],
       })
   }
   // Storage of apps is mentioned with the app. This is what is left.

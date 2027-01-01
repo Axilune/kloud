@@ -286,6 +286,7 @@ try {
               updater.configure(
                 message.auto_update && updater.snapshot().updater.configured,
               )
+            updater.follow(message.release)
             sendStatus()
             return
           }

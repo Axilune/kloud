@@ -29,6 +29,7 @@ import { ConnectorUpdateControls } from '../connector-update-controls'
 import { activeTab, Facts, Nothing, Page, Row, RowList, Section } from '../page'
 import { Pm2Page } from '../pm2'
 import { effectiveAddresses, ServerAddressDetails } from '../server-addresses'
+import { useKloudVersion } from '../kloud-version'
 import { useAction } from '../use-action'
 import { ago, appHref, useWorkspace } from '../workspace'
 import { ServerStorage } from './usage'
@@ -93,6 +94,13 @@ export function ServersPage() {
                     address.ipv4 || address.ipv6 || 'Not known',
                   ],
                   ['Apps of this space', String(count)],
+                  !!server.agent_status && [
+                    'Connector',
+                    server.agent_status.version.replace(
+                      /-source$/,
+                      ', built from source',
+                    ),
+                  ],
                   server.stale &&
                     !!server.seen && ['Last seen', ago(server.seen)],
                 ]}
@@ -130,12 +138,14 @@ function ConnectServer({
     made ? `/connectors/${made.id}` : null,
   )
   const connected = !!server?.seen
+  const { now } = useKloudVersion()
   const command =
     made && organization
       ? connectorSetup(
           organization.api_url ?? `${location.origin}/api`,
           made.token,
           location.origin,
+          now?.release ? now.version : undefined,
         )
       : ''
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -274,6 +284,13 @@ export function ServerPage({
                     'Not known',
                 ],
                 ['Last seen', server.seen ? ago(server.seen) : 'Never'],
+                !!server.agent_status && [
+                  'Connector version',
+                  server.agent_status.version.replace(
+                    /-source$/,
+                    ', built from source',
+                  ),
+                ],
                 !!server.seen && [
                   'Link to Kloud',
                   server.capabilities.includes('link-pq')

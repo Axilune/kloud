@@ -4,33 +4,27 @@ The **Publish container images** GitHub Actions workflow builds and pushes these
 images to GitHub Container Registry (GHCR), using the repository's owner in
 lowercase and the Kloud image names:
 
-| Image | Purpose |
-| --- | --- |
-| `ghcr.io/owner/kloud-connector` | Host connector |
-| `ghcr.io/owner/kloud-build-helper` | Isolated deployment helper |
-| `ghcr.io/owner/kloud-api` | API and database migration CLI |
-| `ghcr.io/owner/kloud-website` | Website and API proxy |
+| Image                              | Purpose                        |
+| ---------------------------------- | ------------------------------ |
+| `ghcr.io/owner/kloud-connector`    | Host connector                 |
+| `ghcr.io/owner/kloud-build-helper` | Isolated deployment helper     |
+| `ghcr.io/owner/kloud-api`          | API and database migration CLI |
+| `ghcr.io/owner/kloud-website`      | Website and API proxy          |
 
 For example, repository `Danny/kloud` publishes
-`ghcr.io/danny/kloud-connector:latest`.
+`ghcr.io/danny/kloud-connector:0.1.0`.
 All images support `linux/amd64` and `linux/arm64`.
 
-## Publish automatically
+## Publish a release
 
-Push this repository, including `.github/workflows/publish-images.yml`, to GitHub.
-Enable Actions if disabled. No additional publishing secrets are needed: the
-workflow uses the built-in `GITHUB_TOKEN` with `packages: write` permission.
-Organization policies must allow Actions and package creation.
+On GitHub, open **Actions > Publish images > Run workflow**, enter a version such as
+`0.1.0` and start it. The workflow builds all images with that number, then points `latest`
+at them and creates the release with its notes on GitHub. Running installations find it
+within an hour, so publish only what should reach them. Edit the notes on GitHub any time.
+No additional secrets are needed.
 
-- Pushes to the default branch publish `latest` and `sha-<full-commit-sha>` tags.
-- Version tags such as `v1.2.3` publish `1.2.3`, `1.2`, and the commit tag.
-  Prereleases such as `v1.2.3-rc.1` publish their full version without moving `1.2`.
-- **Actions > Publish container images > Run workflow** publishes the selected
-  ref's commit tag; it also updates `latest` when running on the default branch.
-
-`latest` tracks the default branch. Use a full version, commit tag, or image digest
-when you want to pin a server to a specific build. Published tags and digests appear
-in each build job's summary and on the repository's Packages page.
+A push to the default branch publishes `edge` and `sha-<full-commit-sha>`, which nobody
+receives by themselves.
 
 Packages are initially private. For anonymous pulls, change each package's
 visibility to public in its package settings. For private pulls, give the server's
@@ -61,9 +55,7 @@ API_URL=https://dashboard.example.com/api/
 CONNECTOR_TOKEN=replace-with-your-connector-token
 ```
 
-Run Compose from the folder that holds both files, because automatic updates return to
-it. When you start Compose from elsewhere, set `KLOUD_UPDATE_DIRECTORY` to the output of
-`pwd -P` in that folder. Do not put `~` in `.env`. Restrict access with `chmod 600 .env`. The embedded updater requires anonymously
+Restrict access with `chmod 600 .env`. The embedded updater requires anonymously
 pullable images; host `docker login` credentials are not inherited by the updater.
 Private images need a custom updater with registry credentials; see
 [connector updates](CONNECTOR_UPDATES.md).
@@ -76,27 +68,25 @@ docker compose -f compose.connector.yaml logs -f connector
 ```
 
 For an existing installation, preserve its project name from `docker compose ls`
-by adding `-p YOUR_EXISTING_PROJECT` to each command. The updater automatically
-uses the same project name. Remove old overlay filenames from
-`KLOUD_UPDATE_COMPOSE_FILES`, or remove that setting to use `compose.connector.yaml`.
-Automatic image updates run every 15 minutes by default. Existing saved dashboard
-policies and explicit `CONNECTOR_AUTO_UPDATE=false` settings are preserved.
+by adding `-p YOUR_EXISTING_PROJECT` to each command. The updater uses the same one.
+Every server installs the release that the dashboard runs; see
+[versions and updates](CONNECTOR_UPDATES.md).
 
 ## Capabilities through .env
 
 The same Compose file includes the mounts for every connector capability:
 
-| Capability | Configuration |
-| --- | --- |
-| Docker inventory | `DOCKER_ENABLED=true` (default) |
-| Container operations | `RUNTIME_ENABLED=true` (default) |
-| Builds and deployments | `DEPLOYMENTS_ENABLED=true` (default), writable `DEPLOYMENTS_DIR` |
-| Managed HTTP proxy | `PROXY_ENABLED=true` (default), writable `DEPLOYMENTS_DIR` |
-| PM2 | `PM2_ENABLED=true`, absolute `PM2_HOME`, host daemon's `PM2_UID` / `PM2_GID` |
-| PM2 file logs outside its home | Absolute `PM2_LOGS_DIR` containing those logs |
-| Host SSH terminal | `HOST_TERMINAL_ENABLED=true` and the `HOST_SSH_*` settings |
-| Managed PostgreSQL and backups | `DATABASES_ENABLED=true` (default), writable backup/staging directories |
-| Public TCP/UDP forwarding | `FORWARDING_ENABLED=true`, `CONNECTOR_NETWORK_MODE=host`, approved `FORWARDING_BIND_ADDRESSES` |
+| Capability                     | Configuration                                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- |
+| Docker inventory               | `DOCKER_ENABLED=true` (default)                                                                |
+| Container operations           | `RUNTIME_ENABLED=true` (default)                                                               |
+| Builds and deployments         | `DEPLOYMENTS_ENABLED=true` (default), writable `DEPLOYMENTS_DIR`                               |
+| Managed HTTP proxy             | `PROXY_ENABLED=true` (default), writable `DEPLOYMENTS_DIR`                                     |
+| PM2                            | `PM2_ENABLED=true`, absolute `PM2_HOME`, host daemon's `PM2_UID` / `PM2_GID`                   |
+| PM2 file logs outside its home | Absolute `PM2_LOGS_DIR` containing those logs                                                  |
+| Host SSH terminal              | `HOST_TERMINAL_ENABLED=true` and the `HOST_SSH_*` settings                                     |
+| Managed PostgreSQL and backups | `DATABASES_ENABLED=true` (default), writable backup/staging directories                        |
+| Public TCP/UDP forwarding      | `FORWARDING_ENABLED=true`, `CONNECTOR_NETWORK_MODE=host`, approved `FORWARDING_BIND_ADDRESSES` |
 
 Features without a default stay off until enabled in `.env`. An existing `.env` keeps its own values. Configured PM2 directories
 and SSH keys are mounted read-only. An unset PM2 directory uses an empty named

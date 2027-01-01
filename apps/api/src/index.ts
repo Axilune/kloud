@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server'
 import { app } from './app.js'
 import { attachConnectors } from './connectors.js'
 import { pool } from './db.js'
+import { updateTick } from './kloud-updates.js'
 import { checkSchedule, recoverBackups } from './kloud-backup.js'
 
 await initializeGlobalAccounts()
@@ -33,11 +34,18 @@ const backups = setInterval(() => {
   )
 }, 60000)
 backups.unref()
+const updates = setInterval(() => {
+  void updateTick().catch((error) =>
+    console.error('Update of Kloud failed:', error.message),
+  )
+}, 5000)
+updates.unref()
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     clearInterval(cleanup)
     clearInterval(backups)
+    clearInterval(updates)
     closeConnectors()
     server.close(() => {
       void pool.end()

@@ -7,7 +7,7 @@
 name: ${COMPOSE_PROJECT_NAME:-kloud-dashboard}
 
 x-kloud-api: &kloud-api
-  image: ${KLOUD_IMAGE_PREFIX:-ghcr.io/ashmwtech/kloud-}api:${KLOUD_VERSION:-latest}
+  image: ${KLOUD_IMAGE_PREFIX:-ghcr.io/axilune/kloud-}api:${KLOUD_VERSION:-latest}
   init: true
   labels:
     kloud.internal: 'true'
@@ -16,6 +16,7 @@ x-kloud-api: &kloud-api
     ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
     GIT_PROVIDER_ORIGINS: ${GIT_PROVIDER_ORIGINS:-}
+    KLOUD_RELEASES_URL: ${KLOUD_RELEASES_URL:-}
     SMTP_HOST: ${SMTP_HOST:-}
     SMTP_PORT: ${SMTP_PORT:-587}
     SMTP_FROM: ${SMTP_FROM:-}
@@ -105,6 +106,8 @@ services:
     volumes:
       - secrets:/run/kloud:ro
       - kloud-backups:/var/lib/kloud-backups
+      - update-requests:/var/lib/kloud-requests
+      - update-state:/var/lib/kloud-updates:ro
     healthcheck:
       test:
         - CMD
@@ -120,7 +123,7 @@ services:
         condition: service_completed_successfully
 
   website:
-    image: ${KLOUD_IMAGE_PREFIX:-ghcr.io/ashmwtech/kloud-}website:${KLOUD_VERSION:-latest}
+    image: ${KLOUD_IMAGE_PREFIX:-ghcr.io/axilune/kloud-}website:${KLOUD_VERSION:-latest}
     restart: unless-stopped
     labels:
       kloud.internal: 'true'
@@ -130,6 +133,35 @@ services:
       API_UPSTREAM: api:3000
     ports:
       - ${KLOUD_LISTEN:-8080}:8080
+    depends_on:
+      api:
+        condition: service_healthy
+
+  # Installs new releases of Kloud. It has the Docker socket, so that the API,
+  # which the internet can reach, does not need it. The API can only leave a
+  # release number for it. Nothing can connect to it.
+  updater:
+    image: ${KLOUD_UPDATER_IMAGE:-docker:29-cli}
+    restart: unless-stopped
+    init: true
+    network_mode: none
+    labels:
+      kloud.internal: 'true'
+    environment:
+      KLOUD_UPDATE_PART: dashboard
+      KLOUD_UPDATE_PROJECT: ${COMPOSE_PROJECT_NAME}
+      KLOUD_UPDATER_IMAGE: ${KLOUD_UPDATER_IMAGE:-docker:29-cli}
+      KLOUD_API_IMAGE: ${KLOUD_IMAGE_PREFIX:-ghcr.io/axilune/kloud-}api:${KLOUD_VERSION:-latest}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - update-requests:/var/lib/kloud-requests:ro
+      - update-state:/var/lib/kloud-updates
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        docker run --rm --network none --entrypoint cat "$$KLOUD_API_IMAGE" \
+          /app/scripts/kloud-update.sh >/tmp/kloud-update.sh
+        exec sh /tmp/kloud-update.sh watch
     depends_on:
       api:
         condition: service_healthy
@@ -160,4 +192,6 @@ services:
 volumes:
   postgres-data:
   kloud-backups:
+  update-requests:
+  update-state:
   secrets:

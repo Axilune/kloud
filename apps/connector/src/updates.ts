@@ -1,10 +1,13 @@
 import { execFile } from 'node:child_process'
-import { isAbsolute } from 'node:path'
+import { basename, isAbsolute } from 'node:path'
 import { readFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   connectorUpdateSchema,
   type ConnectorStatus,
 } from '@kloud/protocol/connector'
+import { isNewer, isRelease } from '@kloud/protocol/version'
+import { holdWork, releaseWork } from './activity.js'
 
 export function updateConfig(env: NodeJS.ProcessEnv = process.env) {
   const command = env.CONNECTOR_UPDATE_COMMAND || undefined
@@ -32,27 +35,35 @@ export function runningVersion(env: NodeJS.ProcessEnv = process.env) {
   ).version
   const revision = env.CONNECTOR_REVISION ?? env.GIT_COMMIT ?? 'unknown'
   return {
-    version: (env.CONNECTOR_VERSION || declared).slice(0, 100),
+    // Only an image of a release carries its number.
+    version: (env.CONNECTOR_VERSION || `${declared}-source`)
+      .replace(/^v(?=\d)/, '')
+      .slice(0, 100),
     revision: /^[a-f0-9]{7,64}$/.test(revision) ? revision : 'unknown',
   }
 }
 
-function run(command: string, signal: AbortSignal): Promise<void> {
+function run(
+  command: string,
+  signal: AbortSignal,
+  args: string[],
+): Promise<string> {
   return new Promise((resolve, reject) => {
     // Only a locally configured executable can run. Dashboard operations never
-    // supply command text, arguments, repository URLs, images, or environment.
+    // supply command text, repository URLs, images, or environment. The only
+    // thing they choose is the release number, and the command checks it too.
     execFile(
       command,
-      [],
+      args,
       { signal, timeout: 10 * 60000, maxBuffer: 65536 },
-      (error) => {
+      (error, output) => {
         if (error)
           reject(
             new Error(
               'Update command failed; inspect the connector host update log.',
             ),
           )
-        else resolve()
+        else resolve(output.trim())
       },
     )
   })
@@ -78,6 +89,50 @@ export function connectorUpdater(
     },
   }
   let active: Promise<void> | undefined
+  let target: string | undefined
+  // The script that comes with the connector can say how an update went.
+  const reports =
+    !!config.command && basename(config.command) === 'kloud-update.sh'
+  let refused: string | undefined
+  /** Reads how the last update went, which another container carried out. */
+  async function outcome() {
+    const [version, state, ...text] = (
+      await execute(config.command!, signal, ['status'])
+    ).split(' ')
+    if (state === 'back' || state === 'failed') {
+      // Trying the same one again every few minutes would only cause restarts.
+      refused = version
+      status.updater.state = 'failed'
+      status.updater.error = `Version ${version}: ${text.join(' ')}`.slice(
+        0,
+        200,
+      )
+    }
+    return state
+  }
+  async function update() {
+    const wanted = target
+    if (
+      wanted &&
+      isRelease(release.version) &&
+      !isNewer(wanted, release.version)
+    )
+      return
+    if (!(await holdWork(signal)))
+      throw new Error('The server was busy for too long')
+    try {
+      await execute(config.command!, signal, [
+        'start',
+        ...(wanted ? [wanted] : []),
+      ])
+      // Usually this connector is replaced before the end of it.
+      if (reports)
+        do await delay(2000, undefined, { signal })
+        while ((await outcome()) === 'working')
+    } finally {
+      releaseWork()
+    }
+  }
   async function check() {
     if (!config.command)
       throw new Error('Updates are not configured on the connector host')
@@ -86,8 +141,9 @@ export function connectorUpdater(
     status.updater.state = 'checking'
     status.updater.checked_at = new Date().toISOString()
     status.updater.error = null
-    active = execute(config.command, signal)
+    active = update()
       .then(() => {
+        if (status.updater.state === 'failed') return
         status.updater.state = 'idle'
         status.updater.completed_at = new Date().toISOString()
       })
@@ -101,9 +157,12 @@ export function connectorUpdater(
       })
     await active
   }
-  const timer = setInterval(() => {
-    if (status.updater.enabled) void check().catch(() => {})
-  }, config.interval)
+  const automatic = () => {
+    if (status.updater.enabled && (!target || target !== refused))
+      void check().catch(() => {})
+  }
+  if (reports) void outcome().catch(() => {})
+  const timer = setInterval(automatic, config.interval)
   timer.unref()
   signal.addEventListener('abort', () => clearInterval(timer), { once: true })
   return {
@@ -112,6 +171,16 @@ export function connectorUpdater(
       if (enabled && !config.command)
         throw new Error('Updates are not configured on the connector host')
       status.updater.enabled = enabled
+    },
+    /** The release that the dashboard runs. Servers follow it. */
+    follow(version: unknown) {
+      const next =
+        typeof version === 'string' && isRelease(version) ? version : undefined
+      if (next === target) return
+      target = next
+      if (next)
+        // Not all servers in the same second.
+        setTimeout(automatic, 5000 + Math.random() * 25000).unref()
     },
     execute(raw: unknown) {
       const operation = connectorUpdateSchema.parse(raw)

@@ -41,7 +41,7 @@ Connector management adds `PUT /connectors/:connector/updates` with `{ enabled: 
 | `POST /auth/security/remove`         | Session + grant, `{ method: 'email'                  | 'totp'                                                                                                                                                                        | 'passkey'           | 'all', credentialId? }`                                             | Removes factor(s) and rotates session |
 | `POST /auth/security/recovery-codes` | Session + grant                                      | Replaces recovery codes, returns ten plaintext codes once, rotates session                                                                                                    |
 | `POST /auth/logout`                  | None                                                 | Deletes session and clears authentication cookies                                                                                                                             |
-| `GET /auth/me`                       | Session                                              | `{ id, username, email, admin, capabilities, organization_member? }`                                                                                                                                       |
+| `GET /auth/me`                       | Session                                              | `{ id, username, email, admin, capabilities, organization_member? }`                                                                                                          |
 
 The former mandatory-passkey setup/enrollment endpoints are removed. Deploy API and
 website together. Users without enabled factors receive an eight-hour session after
@@ -82,20 +82,20 @@ unavailable metrics are `null`. The website hides all stale metrics.
 
 Everyone signed in can use these. They only return and change what the person may use. Secrets are never returned.
 
-| Method/path | Input or behavior |
-| --- | --- |
-| `GET /integrations` | `{ can, projects, git, dns }`: connections with their last result, broken ones first |
-| `POST /integrations/git` | `{ kind: 'github', token, name, who }`, `{ kind: 'forgejo' \| 'http', host, username, token, name, who, repository? }` or `{ kind: 'ssh', host, private_key?, name, who }`. It is tested before it is saved, except for `ssh` and for `http` without a repository. `who` is `{ type: 'me' }`, `{ type: 'projects', projects }` or `{ type: 'all' }` |
-| `PUT /integrations/git/{id}` | `{ name?, who? }` |
-| `PUT /integrations/git/{id}/secret` | `{ token }` or `{ private_key }`; returns `{ tested }` |
-| `POST /integrations/git/{id}/test` | `{ repository?, trust? }`; returns `{ works, problem?, message?, host_keys?, old_host_keys? }`. `trust` lists the new SSH host key fingerprints to accept |
-| `DELETE /integrations/git/{id}` | Erases the secret. Apps keep running and cannot deploy from it |
-| `POST /integrations/github-app` | Starts connecting a GitHub App, like the route of a project |
-| `POST /integrations/cloudflare/domains` | `{ token }`; returns the domains that the token opens |
-| `POST /integrations/cloudflare` | `{ name, token, zones, who }`; `who` may also be `{ type: 'own', project }` |
-| `GET /integrations/cloudflare/{id}/domains` | Domains of the saved token, and which are used |
-| `PUT /integrations/cloudflare/{id}` | `{ name?, token?, zones?, who?, enabled? }` |
-| `POST /integrations/cloudflare/{id}/test`, `DELETE /integrations/cloudflare/{id}` | Tests or removes it |
+| Method/path                                                                       | Input or behavior                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /integrations`                                                               | `{ can, projects, git, dns }`: connections with their last result, broken ones first                                                                                                                                                                                                                                                                |
+| `POST /integrations/git`                                                          | `{ kind: 'github', token, name, who }`, `{ kind: 'forgejo' \| 'http', host, username, token, name, who, repository? }` or `{ kind: 'ssh', host, private_key?, name, who }`. It is tested before it is saved, except for `ssh` and for `http` without a repository. `who` is `{ type: 'me' }`, `{ type: 'projects', projects }` or `{ type: 'all' }` |
+| `PUT /integrations/git/{id}`                                                      | `{ name?, who? }`                                                                                                                                                                                                                                                                                                                                   |
+| `PUT /integrations/git/{id}/secret`                                               | `{ token }` or `{ private_key }`; returns `{ tested }`                                                                                                                                                                                                                                                                                              |
+| `POST /integrations/git/{id}/test`                                                | `{ repository?, trust? }`; returns `{ works, problem?, message?, host_keys?, old_host_keys? }`. `trust` lists the new SSH host key fingerprints to accept                                                                                                                                                                                           |
+| `DELETE /integrations/git/{id}`                                                   | Erases the secret. Apps keep running and cannot deploy from it                                                                                                                                                                                                                                                                                      |
+| `POST /integrations/github-app`                                                   | Starts connecting a GitHub App, like the route of a project                                                                                                                                                                                                                                                                                         |
+| `POST /integrations/cloudflare/domains`                                           | `{ token }`; returns the domains that the token opens                                                                                                                                                                                                                                                                                               |
+| `POST /integrations/cloudflare`                                                   | `{ name, token, zones, who }`; `who` may also be `{ type: 'own', project }`                                                                                                                                                                                                                                                                         |
+| `GET /integrations/cloudflare/{id}/domains`                                       | Domains of the saved token, and which are used                                                                                                                                                                                                                                                                                                      |
+| `PUT /integrations/cloudflare/{id}`                                               | `{ name?, token?, zones?, who?, enabled? }`                                                                                                                                                                                                                                                                                                         |
+| `POST /integrations/cloudflare/{id}/test`, `DELETE /integrations/cloudflare/{id}` | Tests or removes it                                                                                                                                                                                                                                                                                                                                 |
 
 `problem` is `refused`, `repository`, `unreachable` or `host_key`.
 
@@ -113,25 +113,25 @@ without access to other projects. The other organization capabilities do not gra
 Migration 4 grants `projects.create` to existing `projects.manage` accounts to
 preserve their creation access; subsequent grants are independent.
 
-| Method/path                                     | Input or behavior                                                                            |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `GET /admin/projects`                           | Lists all projects                                                                           |
-| `POST /admin/projects`                          | `{ slug, name }`                                                                             |
-| `GET /admin/users`                              | Users with disabled/enrolled status and project slugs                                        |
-| `POST /admin/users`                             | `{ email, username?: string, admin?: boolean, capabilities?: string[] }`; returns `{ enrollmentUrl }`        |
-| `PUT /admin/users/{id}`                         | `{ disabled, projects?: string[], admin?: boolean, capabilities?: string[] }`                |
-| `POST /admin/users/{id}/enrollment`             | Legacy only; shared credentials cannot be reset by an organization administrator                      |
-| `GET /admin/connectors`                         | Non-revoked connectors: names, host, discovery status and last-seen time; never tokens       |
-| `POST /admin/connectors`                        | `{ name }`; returns `{ id, token }` once                                                     |
-| `PUT /admin/connectors/{id}`                    | `{ discovery, revoked }`; revocation is permanent                                            |
-| `GET /admin/containers`                         | Assigned inventory plus unassigned inventory from discovery-enabled connectors               |
-| `PUT /admin/containers/{connector}/{container}` | `{ project, application }` to assign; JSON `null` to unassign                                |
-| `GET /admin/containers/projects`                | Project slug/name choices for inventory assignment (`inventory.manage`)                      |
-| `GET /admin/git-connections`                    | Connections across projects, with ownership, availability, and status; excludes credentials (`git.manage`) |
-| `GET /admin/git-connections/projects`           | Project choices for preparing Git connections (`git.manage`) |
+| Method/path                                     | Input or behavior                                                                                                                             |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /admin/projects`                           | Lists all projects                                                                                                                            |
+| `POST /admin/projects`                          | `{ slug, name }`                                                                                                                              |
+| `GET /admin/users`                              | Users with disabled/enrolled status and project slugs                                                                                         |
+| `POST /admin/users`                             | `{ email, username?: string, admin?: boolean, capabilities?: string[] }`; returns `{ enrollmentUrl }`                                         |
+| `PUT /admin/users/{id}`                         | `{ disabled, projects?: string[], admin?: boolean, capabilities?: string[] }`                                                                 |
+| `POST /admin/users/{id}/enrollment`             | Legacy only; shared credentials cannot be reset by an organization administrator                                                              |
+| `GET /admin/connectors`                         | Non-revoked connectors: names, host, discovery status and last-seen time; never tokens                                                        |
+| `POST /admin/connectors`                        | `{ name }`; returns `{ id, token }` once                                                                                                      |
+| `PUT /admin/connectors/{id}`                    | `{ discovery, revoked }`; revocation is permanent                                                                                             |
+| `GET /admin/containers`                         | Assigned inventory plus unassigned inventory from discovery-enabled connectors                                                                |
+| `PUT /admin/containers/{connector}/{container}` | `{ project, application }` to assign; JSON `null` to unassign                                                                                 |
+| `GET /admin/containers/projects`                | Project slug/name choices for inventory assignment (`inventory.manage`)                                                                       |
+| `GET /admin/git-connections`                    | Connections across projects, with ownership, availability, and status; excludes credentials (`git.manage`)                                    |
+| `GET /admin/git-connections/projects`           | Project choices for preparing Git connections (`git.manage`)                                                                                  |
 | `PUT /admin/git-connections/{id}`               | `{ name?, project_access?, revoked?: true }`; shared connections alone support project availability (`git.manage`); returns `{ saved: true }` |
-| `PUT /admin/projects/{project}`                 | `{ name }`; changes display name, retaining the slug                                         |
-| `DELETE /admin/projects/{project}`              | Deletes project records, memberships, assignments and grants; Docker containers keep running |
+| `PUT /admin/projects/{project}`                 | `{ name }`; changes display name, retaining the slug                                                                                          |
+| `DELETE /admin/projects/{project}`              | Deletes project records, memberships, assignments and grants; Docker containers keep running                                                  |
 
 Successful mutations return `{ ok: true }` unless stated otherwise. Create routes
 return 201. Container assignment requires discovery enabled and cannot override a
@@ -356,3 +356,15 @@ use zero for unlimited; nonzero memory must be at least 6 MiB. Restart policy is
 environment, Docker socket, or arbitrary host configuration. They may be replaced
 by saved deployment configuration on the next deployment. Docker can reject
 limits incompatible with the host or the existing memory/swap configuration.
+
+## Versions and updates
+
+| Request                       | Meaning                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------- |
+| `GET /kloud-version`          | What the dashboard runs, and the newer release for a Kloud admin            |
+| `GET /kloud-updates`          | Newer releases with their notes, the update that runs, and the ones before  |
+| `PUT /kloud-updates`          | `{ "automatic": true }`                                                     |
+| `POST /kloud-updates/check`   | Looks for releases now                                                      |
+| `POST /kloud-updates/install` | `{ "version": "0.2.0" }`, only a listed release that is newer than this one |
+
+All but the first need an administrator of the whole installation.

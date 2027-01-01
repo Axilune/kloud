@@ -1,4 +1,5 @@
 import { migrateDeployMessages } from './deploy-history.js'
+import { migrateKloudUpdates } from './kloud-updates.js'
 import { migrateIntegrations } from './connection-health.js'
 import {
   migrateClickhouseSettings,
@@ -372,9 +373,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateDatabaseVersions(db)
   await migrateDeployMessages(db)
   await migrateIntegrations(db)
+  await migrateKloudUpdates(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 58
+export const latestMigration = 59
 export async function migrate() {
   await transaction(migrateDatabase)
 }

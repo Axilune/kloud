@@ -36,6 +36,8 @@ import { databaseFiles, partBytes } from './database-files.js'
 import { moves } from './moves.js'
 import { metrics } from './metrics.js'
 import { kloudBackup } from './kloud-backup.js'
+import { kloudUpdates } from './kloud-updates.js'
+import { running } from './version.js'
 import { sites } from './sites.js'
 import { connectorWorkspace } from './connector-workspace.js'
 import { serverMoves } from './server-moves.js'
@@ -149,6 +151,7 @@ app.route('/', clickhouse)
 app.route('/', databasePublic)
 app.route('/', databaseFiles)
 app.route('/', kloudBackup)
+app.route('/', kloudUpdates)
 app.route('/', metrics)
 app.route('/', moves)
 app.route('/', serverMoves)
@@ -185,5 +188,5 @@ app.openAPIRegistry.registerComponent('securitySchemes', 'session', {
 registerContracts(app.openAPIRegistry)
 app.doc('/openapi.json', {
   openapi: '3.0.0',
-  info: { title: 'Kloud API', version: '0.1.0' },
+  info: { title: 'Kloud API', version: running.version },
 })

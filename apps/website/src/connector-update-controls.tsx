@@ -37,10 +37,10 @@ export function ConnectorUpdateControls({
       )
       setMessage(
         action === 'check'
-          ? 'Update check requested. The connector may briefly disconnect while restarting.'
+          ? 'Looking for an update. The server is offline for a moment while it restarts.'
           : result.pending
-            ? 'Update policy saved; it will apply when the connector reconnects.'
-            : 'Update policy saved.',
+            ? 'Saved. It applies when the server is connected again.'
+            : 'Saved.',
       )
       onSaved()
     } catch (error) {
@@ -60,7 +60,10 @@ export function ConnectorUpdateControls({
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
           <dt className="text-sm text-muted-foreground">Running version</dt>
-          <dd>{status?.version ?? 'Not reported by this connector'}</dd>
+          <dd>
+            {status?.version.replace(/-source$/, ', built from source') ??
+              'Not reported by this connector'}
+          </dd>
         </div>
         <div>
           <dt className="text-sm text-muted-foreground">Commit</dt>
@@ -94,10 +97,10 @@ export function ConnectorUpdateControls({
               }
             />
             <FieldContent>
-              <FieldLabel>Automatic connector updates</FieldLabel>
+              <FieldLabel>Update by itself</FieldLabel>
               <FieldDescription>
-                Uses the trusted updater configured on this server. Running
-                version and commit change after a successful restart.
+                It installs the release that the dashboard runs, once its jobs
+                are finished. If that does not start, it goes back to this one.
               </FieldDescription>
             </FieldContent>
           </Field>
@@ -116,8 +119,7 @@ export function ConnectorUpdateControls({
         </>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Automatic updates require a trusted updater configured on the
-          connector host. See the connector update guide.
+          This connector has no updater, so it has to be updated on the server.
         </p>
       )}
       <ErrorMessage message={error || updater?.error || ''} />
