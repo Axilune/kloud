@@ -187,13 +187,15 @@ export const removeCertificate = (db: Database, hostname: string) =>
 
 /**
  * Whoever adds a hostname later must not get the certificate of the person who
- * had it before.
+ * had it before. The same goes for a login in front of it.
  */
-export const sweepCertificates = (db: Database) =>
-  db.query(
-    `DELETE FROM domain_certificates c WHERE NOT EXISTS(SELECT 1 FROM service_domains WHERE config->>'hostname'=c.hostname AND cloudflare_tunnel IS NULL)
+export const sweepCertificates = async (db: Database) => {
+  for (const table of ['domain_certificates', 'domain_gates'])
+    await db.query(
+      `DELETE FROM ${table} c WHERE NOT EXISTS(SELECT 1 FROM service_domains WHERE config->>'hostname'=c.hostname AND cloudflare_tunnel IS NULL)
      AND NOT EXISTS(SELECT 1 FROM tunnels WHERE entry->>'hostname'=c.hostname AND entry->>'kind'='domain')`,
-  )
+    )
+}
 
 /** Only names: a server asks for a key once, when it does not have it yet. */
 export async function uploadedCertificates(db: Database, hostnames: string[]) {

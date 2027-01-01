@@ -24,6 +24,7 @@ import {
   FieldSet,
 } from './components/ui/field'
 import { Form } from './components/ui/form'
+import { describeGate, GateDialog, type GateInfo } from './gate-dialog'
 import { DnsDialog, dnsMoved, type DnsStatus } from './domain-dns'
 import { Nothing, Row, RowList, Section } from './page'
 import { effectiveAddresses } from './server-addresses'
@@ -37,6 +38,8 @@ interface Route {
   certificate_state: 'ready' | 'pending' | 'error'
   certificate: CertificateDetails | null
   uploaded: UploadedCertificate | null
+  /** The login in front of it. */
+  gate?: GateInfo | null
   /** It shares a certificate with other names, which hides this one. */
   wildcard?: {
     name: string
@@ -99,7 +102,7 @@ export function ServiceDomains({
   )
   const [open, setOpen] = useState<{
     id: string
-    kind: 'dns' | 'certificate'
+    kind: 'dns' | 'certificate' | 'gate'
   }>()
   const [hostname, setHostname] = useState(''),
     [through, setThrough] = useState('server'),
@@ -209,6 +212,9 @@ export function ServiceDomains({
                           ) ||
                           "Kloud gets a free certificate from Let's Encrypt."
                         : 'Without HTTPS.'}
+                    {route.gate && (
+                      <span className="block">{describeGate(route.gate)}</span>
+                    )}
                     {route.target_connector && (
                       <span className="block">
                         Visitors arrive at {server?.name}, which passes them to{' '}
@@ -286,6 +292,13 @@ export function ServiceDomains({
                     DNS has changed
                   </Button>
                 )}
+                {own && config.https && (
+                  <Button
+                    onClick={() => setOpen({ id: route.id, kind: 'gate' })}
+                  >
+                    Login
+                  </Button>
+                )}
                 {own && config.https && !route.wildcard && (
                   <Button
                     onClick={() =>
@@ -341,6 +354,15 @@ export function ServiceDomains({
           path={`${path}/${shown.id}`}
           hostname={shown.config.hostname}
           uploaded={shown.uploaded}
+          onClose={() => setOpen(undefined)}
+          onSaved={changed}
+        />
+      )}
+      {shown && open?.kind === 'gate' && (
+        <GateDialog
+          path={`${path}/${shown.id}`}
+          hostname={shown.config.hostname}
+          gate={shown.gate}
           onClose={() => setOpen(undefined)}
           onSaved={changed}
         />

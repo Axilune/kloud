@@ -1,3 +1,4 @@
+import { gateColumn } from './gates.js'
 import {
   createHash,
   generateKeyPairSync,
@@ -366,7 +367,7 @@ mesh.get('/mesh', async (c) => {
           (t.cloudflare_tunnel IS NOT NULL OR (n.reported>now()-interval '30 seconds' AND e.reported>now()-interval '30 seconds')) IS TRUE AS reporting,
           CASE WHEN t.cloudflare_tunnel IS NOT NULL THEN ${cloudflareOpen('t', 'f')} WHEN t.entry->>'kind'='port' THEN e.status->'ports'->>(t.id::text)='' ELSE p.applied=p.desired END IS TRUE AS open,
           p.certificates->>(t.entry->>'hostname') AS certificate,p.certificate_details->(t.entry->>'hostname') AS certificate_details,
-          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=t.entry->>'hostname') AS uploaded
+          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=t.entry->>'hostname') AS uploaded,${gateColumn("t.entry->>'hostname'")}
          FROM tunnels t LEFT JOIN mesh_nodes n ON n.connector_id=t.connector_id LEFT JOIN mesh_nodes e ON e.connector_id=t.entry_connector
          LEFT JOIN cloudflare_status f ON f.connector_id=t.connector_id
          LEFT JOIN proxy_status p ON p.connector_id=t.entry_connector ORDER BY t.name,t.id`,

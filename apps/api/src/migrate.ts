@@ -1,4 +1,5 @@
 import { migrateDeployMessages } from './deploy-history.js'
+import { migrateGates } from './gates.js'
 import { migrateWildcards } from './wildcards.js'
 import { migrateServerAdmins } from './server-admins.js'
 import { migrateStorage } from './storage.js'
@@ -380,9 +381,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateStorage(db)
   await migrateServerAdmins(db)
   await migrateWildcards(db)
+  await migrateGates(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 62
+export const latestMigration = 63
 export async function migrate() {
   await transaction(migrateDatabase)
 }

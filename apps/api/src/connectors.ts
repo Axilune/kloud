@@ -234,6 +234,7 @@ export function attachConnectors(server: Server) {
                     'ended-v1',
                     'volumes-v1',
                     'wildcards-v1',
+                    'gate-v1',
                     'clickhouse-settings-v1',
                     'database-versions-v1',
                   ]

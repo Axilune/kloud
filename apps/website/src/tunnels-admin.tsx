@@ -1,3 +1,4 @@
+import type { GateInfo } from './gate-dialog'
 import type {
   CertificateDetails,
   UploadedCertificate,
@@ -29,6 +30,7 @@ export interface TunnelRow extends Tunnel {
   certificate: 'ready' | 'pending' | 'error' | null
   certificate_details: CertificateDetails | null
   uploaded: UploadedCertificate | null
+  gate: GateInfo | null
 }
 export interface MeshContainer {
   connector_id: string

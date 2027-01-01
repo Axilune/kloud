@@ -1,4 +1,5 @@
 import { CertificateDialog, describeCertificate } from '../certificate-dialog'
+import { describeGate, GateDialog } from '../gate-dialog'
 import { SearchSelect } from '../components/ui/search-select'
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
@@ -125,6 +126,8 @@ export function PublicAccessPage({
   const discovery = useAction(() => setShowing(''))
   const [certificate, setCertificate] = useState('')
   const secured = tunnels.find((item) => item.id === certificate)
+  const [login, setLogin] = useState('')
+  const gated = tunnels.find((item) => item.id === login)
   return (
     <Page
       title="Public access"
@@ -148,6 +151,15 @@ export function PublicAccessPage({
           hostname={secured.entry.hostname}
           uploaded={secured.uploaded}
           onClose={() => setCertificate('')}
+          onSaved={mesh.refresh}
+        />
+      )}
+      {gated?.entry.kind === 'domain' && (
+        <GateDialog
+          path={`/tunnels/${gated.id}`}
+          hostname={gated.entry.hostname}
+          gate={gated.gate}
+          onClose={() => setLogin('')}
           onSaved={mesh.refresh}
         />
       )}
@@ -237,6 +249,11 @@ export function PublicAccessPage({
                                   )}
                                 </span>
                               )}
+                              {tunnel.gate && (
+                                <span className="block">
+                                  {describeGate(tunnel.gate)}
+                                </span>
+                              )}
                             </>
                           }
                         >
@@ -257,9 +274,14 @@ export function PublicAccessPage({
                             }
                           />
                           {entry.kind === 'domain' && entry.https && (
-                            <Button onClick={() => setCertificate(tunnel.id)}>
-                              Certificate
-                            </Button>
+                            <>
+                              <Button onClick={() => setLogin(tunnel.id)}>
+                                Login
+                              </Button>
+                              <Button onClick={() => setCertificate(tunnel.id)}>
+                                Certificate
+                              </Button>
+                            </>
                           )}
                           <Button
                             variant="destructive"

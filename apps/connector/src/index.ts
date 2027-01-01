@@ -250,7 +250,14 @@ try {
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),
               ...(proxyEnabled && newCapabilities
-                ? ['certificates-v1', 'wildcards-v1']
+                ? [
+                    'certificates-v1',
+                    'wildcards-v1',
+                    // Runs from the image of the connector.
+                    ...(process.env.MESH_IMAGE || existsSync('/.dockerenv')
+                      ? ['gate-v1']
+                      : []),
+                  ]
                 : []),
               ...(meshEnabled && newCapabilities
                 ? ['mesh-v1', 'mesh-pq-v1']

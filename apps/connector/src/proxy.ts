@@ -14,6 +14,16 @@ import type { ConnectorConfig } from './config.js'
 import { engine, dockerHost, runCommand } from './deployment-process.js'
 import { platformPost } from './platform.js'
 import { nextRound, routeNetwork } from './handover.js'
+import {
+  gateCookie,
+  gateName,
+  gatePath,
+  gatePort,
+  gateSchema,
+  type Gate,
+  type GateMode,
+} from '@kloud/protocol/gate'
+import { runGate } from './gate.js'
 
 export function renderNginx(
   routes: {
@@ -21,6 +31,8 @@ export function renderNginx(
     address: string
     certificate?: CertificateFile | boolean
     external?: boolean
+    /** Where logins for this domain are checked. */
+    gate?: { address: string; mode: GateMode; open: string[] }
   }[],
   revision: string,
 ) {
@@ -44,12 +56,39 @@ export function renderNginx(
   const servers = [...hosts]
     .map(([hostname, targets]) => {
       const tls = targets.every((t) => t.certificate)
-      const locations = targets
-        .map(
-          ({ config, address, external }) =>
-            `location ${config.path} { proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s;${external ? ' proxy_send_timeout 3600s; proxy_buffering off; proxy_request_buffering off; client_max_body_size 0;' : ''} }`,
-        )
-        .join('\n')
+      // All paths of a domain share one login, so no target is left open.
+      const gate = targets.find((target) => target.gate)?.gate
+      if (gate && !/^(?:\d{1,3}\.){3}\d{1,3}$/.test(gate.address))
+        throw new Error('The login must have an IPv4 address')
+      // The app decides how large an upload may be, not the proxy.
+      const pass = (
+        { config, address, external }: (typeof targets)[number],
+        match: string,
+        open = false,
+      ) =>
+        `location ${match} { ${!gate ? '' : open ? `${plainPath} proxy_set_header Cookie $kloud_cookie; ` : `auth_request ${gatePath}/check; proxy_set_header Cookie $kloud_cookie; ${gate.mode === 'form' ? 'error_page 401 = @kloud_login;' : 'proxy_set_header Authorization "";'} `}proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s; client_max_body_size 0;${external ? ' proxy_send_timeout 3600s; proxy_buffering off; proxy_request_buffering off;' : ''} }`
+      const isOpen = (path: string) =>
+        !!gate?.open.some((item) => path.startsWith(`${item}/`))
+      const locations = [
+        ...targets.map((target) =>
+          pass(target, target.config.path, isOpen(target.config.path)),
+        ),
+        ...(gate?.open ?? []).flatMap((path) => {
+          // The app that would answer there anyway.
+          const target = targets
+            .filter((item) => path.startsWith(item.config.path))
+            .sort((a, b) => b.config.path.length - a.config.path.length)[0]
+          return target
+            ? [
+                pass(target, `= ${path}`, true),
+                ...(targets.some((item) => item.config.path === `${path}/`)
+                  ? []
+                  : [pass(target, `${path}/`, true)]),
+              ]
+            : []
+        }),
+        ...(gate ? gateLocations(hostname, gate) : []),
+      ].join('\n')
       const first = targets[0]!.certificate
       const folder =
         typeof first === 'object' && first.source === 'uploaded'
@@ -58,15 +97,43 @@ export function renderNginx(
             ? `/etc/kloud/moved/${hostname}`
             : `/etc/letsencrypt/live/${hostname}`
       const http =
-        tls && targets.every((t) => t.config.redirect)
-          ? 'location / { return 308 https://$host$request_uri; }'
-          : locations
+        gate && !tls
+          ? // Without HTTPS the login would be readable, so nothing is open yet.
+            `location / { default_type text/plain; return 503 'This site is waiting for its certificate.'; }`
+          : tls && (gate || targets.every((t) => t.config.redirect))
+            ? 'location / { return 308 https://$host$request_uri; }'
+            : locations
       return `server { listen 80; server_name ${hostname}; ${challenge} ${http} }\n${tls ? `server { listen 443 ssl; server_name ${hostname}; ssl_certificate ${folder}/fullchain.pem; ssl_certificate_key ${folder}/privkey.pem; ${locations} }` : ''}`
     })
     .join('\n')
   // Without `ssl_ecdh_curve`, NGINX offers what OpenSSL prefers. From 3.5 on
   // that is X25519MLKEM768 first, and X25519 for browsers without it.
-  return `worker_processes auto;\nerror_log /dev/stderr warn;\npid /var/run/nginx.pid;\nevents { worker_connections 4096; }\nhttp { access_log /dev/stdout; map $http_upgrade $connection_upgrade { default upgrade; '' close; } server_names_hash_bucket_size 512; server { listen 8081; location = /revision { return 200 '${revision}'; } } server { listen 80 default_server; server_name _; ${challenge} location / { return 404; } } ${unknown} ${servers} }\n`
+  return `worker_processes auto;\nerror_log /dev/stderr warn;\npid /var/run/nginx.pid;\nevents { worker_connections 4096; }\nhttp { access_log /dev/stdout; map $http_upgrade $connection_upgrade { default upgrade; '' close; } ${cookieMap} server_names_hash_bucket_size 512; server { listen 8081; location = /revision { return 200 '${revision}'; } } server { listen 80 default_server; server_name _; ${challenge} location / { return 404; } } ${unknown} ${servers} }\n`
+}
+
+// Unusual spellings could name another path for the app than for NGINX.
+const plainPath =
+  'if ($request_uri ~* "^[^?]*(?:\\.\\.|//|;|%2e|%2f|%5c|%25|%3b|%00)") { return 403; }'
+/** What the app gets, without the cookie of the login. */
+const cookieMap = `map $http_cookie $kloud_cookie { default $http_cookie; "~^${gateCookie}=[^;]*(?:;\\s*(?<kloud_rest>.*))?$" $kloud_rest; "~^(?<kloud_before>.*?);\\s*${gateCookie}=[^;]*(?<kloud_after>.*)$" $kloud_before$kloud_after; }`
+function gateLocations(
+  hostname: string,
+  gate: { address: string; mode: GateMode },
+) {
+  // Every one of these headers is set each time, so visitors cannot send them.
+  const ask = (kind: string, uri = '""') =>
+    `proxy_pass http://${gate.address}:${gatePort}; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_set_header Upgrade ""; proxy_set_header Host ${hostname}; proxy_set_header X-Gate-Ask "${kind}"; proxy_set_header X-Gate-Host ${hostname}; proxy_set_header X-Gate-Ip $remote_addr; proxy_set_header X-Gate-Uri ${uri}; proxy_set_header X-Gate-Method $request_method;`
+  const noBody =
+    'client_max_body_size 0; proxy_method GET; proxy_pass_request_body off; proxy_set_header Content-Length "";'
+  return [
+    `location = ${gatePath}/check { internal; ${noBody} ${ask('check')} }`,
+    ...(gate.mode === 'form'
+      ? [
+          `location ^~ ${gatePath}/ { client_max_body_size 8k; ${ask('page')} }`,
+          `location @kloud_login { ${noBody} ${ask('page', '$request_uri')} }`,
+        ]
+      : []),
+  ]
 }
 
 class RouteError extends Error {}
@@ -272,7 +339,8 @@ export async function proxyWorker(
     }
   }
   // An API from before this feature refuses the extra field.
-  let partial = false,
+  let gated = true,
+    partial = false,
     detailed = false,
     skipped: string[] = []
   while (!signal.aborted) {
@@ -296,6 +364,7 @@ export async function proxyWorker(
         address: string
         certificate?: CertificateFile
         external?: boolean
+        gate?: { address: string; mode: GateMode; open: string[] }
       }[] = []
       detailed = Array.isArray(state.uploaded)
       let broken = new Map<string, string>()
@@ -318,9 +387,25 @@ export async function proxyWorker(
       const networks = new Set<string>()
       partial = state.partial === true
       const left: string[] = []
+      const gates = new Map<string, Gate>()
+      for (const route of state.routes)
+        if (route.gate)
+          gates.set(route.config.hostname, gateSchema.parse(route.gate))
+      let gateAddress: string | undefined, gateProblem: string | undefined
+      if (gates.size || gated)
+        try {
+          gateAddress = await runGate(config, signal, gates)
+          gated = gates.size > 0
+        } catch (error) {
+          gateProblem = (error as Error).message
+        }
       for (const route of state.routes) {
         try {
           const domain = domainSchema.parse(route.config)
+          const gate = gates.get(domain.hostname)
+          // Without its login, a domain stays closed.
+          if (gate && !gateAddress)
+            throw new RouteError(gateProblem ?? 'The login did not start')
           // The container runs on another server. Its private network container
           // checks ownership there; this one only hands over the traffic.
           const remote = typeof route.mesh_port === 'number'
@@ -347,6 +432,7 @@ export async function proxyWorker(
               'Route network is not attached to its container',
             )
           networks.add(network)
+          if (gate) networks.add(gateName)
           let certificate: CertificateFile | undefined
           if (domain.https)
             for (const [source, folder, moved] of [
@@ -374,6 +460,15 @@ export async function proxyWorker(
             address,
             certificate,
             ...(route.external ? { external: true } : {}),
+            ...(gate
+              ? {
+                  gate: {
+                    address: gateAddress!,
+                    mode: gate.mode,
+                    open: gate.open,
+                  },
+                }
+              : {}),
           })
         } catch (error) {
           // One broken app must not hold up the domains of everyone else.

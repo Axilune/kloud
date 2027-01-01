@@ -1,4 +1,6 @@
 /** Public domains and ports for services that Kloud did not deploy. */
+import { gateBody } from '@kloud/protocol/gate'
+import { removeGate, saveGate, withGates } from './gates.js'
 import { demandWildcardServer } from './wildcards.js'
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
@@ -92,13 +94,13 @@ export async function proxyRoutes(db: Database, connector: string) {
       redirect: true,
     },
   }))
-  return [...services, ...external] as {
+  return withGates(db, connector, [...services, ...external] as {
     project: string
     service: string
     config: any
     mesh_port?: number
     external?: boolean
-  }[]
+  }[])
 }
 
 export const tunnels = new Hono<Env>()
@@ -233,6 +235,23 @@ tunnels.delete('/tunnels/:id/certificate', async (c) => {
     demandServer(actor, 'connectors.manage')
     const row = await domainTunnel(db, c.req.param('id'))
     await removeCertificate(db, row.entry.hostname)
+  })
+  return c.json({ removed: true })
+})
+tunnels.put('/tunnels/:id/gate', async (c) => {
+  const body = gateBody.parse(await c.req.json())
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    demandServer(actor, 'connectors.manage')
+    const row = await domainTunnel(db, c.req.param('id'))
+    await saveGate(db, actor.id, row.entry_connector, row.entry.hostname, body)
+  })
+  return c.json({ saved: true })
+})
+tunnels.delete('/tunnels/:id/gate', async (c) => {
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    demandServer(actor, 'connectors.manage')
+    const row = await domainTunnel(db, c.req.param('id'))
+    await removeGate(db, row.entry.hostname)
   })
   return c.json({ removed: true })
 })

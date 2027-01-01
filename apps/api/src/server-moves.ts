@@ -3,6 +3,7 @@
  * are copied while it runs. It only stops for what changed since, and starts
  * again where it was when anything goes wrong before visitors are switched.
  */
+import { demandGateKept } from './gates.js'
 import { demandWildcardServer } from './wildcards.js'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -939,6 +940,7 @@ async function arrive(
       })
     await demandServerAllowed(db, project, route.target_connector)
     await demandWildcardServer(db, route.hostname, route.target_connector)
+    await demandGateKept(db, route.hostname, route.target_connector)
     const unfinished = await db.query(
       "SELECT 1 FROM domain_paths p JOIN service_domains d ON d.id=p.domain WHERE d.config->>'hostname'=$1 AND p.kind='entry'",
       [route.hostname],

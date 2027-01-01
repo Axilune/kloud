@@ -16,6 +16,10 @@
       "types": "./platform.d.ts",
       "default": "./platform.js"
     },
+    "./gate": {
+      "types": "./gate.d.ts",
+      "default": "./gate.js"
+    },
     "./dns": {
       "types": "./dns.d.ts",
       "default": "./dns.js"

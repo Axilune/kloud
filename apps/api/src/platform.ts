@@ -45,6 +45,8 @@ import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
 import { proxyRoutes } from './tunnels.js'
+import { gateBody } from '@kloud/protocol/gate'
+import { gateColumn, removeGate, saveGate } from './gates.js'
 import {
   demandWildcardServer,
   wildcardCertificateFor,
@@ -999,7 +1001,7 @@ platform.get(`${base}/domains`, async (c) => {
         `SELECT d.*,s.desired,s.applied,s.error AS proxy_error,
           -- The server also knows the names of other people, so only this one.
           COALESCE(s.certificates->>(d.config->>'hostname'),'pending') AS certificate_state,s.certificate_details->(d.config->>'hostname') AS certificate,
-          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,
+          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,${gateColumn("d.config->>'hostname'")},
           (SELECT json_build_object('name',w.name,'expires',w.expires,'issuer',w.issuer,'uploaded',w.uploaded,'error',w.error) FROM wildcard_domains w
             WHERE w.connector_id=d.connector_id AND d.cloudflare_tunnel IS NULL AND w.name=substr(d.config->>'hostname',strpos(d.config->>'hostname','.')+1)) AS wildcard,
           (SELECT h.name FROM domain_paths p JOIN connectors h ON h.id=p.connector_id WHERE p.domain=d.id AND p.kind='entry') AS former_entry,
@@ -1272,7 +1274,7 @@ async function ownRoute(db: PoolClient, actor: User, c: Context<Env>) {
   if (route.cloudflare_tunnel || !route.config.https)
     throw new HTTPException(409, {
       message: route.cloudflare_tunnel
-        ? 'Cloudflare provides the certificate of this domain'
+        ? 'Visitors of this domain arrive at Cloudflare, which also provides its certificate'
         : 'Turn on HTTPS for this domain first',
     })
   return route as { connector_id: string; config: { hostname: string } }
@@ -1296,6 +1298,28 @@ platform.delete(`${base}/domains/:id/certificate`, async (c) => {
   await permissionTransaction(c.get('user'), async (db, actor) => {
     const route = await ownRoute(db, actor, c)
     await removeCertificate(db, route.config.hostname)
+  })
+  return c.json({ removed: true })
+})
+
+platform.put(`${base}/domains/:id/gate`, async (c) => {
+  const body = gateBody.parse(await c.req.json())
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    const route = await ownRoute(db, actor, c)
+    await saveGate(
+      db,
+      actor.id,
+      route.connector_id,
+      route.config.hostname,
+      body,
+    )
+  })
+  return c.json({ saved: true })
+})
+platform.delete(`${base}/domains/:id/gate`, async (c) => {
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    const route = await ownRoute(db, actor, c)
+    await removeGate(db, route.config.hostname)
   })
   return c.json({ removed: true })
 })

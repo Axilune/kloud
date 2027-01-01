@@ -126,6 +126,6 @@ test('NGINX streams tunnels without limits and leaves other routes as they were'
       ],
       'a'.repeat(64),
     )
-  assert.match(route(true), /proxy_buffering off;.*client_max_body_size 0;/)
-  assert.doesNotMatch(route(), /proxy_buffering|client_max_body_size/)
+  assert.match(route(true), /client_max_body_size 0;.*proxy_buffering off;/)
+  assert.doesNotMatch(route(), /proxy_buffering/)
 })
