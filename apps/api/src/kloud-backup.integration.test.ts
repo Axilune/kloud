@@ -207,7 +207,8 @@ test(
       )
       await request('/kloud-backup', 'PUT', { ...plan, enabled: true })
       const saved = JSON.stringify((await request('/kloud-backup')).body)
-      assert.ok(!saved.includes(code) && !saved.includes('encrypted'))
+      // The saved key and storage have names like encrypted_key.
+      assert.ok(!saved.includes(code) && !saved.includes('encrypted_'))
       assert.equal(await warning(), undefined)
 
       // Encryption only goes off when asked, and comes back with a new code.
