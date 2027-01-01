@@ -655,6 +655,10 @@ test('the name of an app opens a list to hop to another one', async ({
   await search.press('Enter')
   await expect(page).toHaveURL(/applications\/worker\?tab=logs$/)
   await expect(name).toHaveText('Worker')
+  // One line, with the arrows right behind the name.
+  const box = (await name.boundingBox())!
+  expect(box.height).toBeLessThan(45)
+  expect(box.width).toBeLessThan(150)
 })
 
 test('a database is updated only after a question', async ({ page }) => {

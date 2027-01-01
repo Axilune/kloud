@@ -1,3 +1,4 @@
+import { ProjectSwitcher } from '../app-switcher'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Plus, Tag } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -75,6 +76,9 @@ export function ProjectPage({
   return (
     <Page
       title={project?.name ?? slug}
+      switcher={
+        <ProjectSwitcher project={slug} title={project?.name ?? slug} />
+      }
       crumbs={[{ label: 'Apps', to: '/apps' }]}
       actions={add}
       tabs={tabs}

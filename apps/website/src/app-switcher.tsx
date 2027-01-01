@@ -1,6 +1,13 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ChevronsUpDown } from 'lucide-react'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { Check, ChevronsUpDown } from 'lucide-react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import { StateIcon } from './components/state-mark'
 import {
   Command,
@@ -20,6 +27,155 @@ import {
 import { matches } from './components/ui/search-select'
 import { appHref, useWorkspace, type AppRow } from './workspace'
 
+interface Entry {
+  key: string
+  name: string
+  hint?: string
+  icon?: ReactNode
+  to: string
+  search?: object
+  here: boolean
+}
+interface Group {
+  name?: string
+  entries: Entry[]
+}
+
+/** True once something in a form of this page was typed and not saved. */
+function useTyped(page: string) {
+  const typed = useRef(false)
+  useEffect(() => {
+    typed.current = false
+    const change = (event: Event) => {
+      if ((event.target as Element).closest?.('main form')) typed.current = true
+    }
+    const sent = () => {
+      typed.current = false
+    }
+    document.addEventListener('input', change)
+    document.addEventListener('submit', sent, true)
+    return () => {
+      document.removeEventListener('input', change)
+      document.removeEventListener('submit', sent, true)
+    }
+  }, [page])
+  return typed
+}
+
+/** A searchable list of links that opens from `children`, a button. */
+function Switcher({
+  label,
+  groups,
+  page,
+  children,
+}: {
+  label: string
+  groups: Group[]
+  /** Changes when another page opens, which starts with nothing typed. */
+  page: string
+  children: ReactNode
+}) {
+  const navigate = useNavigate()
+  const { confirm, confirmationDialog } = useConfirmation()
+  const [open, setOpen] = useState(false)
+  const typed = useTyped(page)
+  // A click on a link already opens it, in the way that the browser was told.
+  const elsewhere = useRef(false)
+  const go = async (entry: Entry) => {
+    setOpen(false)
+    if (
+      typed.current &&
+      !(await confirm({
+        title: 'Leave without saving?',
+        description: `What you changed on this page is lost when you open ${entry.name}.`,
+        actionLabel: 'Leave',
+      }))
+    )
+      return
+    void navigate({ to: entry.to, search: (entry.search ?? {}) as never })
+  }
+  return (
+    <>
+      {confirmationDialog}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>{children}</PopoverTrigger>
+        <PopoverContent className="w-80 font-normal">
+          <Command label={label} filter={matches}>
+            <CommandInput autoFocus placeholder={label} />
+            <CommandList>
+              <CommandEmpty>Nothing matches that.</CommandEmpty>
+              {groups.map((group) => (
+                <CommandGroup key={group.name ?? ''} heading={group.name}>
+                  {group.entries.map((entry) => (
+                    <CommandItem
+                      key={entry.key}
+                      asChild
+                      className="pointer-coarse:min-h-11"
+                      value={entry.key}
+                      keywords={[
+                        entry.name,
+                        group.name ?? '',
+                        entry.hint ?? '',
+                      ]}
+                      onSelect={() => {
+                        if (!elsewhere.current) void go(entry)
+                        elsewhere.current = false
+                      }}
+                    >
+                      <Link
+                        to={entry.to}
+                        search={(entry.search ?? {}) as never}
+                        aria-current={entry.here ? 'page' : undefined}
+                        onClick={(event: MouseEvent) => {
+                          elsewhere.current =
+                            event.ctrlKey || event.metaKey || event.shiftKey
+                          // The rest goes through the question above.
+                          if (!elsewhere.current) event.preventDefault()
+                        }}
+                      >
+                        {entry.icon}
+                        <span className="min-w-0 truncate" title={entry.name}>
+                          {entry.name}
+                        </span>
+                        <span className="ml-auto flex shrink-0 items-center gap-2 text-[12.5px] text-dim">
+                          {entry.hint}
+                          {entry.here && (
+                            <Check
+                              className="size-4 text-foreground"
+                              aria-label="Open now"
+                            />
+                          )}
+                        </span>
+                      </Link>
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              ))}
+            </CommandList>
+          </Command>
+        </PopoverContent>
+      </Popover>
+    </>
+  )
+}
+/** The name of this page on one line, with arrows that say there is more. */
+function NameButton({
+  name,
+  ...props
+}: ComponentProps<typeof Button> & { name: string }) {
+  return (
+    <Button
+      variant="ghost"
+      {...props}
+      title={name}
+      className="-mx-2 h-8 max-w-[calc(100%+1rem)] min-w-0 shrink justify-start gap-1.5 px-2 text-[length:inherit] font-[inherit] text-foreground"
+    >
+      <span className="min-w-0 truncate">{name}</span>
+      <ChevronsUpDown className="size-4 shrink-0 text-dim" aria-hidden="true" />
+    </Button>
+  )
+}
+
 /** The name of an app, which opens a list to hop to another one. */
 export function AppSwitcher({
   app,
@@ -32,121 +188,92 @@ export function AppSwitcher({
   tab?: string
 }) {
   const { apps, projects } = useWorkspace()
-  const navigate = useNavigate()
-  const { confirm, confirmationDialog } = useConfirmation()
-  const [open, setOpen] = useState(false)
-  // A click on a link already opens it, in the way that the browser was told.
-  const clicked = useRef(false)
-  const changed = useRef(false)
-  useEffect(() => {
-    changed.current = false
-    const typed = (event: Event) => {
-      if ((event.target as Element).closest?.('main form'))
-        changed.current = true
-    }
-    const sent = () => {
-      changed.current = false
-    }
-    document.addEventListener('input', typed)
-    document.addEventListener('submit', sent, true)
-    return () => {
-      document.removeEventListener('input', typed)
-      document.removeEventListener('submit', sent, true)
-    }
-  }, [app?.id, app?.slug, tab])
   if (!app || apps.length < 2) return title
-
-  const names = new Map(
-    projects.map((item) => [item.slug, item.standalone ? null : item.name]),
+  const named = new Map(
+    projects
+      .filter((item) => !item.standalone)
+      .map((item) => [item.slug, item.name]),
   )
-  const groups = [...new Set([app.project, ...apps.map((row) => row.project)])]
-    .map((slug) => ({
-      name: names.get(slug) ?? null,
-      apps: apps.filter((row) => row.project === slug),
-    }))
-    // Apps without a project belong together, each has a hidden one.
-    .reduce<{ name: string | null; apps: AppRow[] }[]>((all, group) => {
-      const same = all.find((item) => item.name === null && !group.name)
-      if (same) same.apps.push(...group.apps)
-      else all.push(group)
-      return all
-    }, [])
-  const go = async (row: AppRow) => {
-    setOpen(false)
-    if (
-      changed.current &&
-      !(await confirm({
-        title: 'Leave without saving?',
-        description: `What you changed on this page is lost when you open ${row.name}.`,
-        actionLabel: 'Leave',
-      }))
-    )
-      return
-    void navigate({ to: appHref(row), search: { tab } as never })
+  const groups: Group[] = []
+  // The project of this page comes first.
+  for (const row of [
+    ...apps.filter((item) => item.project === app.project),
+    ...apps.filter((item) => item.project !== app.project),
+  ]) {
+    const name = named.get(row.project) ?? 'Standalone'
+    let group = groups.find((item) => item.name === name)
+    if (!group) groups.push((group = { name, entries: [] }))
+    group.entries.push({
+      key: `${row.project}/${row.id ?? row.slug}`,
+      name: row.name,
+      hint: row.kind,
+      icon: <StateIcon state={row.state} />,
+      to: appHref(row),
+      search: tab ? { tab } : {},
+      here: row === app,
+    })
   }
   return (
-    <>
-      {confirmationDialog}
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button
-            variant="ghost"
-            title="Switch to another app"
-            className="-mx-2 h-auto min-h-8 max-w-[calc(100%+1rem)] gap-1.5 px-2 py-0.5 text-left text-[length:inherit] font-[inherit] whitespace-normal text-foreground"
-          >
-            <span className="min-w-0 break-words">{title}</span>
-            <ChevronsUpDown className="text-dim" aria-hidden="true" />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent className="w-80 font-normal">
-          <Command label="Find an app or database" filter={matches}>
-            <CommandInput autoFocus placeholder="Find an app or database" />
-            <CommandList>
-              <CommandEmpty>Nothing matches that.</CommandEmpty>
-              {groups.map((group) => (
-                <CommandGroup
-                  key={group.apps[0]!.project}
-                  heading={group.name ?? 'Standalone'}
-                >
-                  {group.apps.map((row) => {
-                    const here = row === app
-                    return (
-                      <CommandItem
-                        key={appHref(row)}
-                        asChild
-                        value={`${row.project}/${row.id ?? row.slug}`}
-                        keywords={[row.name, group.name ?? '', row.kind]}
-                        onSelect={() => {
-                          if (!clicked.current) void go(row)
-                          clicked.current = false
-                        }}
-                      >
-                        <Link
-                          to={appHref(row)}
-                          search={{ tab } as never}
-                          aria-current={here ? 'page' : undefined}
-                          onClick={(event: MouseEvent) => {
-                            clicked.current =
-                              event.ctrlKey || event.metaKey || event.shiftKey
-                            // Everything else goes through the question above.
-                            if (!clicked.current) event.preventDefault()
-                          }}
-                        >
-                          <StateIcon state={row.state} />
-                          <span className="min-w-0 truncate">{row.name}</span>
-                          <span className="ml-auto shrink-0 text-[12.5px] text-dim">
-                            {here ? 'Open' : row.kind}
-                          </span>
-                        </Link>
-                      </CommandItem>
-                    )
-                  })}
-                </CommandGroup>
-              ))}
-            </CommandList>
-          </Command>
-        </PopoverContent>
-      </Popover>
-    </>
+    <Switcher
+      label="Find an app or database"
+      groups={groups}
+      page={`${appHref(app)} ${tab}`}
+    >
+      <NameButton name={title} />
+    </Switcher>
+  )
+}
+
+function useProjects(current: string): Group[] {
+  const { apps, projects } = useWorkspace()
+  return [
+    {
+      entries: projects
+        .filter((item) => !item.standalone)
+        .map((item) => {
+          const count = apps.filter((app) => app.project === item.slug).length
+          return {
+            key: item.slug,
+            name: item.name,
+            hint: `${count} ${count === 1 ? 'app' : 'apps'}`,
+            to: `/projects/${item.slug}`,
+            here: item.slug === current,
+          }
+        }),
+    },
+  ]
+}
+/** Only the arrows, beside a link to the project itself. */
+export function ProjectArrows({ project }: { project: string }) {
+  const groups = useProjects(project)
+  if (groups[0]!.entries.length < 2) return null
+  return (
+    <Switcher label="Find a project" groups={groups} page={project}>
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label="Switch to another project"
+        title="Switch to another project"
+        className="-mx-1 size-7 text-dim pointer-coarse:size-9"
+      >
+        <ChevronsUpDown className="size-4" aria-hidden="true" />
+      </Button>
+    </Switcher>
+  )
+}
+/** The name of a project on its own page. */
+export function ProjectSwitcher({
+  project,
+  title,
+}: {
+  project: string
+  title: string
+}) {
+  const groups = useProjects(project)
+  if (groups[0]!.entries.length < 2) return title
+  return (
+    <Switcher label="Find a project" groups={groups} page={project}>
+      <NameButton name={title} />
+    </Switcher>
   )
 }

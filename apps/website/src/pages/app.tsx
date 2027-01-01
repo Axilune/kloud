@@ -1,4 +1,4 @@
-import { AppSwitcher } from '../app-switcher'
+import { AppSwitcher, ProjectArrows } from '../app-switcher'
 import type { Domain } from '@kloud/protocol/platform'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Globe, RotateCw, Upload } from 'lucide-react'
@@ -186,7 +186,13 @@ export function AppPage({
       crumbs={[
         { label: 'Apps', to: '/apps' },
         ...(home && !home.standalone
-          ? [{ label: home.name, to: `/projects/${project}` }]
+          ? [
+              {
+                label: home.name,
+                to: `/projects/${project}`,
+                beside: <ProjectArrows project={project} />,
+              },
+            ]
           : []),
       ]}
       switcher={<AppSwitcher app={app} title={name} tab={wanted} />}

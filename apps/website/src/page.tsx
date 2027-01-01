@@ -59,7 +59,8 @@ export function Page({
   children,
 }: {
   title: string
-  crumbs?: { label: string; to: string }[]
+  /** `beside` is a button next to the link, such as a list of others. */
+  crumbs?: { label: string; to: string; beside?: ReactNode }[]
   status?: ReactNode
   /** Opens something else of the same kind. It shows the title itself. */
   switcher?: ReactNode
@@ -88,12 +89,15 @@ export function Page({
                       >
                         {crumb.label}
                       </Link>
+                      {crumb.beside}
                       <span aria-hidden="true">/</span>
                     </span>
                   ))}
                 </nav>
               )}
-              <h1 className="break-words">{switcher ?? title}</h1>
+              <h1 className={switcher ? 'max-w-full min-w-0' : 'break-words'}>
+                {switcher ?? title}
+              </h1>
               {status}
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">

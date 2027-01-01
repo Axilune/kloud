@@ -1,4 +1,4 @@
-import { AppSwitcher } from '../app-switcher'
+import { AppSwitcher, ProjectArrows } from '../app-switcher'
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
@@ -102,7 +102,13 @@ export function DatabasePage({
       crumbs={[
         { label: 'Apps', to: '/apps' },
         ...(home && !home.standalone
-          ? [{ label: home.name, to: `/projects/${project}` }]
+          ? [
+              {
+                label: home.name,
+                to: `/projects/${project}`,
+                beside: <ProjectArrows project={project} />,
+              },
+            ]
           : []),
       ]}
       switcher={
