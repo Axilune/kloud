@@ -278,6 +278,87 @@ test('the old copy is only used again after a warning', async ({ page }) => {
     .toEqual([{ method: 'POST', path: `${serverMove}/back`, body: {} }])
 })
 
+const code = 'ABCD-EFGH-JKMN-PQRS-TVWX-YZ23-4567-89AB'
+const backupPlan = {
+  enabled: true,
+  encrypted: true,
+  time: '03:00',
+  timezone: 'Europe/Amsterdam',
+  keep: 14,
+  servers: [],
+  s3: null,
+  next_run: new Date().toISOString(),
+}
+const backupsOf = (settings: unknown) => ({
+  settings,
+  problem: null,
+  servers: [],
+  backups: settings
+    ? [
+        {
+          id: '60000000-0000-4000-8000-000000000001',
+          name: 'kloud-2027-01-01-03-00-00.backup',
+          state: 'complete',
+          created: new Date().toISOString(),
+          size: 1000,
+          error: null,
+          rows: 10,
+          kept: true,
+          encrypted: false,
+          copies: [],
+        },
+      ]
+    : [],
+})
+test('backups of Kloud are encrypted unless someone turns it off', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /kloud-backup': backupsOf(null),
+      'POST /kloud-backup/code': { code },
+    },
+  })
+  await page.goto('/backups?tab=kloud')
+  await page.getByRole('button', { name: 'Set up backups' }).click()
+  const dialog = page.getByRole('dialog')
+  const encrypt = dialog.getByRole('switch', { name: 'Encrypt backups' })
+  await expect(encrypt).toBeChecked()
+  await expect(dialog).toContainText(code)
+  const next = dialog.getByRole('button', { name: 'Next' })
+  await expect(next).toBeDisabled()
+  await encrypt.click()
+  await expect(dialog.getByRole('alert')).toContainText('every password')
+  await expect(dialog).not.toContainText(code)
+  await next.click()
+  await dialog.getByRole('button', { name: 'Turn on backups' }).click()
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ method: 'PUT', body: { encrypted: false } })
+  expect(calls.at(-1)!.body).not.toHaveProperty('code')
+})
+test('encryption is turned off later only after the warning', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /kloud-backup': backupsOf(backupPlan),
+      'POST /kloud-backup/code': { code },
+    },
+  })
+  await page.goto('/backups?tab=kloud')
+  await expect(page.locator('main')).toContainText('Not encrypted.')
+  await page.getByRole('button', { name: 'Encryption' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('switch', { name: 'Encrypt backups' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('stay encrypted')
+  await dialog.getByRole('button', { name: 'Turn off encryption' }).click()
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ method: 'PUT', body: { encrypted: false, keep: 14 } })
+  expect(calls.at(-1)!.body).not.toHaveProperty('code')
+})
+
 for (const width of [360, 1280, 2560])
   test(`pages fit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })

@@ -18,6 +18,7 @@ import {
   databaseUrl,
   deriveKey,
   dropDatabase,
+  isEncrypted,
   keyNames,
   readRecoveryCode,
   restoreInto,
@@ -56,19 +57,26 @@ try {
     throw new Error(
       'This Kloud is already in use, and a restore replaces everything in it. Add --replace after the file name if you want that. What is there now is kept in the database server under another name.',
     )
-  let text = process.env.KLOUD_RECOVERY_CODE
-  if (!text) {
-    const ask = createInterface({
-      input: process.stdin,
-      output: process.stdout,
-    })
-    text = await ask.question('Recovery code: ')
-    ask.close()
-  }
-  const code = readRecoveryCode(text)
-  if (!code) throw new Error('A recovery code has eight groups of four')
+  let code: string | null = null
+  if (await isEncrypted(path)) {
+    let text = process.env.KLOUD_RECOVERY_CODE
+    if (!text) {
+      const ask = createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      })
+      text = await ask.question('Recovery code: ')
+      ask.close()
+    }
+    code = readRecoveryCode(text)
+    if (!code) throw new Error('A recovery code has eight groups of four')
+  } else console.log('This backup is not encrypted, so it needs no code.')
   console.log('Opening the backup...')
-  const details = await unseal(path, archive, (salt) => deriveKey(code, salt))
+  const details = await unseal(
+    path,
+    archive,
+    code ? (salt) => deriveKey(code, salt) : null,
+  )
   if (details.schema > latestMigration)
     throw new Error(
       'This backup comes from a newer Kloud. Update this one, then try again.',

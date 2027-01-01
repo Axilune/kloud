@@ -1,15 +1,17 @@
 /**
- * The file that holds a backup of Kloud itself. It is encrypted as a whole,
- * because it contains the keys that open every saved password.
+ * The file that holds a backup of Kloud itself. It contains the keys that open
+ * every saved password, so it is encrypted as a whole unless someone chose not to.
  *
  * Layout: one line of JSON (readable), the encrypted content, a 16 byte tag.
  * The content is the length of the details, the details as JSON, and a
- * PostgreSQL archive.
+ * PostgreSQL archive. Without encryption, a SHA-256 of the whole file is at the
+ * end instead of the tag, and the line names another format.
  */
 import { spawn } from 'node:child_process'
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   randomBytes,
   randomInt,
   randomUUID,
@@ -17,7 +19,7 @@ import {
 } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { open, rm, stat, writeFile, appendFile } from 'node:fs/promises'
-import { Transform } from 'node:stream'
+import { PassThrough, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import pg from 'pg'
@@ -29,6 +31,7 @@ const scrypt = promisify(scryptCallback) as (
   options: object,
 ) => Promise<Buffer>
 const format = 'kloud-backup-1'
+const openFormat = 'kloud-backup-open-1'
 export const keyNames = [
   'PLATFORM_ENCRYPTION_KEY',
   'AUTH_ENCRYPTION_KEY',
@@ -74,30 +77,50 @@ export interface BackupDetails {
   rows: Record<string, number>
 }
 
-/** Encrypts a PostgreSQL archive and its details into one file. */
+/** What encrypts a file, or null for a file that anyone can read. */
+export type BackupKey = { key: Buffer; salt: Buffer } | null
+
+/** Puts a PostgreSQL archive and its details into one file. */
 export async function seal(
   archive: string,
   path: string,
   details: BackupDetails,
-  key: Buffer,
-  salt: Buffer,
+  secret: BackupKey,
 ) {
   const iv = randomBytes(12)
   const head = Buffer.from(
     JSON.stringify({
-      format,
+      format: secret ? format : openFormat,
       created: details.created,
-      salt: salt.toString('base64'),
-      iv: iv.toString('base64'),
+      ...(secret && {
+        salt: secret.salt.toString('base64'),
+        iv: iv.toString('base64'),
+      }),
     }) + '\n',
   )
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
-  cipher.setAAD(head)
   const text = Buffer.from(JSON.stringify(details))
   const length = Buffer.alloc(4)
   length.writeUInt32BE(text.length)
   await writeFile(path, head, { flag: 'wx', mode: 0o600 })
-  await appendFile(path, cipher.update(Buffer.concat([length, text])))
+  const start = Buffer.concat([length, text])
+  if (!secret) {
+    const hash = createHash('sha256').update(head).update(start)
+    await appendFile(path, start)
+    await pipeline(
+      createReadStream(archive),
+      new Transform({
+        transform(chunk, _, done) {
+          hash.update(chunk)
+          done(null, chunk)
+        },
+      }),
+      createWriteStream(path, { flags: 'a' }),
+    )
+    return appendFile(path, hash.digest())
+  }
+  const cipher = createCipheriv('aes-256-gcm', secret.key, iv)
+  cipher.setAAD(head)
+  await appendFile(path, cipher.update(start))
   await pipeline(
     createReadStream(archive),
     cipher,
@@ -120,36 +143,47 @@ async function readHead(path: string) {
     }
     if (!head || !String(value?.format).startsWith('kloud-backup-'))
       throw new Error('This is not a backup of Kloud')
-    if (value.format !== format)
+    if (![format, openFormat].includes(value.format))
       throw new Error('This backup comes from a newer Kloud. Update this one.')
     return {
       head: Buffer.from(head),
-      salt: Buffer.from(value.salt, 'base64'),
-      iv: Buffer.from(value.iv, 'base64'),
+      encrypted: value.format === format,
+      salt: Buffer.from(value.salt ?? '', 'base64'),
+      iv: Buffer.from(value.iv ?? '', 'base64'),
     }
   } finally {
     await file.close()
   }
 }
+export const isEncrypted = async (path: string) =>
+  (await readHead(path)).encrypted
 /** Writes the PostgreSQL archive to `archive`, and returns the details. */
 export async function unseal(
   path: string,
   archive: string,
-  key: Buffer | ((salt: Buffer) => Promise<Buffer>),
+  key: Buffer | ((salt: Buffer) => Promise<Buffer>) | null,
 ): Promise<BackupDetails> {
-  const { head, salt, iv } = await readHead(path)
+  const { head, salt, iv, encrypted } = await readHead(path)
+  if (encrypted && !key) throw new Error('This backup needs its recovery code')
+  const end = encrypted ? 16 : 32
   const { size } = await stat(path)
-  if (size < head.length + 20) throw new Error('This backup is not complete')
-  const tag = Buffer.alloc(16)
+  if (size < head.length + 4 + end)
+    throw new Error('This backup is not complete')
+  const tag = Buffer.alloc(end)
   const file = await open(path, 'r')
-  await file.read(tag, 0, 16, size - 16).finally(() => file.close())
-  const decipher = createDecipheriv(
-    'aes-256-gcm',
-    typeof key === 'function' ? await key(salt) : key,
-    iv,
-  )
-  decipher.setAAD(head)
-  decipher.setAuthTag(tag)
+  await file.read(tag, 0, end, size - end).finally(() => file.close())
+  const hash = createHash('sha256').update(head)
+  let content: Transform
+  if (encrypted) {
+    const decipher = createDecipheriv(
+      'aes-256-gcm',
+      typeof key === 'function' ? await key(salt) : key!,
+      iv,
+    )
+    decipher.setAAD(head)
+    decipher.setAuthTag(tag)
+    content = decipher
+  } else content = new PassThrough().on('data', (chunk) => hash.update(chunk))
   let start = Buffer.alloc(0)
   let text: string | undefined
   const split = new Transform({
@@ -166,17 +200,20 @@ export async function unseal(
   })
   try {
     await pipeline(
-      createReadStream(path, { start: head.length, end: size - 17 }),
-      decipher,
+      createReadStream(path, { start: head.length, end: size - end - 1 }),
+      content,
       split,
       createWriteStream(archive, { flags: 'wx', mode: 0o600 }),
     )
+    if (!encrypted && !hash.digest().equals(tag)) throw new Error('damaged')
     return JSON.parse(text!)
   } catch (error) {
     await rm(archive, { force: true })
     if ((error as NodeJS.ErrnoException).code === 'ENOSPC') throw error
     throw new Error(
-      'The recovery code does not fit this backup, or the file is damaged',
+      encrypted
+        ? 'The recovery code does not fit this backup, or the file is damaged'
+        : 'This backup is damaged',
     )
   }
 }
@@ -316,7 +353,7 @@ export const dropDatabase = (url: URL, name: string) =>
 export async function proveRestore(
   url: URL,
   path: string,
-  key: Buffer,
+  key: Buffer | null,
   signal?: AbortSignal,
 ) {
   const archive = `${path}.check`

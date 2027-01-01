@@ -11,7 +11,7 @@ import { migrateCloudflareTunnels } from './cloudflare-tunnels.js'
 import { migrateTunnels } from './tunnels.js'
 import { migrateMoves } from './moves.js'
 import { migrateMetrics } from './metrics.js'
-import { migrateKloudBackup } from './kloud-backup.js'
+import { migrateKloudBackup, migrateOpenBackups } from './kloud-backup.js'
 import { migrateDatabaseFiles } from './database-files.js'
 import { migrateRecovery } from './migrations-recovery.js'
 import { migrateGit } from './migrations-git.js'
@@ -357,9 +357,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateMetrics(db)
   await migrateMoves(db)
   await migrateServerMoves(db)
+  await migrateOpenBackups(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 51
+export const latestMigration = 52
 export async function migrate() {
   await transaction(migrateDatabase)
 }

@@ -6,10 +6,15 @@ they have [backups of their own](DATABASES.md).
 
 ## Keep the recovery code
 
-A backup holds every saved password and the keys of Kloud, so it is encrypted. Only the
+A backup holds every saved password and the keys of Kloud, so it is encrypted by default. Only the
 recovery code opens it. Kloud shows the code once. Put it in a password manager or on paper,
 away from the server. Without it a backup cannot be restored, and nobody can recover it.
 Older backups need the code they were made with.
+
+You can turn encryption off while setting up, or later with **Encryption**. Those backups
+restore without a code, and anyone who gets a file can read every saved password and key in
+it. The list marks them as not encrypted. Backups made before keep their encryption.
+Turning it on again makes a new code.
 
 ## Places and checks
 
@@ -27,7 +32,7 @@ backup file in the same folder and run:
 docker compose -f compose.dashboard.yaml run --rm restore kloud-2027-01-31-02-00-00.backup
 ```
 
-It asks for the recovery code, and says what to do next. If the address of Kloud stays the same, servers connect by
+It asks for the recovery code if the backup is encrypted, and says what to do next. If the address of Kloud stays the same, servers connect by
 themselves. Otherwise change `API_URL` in the `.env` of each connector.
 
 On a Kloud that is already in use, add `--replace` after the file name. What was there is

@@ -58,14 +58,26 @@ export async function migrateKloudBackup(db: Database) {
   `)
 }
 
+export async function migrateOpenBackups(db: Database) {
+  if ((await db.query('SELECT 1 FROM migrations WHERE version=52')).rowCount)
+    return
+  await db.query(`
+    -- Without a key, backups are not encrypted.
+    ALTER TABLE kloud_backup_settings ALTER salt DROP NOT NULL, ALTER encrypted_key DROP NOT NULL,
+      ADD CHECK((salt IS NULL)=(encrypted_key IS NULL));
+    ALTER TABLE kloud_backups ADD COLUMN encrypted boolean NOT NULL DEFAULT true;
+    INSERT INTO migrations(version) VALUES(52);
+  `)
+}
+
 const directory = () =>
   process.env.KLOUD_BACKUP_DIRECTORY ?? '/var/lib/kloud-backups'
 const fileOf = (name: string) => join(directory(), name)
 const databaseUrl = () => new URL(process.env.DATABASE_URL!)
 interface Settings {
   enabled: boolean
-  salt: Buffer
-  encrypted_key: string
+  salt: Buffer | null
+  encrypted_key: string | null
   time: string
   timezone: string
   keep: number
@@ -104,15 +116,17 @@ async function make() {
   const created = new Date()
   const name = `kloud-${created.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.backup`
   await rawPool.query(
-    'INSERT INTO kloud_backups(id,name,state) VALUES($1,$2,$3)',
-    [id, name, 'running'],
+    'INSERT INTO kloud_backups(id,name,state,encrypted) VALUES($1,$2,$3,$4)',
+    [id, name, 'running', !!plan.encrypted_key],
   )
   const path = fileOf(name)
   const archive = `${path}.dump`
   const signal = AbortSignal.timeout(2 * 60 * 60 * 1000)
   try {
     await mkdir(directory(), { recursive: true, mode: 0o700 })
-    const key = Buffer.from(unseal(plan.encrypted_key), 'base64')
+    const key = plan.encrypted_key
+      ? Buffer.from(unseal(plan.encrypted_key), 'base64')
+      : null
     const content = await dump(databaseUrl(), archive, signal)
     const pick = <T extends string>(names: readonly T[]) =>
       Object.fromEntries(
@@ -129,8 +143,7 @@ async function make() {
         keys: pick(keyNames),
         settings: pick(settingNames),
       },
-      key,
-      plan.salt,
+      key && { key, salt: plan.salt! },
     )
     await rm(archive, { force: true })
     await proveRestore(databaseUrl(), path, key, signal)
@@ -418,6 +431,8 @@ const body = z
     s3: s3Body.nullable().optional(),
     /** A new one. Older backups keep needing the code they were made with. */
     code: z.string().max(100).optional(),
+    /** Left out to keep it as it is. Turning it on needs a new code. */
+    encrypted: z.boolean().optional(),
   })
   .strict()
 
@@ -432,6 +447,7 @@ kloudBackup.get('/kloud-backup', async (c) => {
     settings: plan
       ? {
           enabled: plan.enabled,
+          encrypted: !!plan.encrypted_key,
           time: plan.time,
           timezone: plan.timezone,
           keep: plan.keep,
@@ -448,7 +464,7 @@ kloudBackup.get('/kloud-backup', async (c) => {
     ).rows,
     backups: (
       await rawPool.query(
-        `SELECT b.id,b.name,b.state,b.created,b.finished,b.size::float8 AS size,b.error,b.rows::float8 AS rows,b.kept,
+        `SELECT b.id,b.name,b.state,b.created,b.finished,b.size::float8 AS size,b.error,b.rows::float8 AS rows,b.kept,b.encrypted,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('name',c.name,'state',c.state,'error',c.error) ORDER BY c.name) FROM kloud_backup_copies c WHERE c.backup=b.id),'[]') AS copies
          FROM kloud_backups b WHERE b.kept OR b.created>now()-interval '14 days' ORDER BY b.created DESC LIMIT 60`,
       )
@@ -469,7 +485,12 @@ kloudBackup.put('/kloud-backup', async (c) => {
     throw new HTTPException(400, {
       message: 'This is not the recovery code. Copy all eight groups.',
     })
-  if (!old && !code)
+  const encrypted = value.encrypted ?? (!old || !!old.encrypted_key)
+  if (!encrypted && code)
+    throw new HTTPException(400, {
+      message: 'A recovery code is only for encrypted backups',
+    })
+  if (encrypted && !code && !old?.encrypted_key)
     throw new HTTPException(400, { message: 'Save the recovery code first' })
   let next: Date
   try {
@@ -487,10 +508,13 @@ kloudBackup.put('/kloud-backup', async (c) => {
     throw new HTTPException(409, {
       message: 'Update the connector on this server first',
     })
-  const salt = code ? randomBytes(16) : old!.salt
-  const key = code
-    ? seal((await deriveKey(code, salt)).toString('base64'))
-    : old!.encrypted_key
+  let salt = encrypted ? (old?.salt ?? null) : null
+  let key = encrypted ? (old?.encrypted_key ?? null) : null
+  if (code) {
+    salt = randomBytes(16)
+    key = seal((await deriveKey(code, salt)).toString('base64'))
+  }
+  const changed = !old || encrypted !== !!old.encrypted_key
   const s3 =
     value.s3 === undefined
       ? (old?.encrypted_s3 ?? null)
@@ -512,7 +536,7 @@ kloudBackup.put('/kloud-backup', async (c) => {
     ],
   )
   // The first one right away, so that a mistake shows now and not tonight.
-  if (value.enabled && (code || value.s3)) void startBackup()
+  if (value.enabled && (code || changed || value.s3)) void startBackup()
   return c.json({ saved: true })
 })
 kloudBackup.post('/kloud-backup/run', async (c) => {

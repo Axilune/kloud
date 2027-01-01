@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import pg from 'pg'
 import {
   deriveKey,
+  isEncrypted,
   newRecoveryCode,
   readRecoveryCode,
   seal,
@@ -36,13 +37,10 @@ test('a backup file opens with its recovery code, and only whole', async () => {
       settings: {},
       rows: { 'public.users': 2 },
     }
-    await seal(
-      at('dump'),
-      at('file'),
-      details,
-      await deriveKey(readRecoveryCode(code)!, salt),
+    await seal(at('dump'), at('file'), details, {
+      key: await deriveKey(readRecoveryCode(code)!, salt),
       salt,
-    )
+    })
     assert.deepEqual(await unseal(at('file'), at('back'), open(code)), details)
     assert.ok((await readFile(at('back'))).equals(content))
     const file = await readFile(at('file'))
@@ -60,6 +58,17 @@ test('a backup file opens with its recovery code, and only whole', async () => {
       unseal(at('dump'), at('b'), open(code)),
       /not a backup/,
     )
+    // Without encryption it opens without a code, and is still checked.
+    assert.equal(await isEncrypted(at('file')), true)
+    await seal(at('dump'), at('open'), details, null)
+    assert.equal(await isEncrypted(at('open')), false)
+    assert.deepEqual(await unseal(at('open'), at('back2'), null), details)
+    assert.ok((await readFile(at('back2'))).equals(content))
+    await assert.rejects(unseal(at('file'), at('b'), null), /recovery code/)
+    const open2 = await readFile(at('open'))
+    open2[open2.length - 1000]! ^= 1
+    await writeFile(at('open-changed'), open2)
+    await assert.rejects(unseal(at('open-changed'), at('b'), null), /damaged/)
     // Nothing that failed leaves readable data behind.
     await assert.rejects(readFile(at('b')), /ENOENT/)
   } finally {
@@ -200,6 +209,31 @@ test(
       const saved = JSON.stringify((await request('/kloud-backup')).body)
       assert.ok(!saved.includes(code) && !saved.includes('encrypted'))
       assert.equal(await warning(), undefined)
+
+      // Encryption only goes off when asked, and comes back with a new code.
+      const open = { ...plan, encrypted: false }
+      const encrypted = async () =>
+        (await request('/kloud-backup')).body.settings.encrypted
+      assert.equal(await encrypted(), true)
+      assert.equal(
+        (await request('/kloud-backup', 'PUT', open, 'member')).status,
+        403,
+      )
+      assert.equal(
+        (await request('/kloud-backup', 'PUT', { ...open, code })).status,
+        400,
+      )
+      assert.equal((await request('/kloud-backup', 'PUT', open)).status, 200)
+      await request('/kloud-backup', 'PUT', plan)
+      assert.equal(await encrypted(), false)
+      assert.match(
+        (await request('/kloud-backup', 'PUT', { ...plan, encrypted: true }))
+          .body.error,
+        /recovery code/,
+      )
+      await request('/kloud-backup', 'PUT', { ...plan, encrypted: true, code })
+      assert.equal(await encrypted(), true)
+      await request('/kloud-backup', 'PUT', { ...plan, enabled: true })
 
       // A backup that cannot be made says why, and is not kept.
       const path = process.env.PATH

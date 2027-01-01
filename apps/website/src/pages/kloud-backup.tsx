@@ -22,6 +22,7 @@ import { Modal, storageFields } from './database-backups'
 
 interface Settings {
   enabled: boolean
+  encrypted: boolean
   time: string
   timezone: string
   keep: number
@@ -42,6 +43,7 @@ interface Overview {
     error: string | null
     rows: number | null
     kept: boolean
+    encrypted: boolean
     copies: {
       name: string
       state: 'waiting' | 'sending' | 'complete' | 'failed'
@@ -120,9 +122,7 @@ export function KloudBackup() {
             }
             action={
               <div className="flex flex-wrap gap-2">
-                <Button onClick={() => setDialog('code')}>
-                  New recovery code
-                </Button>
+                <Button onClick={() => setDialog('code')}>Encryption</Button>
                 <Button onClick={() => setDialog('change')}>Change</Button>
               </div>
             }
@@ -143,6 +143,12 @@ export function KloudBackup() {
                       : 'Only on this server. If it is lost, so are the backups.',
                   ],
                   ['Kept', `The last ${plan.keep}`],
+                  [
+                    'Encryption',
+                    plan.encrypted
+                      ? 'On. Only your recovery code opens them.'
+                      : 'Off. Anyone with a file can read all saved passwords.',
+                  ],
                 ]}
               />
             </Card>
@@ -189,6 +195,11 @@ export function KloudBackup() {
                         {item.size !== null && (
                           <span className="block">
                             {bytes(item.size)}.{' '}
+                            {!item.encrypted && (
+                              <span className="text-status-warning">
+                                Not encrypted.{' '}
+                              </span>
+                            )}
                             {item.copies
                               .map(
                                 (copy) =>
@@ -238,7 +249,7 @@ export function KloudBackup() {
           </Section>
           <Section
             title="Bring Kloud back on a new server"
-            description="You need one backup file and its recovery code."
+            description="You need one backup file, and its recovery code if it is encrypted."
           >
             <ol className="m-0 flex max-w-[72ch] list-decimal flex-col gap-2 pl-5 text-[13px] text-muted-foreground">
               <li>
@@ -255,8 +266,8 @@ export function KloudBackup() {
                 <code className="break-words">
                   docker compose -f compose.dashboard.yaml run --rm restore FILE
                 </code>{' '}
-                with the name of the file, and enter the recovery code. It tells
-                you what to do next.
+                with the name of the file. It asks for the recovery code if it
+                needs one, and tells you what to do next.
               </li>
               <li>
                 Point the domain of the dashboard at the new server. Your other
@@ -297,6 +308,7 @@ function Setup({
   const [step, setStep] = useState(first),
     [code, setCode] = useState(''),
     [typed, setTyped] = useState(''),
+    [encrypted, setEncrypted] = useState(plan?.encrypted ?? true),
     [time, setTime] = useState(plan?.time ?? '03:00'),
     [keep, setKeep] = useState(String(plan?.keep ?? 14)),
     [servers, setServers] = useState<string[]>(plan?.servers ?? []),
@@ -306,13 +318,13 @@ function Setup({
   const { busy, error, run } = useAction(onClose)
   const start = useAction()
   useEffect(() => {
-    if (first === 'code')
+    if (first === 'code' && encrypted && !code)
       void start.run('code', async () =>
         setCode(
           (await api<{ code: string }>('/kloud-backup/code', 'POST')).code,
         ),
       )
-  }, [first])
+  }, [first, encrypted])
   const plain = (text: string) => text.toUpperCase().replace(/[\s-]/g, '')
   const send = () =>
     void run('save', () =>
@@ -323,14 +335,22 @@ function Setup({
         keep: Number(keep),
         servers,
         ...(useS3 ? (newS3 ? { s3: values } : {}) : { s3: null }),
-        ...(code ? { code } : {}),
+        ...(first === 'code'
+          ? { encrypted, ...(encrypted ? { code } : {}) }
+          : {}),
       }),
     )
   if (step === 'code')
     return (
       <Modal
-        title="Keep this recovery code safe"
-        description="Backups contain every saved password, so they are encrypted. Only this code opens them. Kloud shows it once, and nobody can get it back for you."
+        title={
+          encrypted ? 'Keep this recovery code safe' : 'Without encryption'
+        }
+        description={
+          encrypted
+            ? 'Backups contain every saved password, so they are encrypted. Only this code opens them. Kloud shows it once, and nobody can get it back for you.'
+            : 'You can restore these backups without a recovery code.'
+        }
         onClose={onClose}
       >
         <Form
@@ -340,35 +360,56 @@ function Setup({
             else setStep('plan')
           }}
         >
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-3">
-            <code className="min-w-0 flex-1 text-[15px] leading-relaxed tracking-wide">
-              {code || 'Making a code…'}
-            </code>
-            <CopyButton
-              variant="secondary"
-              disabled={!code}
-              text={code}
-              label="Copy recovery code"
-            >
-              Copy
-            </CopyButton>
-          </div>
-          <p className="text-[13px] text-muted-foreground">
-            Put it in your password manager or on paper, away from this server.
-            Without it, a backup is worthless.
-            {plan &&
-              ' Backups you already have still need the old code, so keep that one too.'}
-          </p>
-          <Field>
-            <FieldLabel>Enter the code from where you saved it</FieldLabel>
-            <Input
-              required
-              autoComplete="off"
-              spellCheck={false}
-              value={typed}
-              onChange={(event) => setTyped(event.target.value)}
-            />
+          <Field orientation="horizontal">
+            <Switch checked={encrypted} onCheckedChange={setEncrypted} />
+            <FieldLabel>Encrypt backups</FieldLabel>
           </Field>
+          {encrypted ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-3">
+                <code className="min-w-0 flex-1 text-[15px] leading-relaxed tracking-wide">
+                  {code || 'Making a code…'}
+                </code>
+                <CopyButton
+                  variant="secondary"
+                  disabled={!code}
+                  text={code}
+                  label="Copy recovery code"
+                >
+                  Copy
+                </CopyButton>
+              </div>
+              <p className="text-[13px] text-muted-foreground">
+                Put it in your password manager or on paper, away from this
+                server. Without it, a backup is worthless.
+                {plan &&
+                  ' Backups you already have still need the old code, so keep that one too.'}
+              </p>
+              <Field>
+                <FieldLabel>Enter the code from where you saved it</FieldLabel>
+                <Input
+                  required
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={typed}
+                  onChange={(event) => setTyped(event.target.value)}
+                />
+              </Field>
+            </>
+          ) : (
+            <Alert variant="destructive">
+              <AlertTitle>
+                Anyone with a file can read everything in it
+              </AlertTitle>
+              <AlertDescription>
+                That includes every password saved in Kloud, and the keys that
+                protect them. It counts for the copies on other servers and in
+                S3 too.
+                {plan?.encrypted &&
+                  ' Backups you already have stay encrypted and still need their code.'}
+              </AlertDescription>
+            </Alert>
+          )}
           <ErrorMessage message={start.error || error} />
           <DialogFooter>
             <Button type="button" onClick={onClose}>
@@ -376,9 +417,18 @@ function Setup({
             </Button>
             <Button
               variant="primary"
-              disabled={!code || plain(typed) !== plain(code) || !!busy}
+              disabled={
+                !!busy ||
+                (encrypted
+                  ? !code || plain(typed) !== plain(code)
+                  : plan?.encrypted === false)
+              }
             >
-              {onlyCode ? 'Use this code' : 'Next'}
+              {!onlyCode
+                ? 'Next'
+                : encrypted
+                  ? 'Use this code'
+                  : 'Turn off encryption'}
             </Button>
           </DialogFooter>
         </Form>
