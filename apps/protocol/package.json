@@ -59,6 +59,10 @@
     "./connector": {
       "types": "./connector.d.ts",
       "default": "./connector.js"
+    },
+    "./databases": {
+      "types": "./databases.d.ts",
+      "default": "./databases.js"
     }
   },
   "dependencies": {

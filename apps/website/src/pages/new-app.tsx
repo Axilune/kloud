@@ -16,6 +16,11 @@ import {
   platformConfigSchema,
   type PlatformConfig,
 } from '@kloud/protocol/platform'
+import {
+  databaseEngineNames,
+  databaseEngines,
+  type DatabaseEngine,
+} from '@kloud/protocol/databases'
 import { api, hasServer } from '../api'
 import { matchingZone } from '../cloudflare-links'
 import { bytes, ErrorMessage, useLive } from '../components'
@@ -85,7 +90,7 @@ const groups: {
       {
         id: 'database',
         label: 'Database',
-        detail: 'PostgreSQL 17',
+        detail: 'PostgreSQL, MySQL, MongoDB, Redis and more',
         icon: Database,
       },
     ],
@@ -190,6 +195,18 @@ export function NewAppPage({
   )
 }
 
+const engineNotes: Record<DatabaseEngine, string> = {
+  postgres: 'A good choice for most apps.',
+  mysql: 'For apps that ask for MySQL. Needs about 450 MB of memory.',
+  mariadb: 'Works with most apps made for MySQL, and needs less memory.',
+  mongodb: 'Stores documents instead of tables.',
+  clickhouse:
+    'For statistics over very many rows. Needs about 400 MB of memory even when idle.',
+  redis: 'A fast store for caches, queues and sessions.',
+  valkey: 'The open source successor of Redis, used the same way.',
+  keydb:
+    'A variant of Redis that uses several processor cores. Its last release is from 2023, so Valkey is the safer choice for something new.',
+}
 interface Server extends Host {
   away?: boolean
 }
@@ -237,6 +254,7 @@ function NewForm({
     [link, setLink] = useState(''),
     [image, setImage] = useState(''),
     [compose, setCompose] = useState(''),
+    [engine, setEngine] = useState<DatabaseEngine>('postgres'),
     [picked, setPicked] = useState<SiteEntry[]>([]),
     [spa, setSpa] = useState(false),
     [environment, setEnvironment] = useState<Record<string, string>>({}),
@@ -263,7 +281,12 @@ function NewForm({
         ? `/apps/hosts${own ? '' : `?space=${space}`}`
         : null,
   )
-  const needed = kind === 'database' ? 'postgres' : 'deploy'
+  const needed =
+    kind !== 'database'
+      ? 'deploy'
+      : engine === 'postgres'
+        ? 'postgres'
+        : 'databases-v1'
   const usable = hosts?.filter((host) => host.capabilities.includes(needed))
   const host =
     usable?.find((item) => item.id === server) ??
@@ -402,6 +425,7 @@ function NewForm({
         const body = {
           slug,
           name: named.trim(),
+          engine,
           connector_id: host.id,
           request_key: request.current,
         }
@@ -669,6 +693,27 @@ function NewForm({
           </p>
         </>
       )}
+      {kind === 'database' && (
+        <Field>
+          <FieldLabel>Type</FieldLabel>
+          <SearchSelect
+            value={engine}
+            onChange={(event) =>
+              setEngine(event.target.value as DatabaseEngine)
+            }
+          >
+            {databaseEngineNames.map((id) => (
+              <option key={id} value={id}>
+                {databaseEngines[id].label} {databaseEngines[id].version}
+              </option>
+            ))}
+          </SearchSelect>
+          <FieldDescription>
+            {engineNotes[engine]} It gets its own username and a random
+            password.
+          </FieldDescription>
+        </Field>
+      )}
       <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
         <Field>
           <FieldLabel>Name</FieldLabel>
@@ -820,7 +865,10 @@ function NewForm({
       {usable && !usable.length && (
         <p role="status" className="text-[13px] text-muted-foreground">
           {kind === 'database'
-            ? 'No connected server can run databases yet.'
+            ? engine !== 'postgres' &&
+              hosts?.some((item) => item.capabilities.includes('postgres'))
+              ? `Update the connector on your server to run ${databaseEngines[engine].label}.`
+              : 'No connected server can run databases yet.'
             : 'No server is connected yet, and apps need one to run on.'}
         </p>
       )}

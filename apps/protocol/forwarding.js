@@ -94,6 +94,8 @@ export const publicDatabasesSchema = z.object({
     .array(
       z.object({
         id: z.string().uuid(),
+        // Missing from a Kloud that only knows PostgreSQL.
+        engine: z.string().max(20).optional(),
         project: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
         port: z.number().int().min(1024).max(65535),
         sources: z.array(z.string().refine(validCidr)),

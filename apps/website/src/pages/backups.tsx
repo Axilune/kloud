@@ -3,10 +3,15 @@ import { useState } from 'react'
 import { api } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
 import { Button } from '../components/ui/controls'
-import type { Destination, Detail, List } from '../database-forms'
+import {
+  lastBackup,
+  type Destination,
+  type Detail,
+  type List,
+} from './database-backups'
 import { activeTab, Nothing, Page, Row, RowList } from '../page'
 import { useAction } from '../use-action'
-import { ago, appHref, useWorkspace, type AppRow } from '../workspace'
+import { appHref, useWorkspace, type AppRow } from '../workspace'
 import { NewButton } from './home'
 
 const tabs = [
@@ -53,7 +58,7 @@ function DatabaseRow({ app }: { app: AppRow }) {
   const [turn, setTurn] = useState(0)
   const { data, error } = useLive<Detail>(path, turn)
   const action = useAction(() => setTurn((n) => n + 1))
-  const last = data?.archives.find((item) => item.state === 'complete')
+  const last = lastBackup(data)
   const latest = data?.archives[0]
   const policy = data?.policies[0]
   const next = data?.policies.find((item) => item.enabled)
@@ -72,7 +77,7 @@ function DatabaseRow({ app }: { app: AppRow }) {
         <>
           {data &&
             (last
-              ? `Last backup ${ago(last.created)}, ${bytes(last.metadata.size ?? 0)}, on ${last.destination_name}. `
+              ? `Last backup ${last.text}, ${bytes(last.metadata.size ?? 0)}, on ${last.destination_name}. `
               : 'No backup yet. ')}
           {next && `Next one ${new Date(next.next_run).toLocaleString()}.`}
           {latest?.metadata.error && (

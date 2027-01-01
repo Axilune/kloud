@@ -10,6 +10,9 @@ server {
         return 200 "ok\n";
     }
 
+    # Enough for the largest single request, which the API limits itself.
+    client_max_body_size 64m;
+
     location /api/ {
         proxy_pass http://${API_UPSTREAM}/;
         proxy_http_version 1.1;

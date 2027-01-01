@@ -137,7 +137,7 @@ permission boundaries, encrypted credentials, request deduplication, policy
 reviews, revoked connectors and unknown leases. The opt-in live test is:
 
 ```
-RUN_POSTGRES_DOCKER=1 pnpm --filter @kloud/connector exec tsx --test src/postgres-recovery.live.test.ts
+RUN_POSTGRES_DOCKER=1 pnpm --filter @kloud/connector exec tsx --test src/database-jobs.live.test.ts
 ```
 
 It creates disposable resources, inserts known data, produces a disk custom

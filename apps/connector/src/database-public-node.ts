@@ -1,14 +1,15 @@
 /** Runs beside one database and passes on the connections of its visitors. */
 import { startListener } from './forwarding.js'
 
-const { target, sources } = JSON.parse(process.env.DATABASE_PUBLIC!) as {
+const { target, port, sources } = JSON.parse(process.env.DATABASE_PUBLIC!) as {
   target: string
+  port: number
   sources: string[]
 }
 const rule = {
   protocol: 'tcp',
-  port: 5432,
-  target_port: 5432,
+  port,
+  target_port: port,
   sources,
 } as const
 // The name keeps working when the database restarts with another address.

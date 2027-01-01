@@ -16,6 +16,8 @@ export function retentionPlan(
   incoming: number,
   maxBytes: number,
   minimum: number,
+  /** Counts the new one. */
+  keep = Infinity,
 ) {
   if (
     !Number.isSafeInteger(incoming) ||
@@ -30,7 +32,7 @@ export function retentionPlan(
   const eligible = points.slice(0, Math.max(0, points.length - minimum))
   const prune: RetainedPoint[] = []
   for (const p of eligible) {
-    if (total <= maxBytes) break
+    if (total <= maxBytes && points.length - prune.length < keep) break
     total -= p.metadata.size
     prune.push(p)
   }

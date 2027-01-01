@@ -1,4 +1,7 @@
+import type { DatabaseEngine } from '@kloud/protocol/databases'
+
 export interface Credentials {
+  engine: DatabaseEngine
   username: string
   database: string
   password: string
@@ -14,5 +17,22 @@ export function connectionString(
 ) {
   const place = from === 'internet' && value.public ? value.public : value
   const user = `${encodeURIComponent(value.username)}:${encodeURIComponent(value.password)}`
-  return `postgres://${user}@${place.hostname}:${place.port}/${encodeURIComponent(value.database)}`
+  const at = `${user}@${place.hostname}:${place.port}`
+  const database = encodeURIComponent(value.database)
+  switch (value.engine) {
+    case 'mysql':
+    case 'mariadb':
+      return `mysql://${at}/${database}`
+    case 'mongodb':
+      return `mongodb://${at}/${database}`
+    case 'clickhouse':
+      return `http://${at}/?database=${database}`
+    // Programs know this scheme for all three.
+    case 'redis':
+    case 'valkey':
+    case 'keydb':
+      return `redis://${at}`
+    default:
+      return `postgres://${at}/${database}`
+  }
 }

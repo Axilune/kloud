@@ -27,6 +27,7 @@ import { registerContracts } from './contracts.js'
 import { deploymentHooks, deployments } from './deployments.js'
 import { platform, platformWorker } from './platform.js'
 import { pm2 } from './pm2.js'
+import { databaseFiles, partBytes } from './database-files.js'
 import { sites } from './sites.js'
 import { connectorWorkspace } from './connector-workspace.js'
 
@@ -38,19 +39,28 @@ app.use(
 
 app.use('*', (c, next) =>
   bodyLimit({
-    maxSize: /^\/projects\/[^/]+\/databases\/imports$/.test(c.req.path)
-      ? 64 * 1024 * 1024
-      : /^\/projects\/[^/]+\/services\/[^/]+\/files\/content$/.test(c.req.path)
-        ? siteLimits.fileBytes
-        : /^\/projects\/[^/]+\/services\/[^/]+\/files\/delete$/.test(c.req.path)
-          ? 4 * 1024 * 1024
-          : /\/(?:configuration|variables)$/.test(c.req.path)
-            ? 1024 * 1024
-            : c.req.path.startsWith('/hooks/github/')
-              ? 2 * 1024 * 1024
-              : c.req.path.startsWith('/connectors/deployments/')
-                ? 350000
-                : 65536,
+    maxSize:
+      /\/databases\/[^/]+\/uploads\/[^/]+\/parts\/\d+$|^\/connectors\/recovery\/[^/]+\/parts\/\d+$/.test(
+        c.req.path,
+      )
+        ? partBytes
+        : /^\/projects\/[^/]+\/databases\/imports$/.test(c.req.path)
+          ? 64 * 1024 * 1024
+          : /^\/projects\/[^/]+\/services\/[^/]+\/files\/content$/.test(
+                c.req.path,
+              )
+            ? siteLimits.fileBytes
+            : /^\/projects\/[^/]+\/services\/[^/]+\/files\/delete$/.test(
+                  c.req.path,
+                )
+              ? 4 * 1024 * 1024
+              : /\/(?:configuration|variables)$/.test(c.req.path)
+                ? 1024 * 1024
+                : c.req.path.startsWith('/hooks/github/')
+                  ? 2 * 1024 * 1024
+                  : c.req.path.startsWith('/connectors/deployments/')
+                    ? 350000
+                    : 65536,
     onError: (c) => c.json({ error: 'Request too large' }, 413),
   })(c, next),
 )
@@ -65,7 +75,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -123,6 +133,7 @@ app.route('/', meshWorker)
 app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
 app.route('/', databasePublic)
+app.route('/', databaseFiles)
 app.route('/', attention)
 app.route('/', deployments)
 app.route('/', sites)

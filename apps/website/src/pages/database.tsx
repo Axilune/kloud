@@ -1,8 +1,7 @@
-import { useNavigate } from '@tanstack/react-router'
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import { bytes, ErrorMessage, useLive } from '../components'
+import { ErrorMessage, useLive } from '../components'
 import { CopyButton } from '../components/copy-button'
 import { runState, StateMark } from '../components/state-mark'
 import { Card } from '../components/ui/card'
@@ -13,15 +12,14 @@ import { Field, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { Switch } from '../components/ui/switch'
 import {
-  BackupDestination,
-  BackupPolicy,
-  RestoreForm,
-  type Destination,
+  DatabaseBackups,
+  lastBackup,
   type Detail,
   type Host,
   type List,
-} from '../database-forms'
-import { activeTab, Facts, Nothing, Page, Row, RowList, Section } from '../page'
+} from './database-backups'
+import { databaseEngines } from '@kloud/protocol/databases'
+import { activeTab, Facts, Nothing, Page, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, operateApp, useWorkspace } from '../workspace'
 import { connectionString, type Credentials } from './database-connect'
@@ -35,6 +33,11 @@ const jobNames: Record<string, string> = {
   backup: 'Backup',
   restore: 'Restore',
   import: 'Import',
+  replace: 'Restore',
+  export: 'Download',
+  'delete-archive': 'Delete a backup',
+  'test-destination': 'Test a place for backups',
+  reconcile: 'Check the server',
 }
 export function DatabasePage({
   project,
@@ -48,7 +51,6 @@ export function DatabasePage({
   const base = `/projects/${project}/databases`
   const path = `${base}/${id}`
   const { apps, list: workspace, refresh: refreshApps } = useWorkspace()
-  const navigate = useNavigate()
   const [turn, setTurn] = useState(0)
   const refresh = () => {
     setTurn((n) => n + 1)
@@ -57,13 +59,8 @@ export function DatabasePage({
   const { data: list, error } = useLive<List>(base, turn)
   const { data: detail } = useLive<Detail>(path, turn)
   const { data: hosts } = useLive<Host[]>(`${base}/hosts/list`)
-  const { data: destinations } = useLive<Destination[]>(
-    `${base}/destinations/list`,
-    turn,
-  )
   const action = useAction(refresh)
   const { confirm, confirmationDialog } = useConfirmation()
-  const [adding, setAdding] = useState(false)
   const resource = list?.resources.find((item) => item.id === id)
   const app = apps.find((item) => item.type === 'database' && item.id === id)
   const home = workspace?.projects.find((item) => item.slug === project)
@@ -75,11 +72,7 @@ export function DatabasePage({
     { id: 'logs', label: 'Logs' },
   ]
   const tab = activeTab(tabs, wanted)
-  const places = (destinations ?? []).filter(
-    (item) => item.connector_id === resource?.connector_id,
-  )
-  const archives = detail?.archives ?? []
-  const last = archives.find((item) => item.state === 'complete')
+  const last = lastBackup(detail)
   const post = (name: string, to: string, body: object = {}) =>
     void action.run(name, () =>
       api(`${path}${to}`, 'POST', {
@@ -154,7 +147,10 @@ export function DatabasePage({
             <h2>Where it lives</h2>
             <Facts
               items={[
-                ['Version', `PostgreSQL ${resource.version}`],
+                [
+                  'Type',
+                  `${databaseEngines[resource.engine].label} ${resource.version}`,
+                ],
                 [
                   'Server',
                   hosts?.find((item) => item.id === resource.connector_id)
@@ -174,7 +170,7 @@ export function DatabasePage({
             <h2>Backups</h2>
             <Facts
               items={[
-                ['Last backup', last ? ago(last.created) : 'None yet'],
+                ['Last backup', last?.text ?? 'None yet'],
                 last && ['Kept on', last.destination_name],
                 [
                   'Next backup',
@@ -193,135 +189,14 @@ export function DatabasePage({
         <Connect path={path} manage={!!may.manage} onChanged={refresh} />
       )}
       {resource && tab === 'backups' && (
-        <>
-          <Section
-            title="Schedule"
-            action={
-              list?.can_destinations && (
-                <Button onClick={() => setAdding(!adding)}>
-                  Add a place for backups
-                </Button>
-              )
-            }
-          >
-            {adding && (
-              <BackupDestination
-                base={base}
-                hosts={hosts ?? []}
-                onSaved={() => {
-                  setAdding(false)
-                  refresh()
-                }}
-              />
-            )}
-            {!!detail?.policies.length && (
-              <RowList>
-                {detail.policies.map((policy) => (
-                  <Row
-                    key={policy.id}
-                    title={policy.name}
-                    detail={
-                      policy.enabled
-                        ? `Next one ${new Date(policy.next_run).toLocaleString()}`
-                        : 'Only when you start it'
-                    }
-                  >
-                    {may.backup && (
-                      <>
-                        <Switch
-                          aria-label={`Run ${policy.name} on schedule`}
-                          checked={policy.enabled}
-                          disabled={!!action.busy}
-                          onCheckedChange={(enabled) =>
-                            void action.run('policy', () =>
-                              api(`${path}/policies/${policy.id}`, 'PUT', {
-                                enabled,
-                              }),
-                            )
-                          }
-                        />
-                        <Button
-                          disabled={!!action.busy}
-                          onClick={() =>
-                            post('backup', '/backups', { policy: policy.id })
-                          }
-                        >
-                          Back up now
-                        </Button>
-                      </>
-                    )}
-                  </Row>
-                ))}
-              </RowList>
-            )}
-            {may.backup &&
-              (places.length ? (
-                <CollapsibleSection title="Add a schedule">
-                  <BackupPolicy
-                    resource={resource}
-                    base={base}
-                    destinations={places}
-                    onSaved={refresh}
-                  />
-                </CollapsibleSection>
-              ) : (
-                destinations &&
-                !adding && (
-                  <Nothing title="No place for backups yet">
-                    <p className="max-w-[56ch] text-[13px] text-muted-foreground">
-                      {list?.can_destinations
-                        ? 'Add a folder on the server or an S3 storage first. Storage somewhere else survives when the server is lost.'
-                        : 'Ask the person who runs this project to add one.'}
-                    </p>
-                  </Nothing>
-                )
-              ))}
-          </Section>
-          <Section title="Restore points">
-            {archives.length ? (
-              <RowList>
-                {archives.map((archive) => (
-                  <Row
-                    key={archive.id}
-                    title={new Date(archive.created).toLocaleString()}
-                    detail={
-                      <>
-                        {archive.destination_name},{' '}
-                        {archive.state === 'complete'
-                          ? bytes(archive.metadata.size ?? 0)
-                          : archive.state}
-                        {archive.metadata.error && (
-                          <span className="block text-status-danger">
-                            {archive.metadata.error}
-                          </span>
-                        )}
-                      </>
-                    }
-                  >
-                    {may.restore && archive.state === 'complete' && (
-                      <RestoreForm
-                        base={base}
-                        source={id}
-                        archive={archive.id}
-                        hosts={hosts ?? []}
-                        defaultHost={resource.connector_id}
-                        onSaved={(made) => {
-                          refresh()
-                          void navigate({
-                            to: '/projects/$projectSlug/databases/$databaseId',
-                            params: { projectSlug: project, databaseId: made },
-                          })
-                        }}
-                      />
-                    )}
-                  </Row>
-                ))}
-              </RowList>
-            ) : (
-              <p className="text-[13px] text-dim">No backups yet.</p>
-            )}
-          </Section>
-        </>
+        <DatabaseBackups
+          project={project}
+          resource={resource}
+          list={list}
+          detail={detail}
+          hosts={hosts ?? []}
+          refresh={refresh}
+        />
       )}
       {resource && tab === 'logs' && (
         <Section
@@ -509,8 +384,8 @@ function Connect({
               />
             )}
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-              Anyone with the username and password can connect. The connection
-              is not encrypted, so keep sensitive data out of it. {open.note}
+              Anyone with the username and password can connect, so leave it
+              open only for as long as you need it. {open.note}
             </p>
             {manage && (
               <Form

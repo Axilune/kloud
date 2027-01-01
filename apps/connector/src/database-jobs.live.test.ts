@@ -6,13 +6,13 @@ import { mkdtemp, mkdir, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readConfig } from './config.js'
-import { executeDatabaseJob } from './postgres-recovery.js'
+import { executeDatabaseJob } from './database-jobs.js'
 
 test(
   'live private PostgreSQL creation, custom backup, restore-to-new and malformed import leave source data intact',
   { skip: process.env.RUN_POSTGRES_DOCKER !== '1', timeout: 240000 },
   async () => {
-    const root = await mkdtemp(join(tmpdir(), 'kloud-postgres-recovery-test-'))
+    const root = await mkdtemp(join(tmpdir(), 'kloud-database-jobs-test-'))
     const databaseRoot = join(root, 'backups')
     await mkdir(databaseRoot)
     const oldRoot = process.env.BACKUP_DISK_ROOT,
@@ -38,9 +38,10 @@ test(
       credentials: credentials(),
     }
     const signal = AbortSignal.timeout(220000),
-      unused = async () => {
+      refuse = async () => {
         throw new Error('Archive fetch was not expected')
-      }
+      },
+      unused = { archive: refuse, part: refuse, send: refuse }
     const docker = (...args: string[]) =>
       execFileSync(
         'docker',

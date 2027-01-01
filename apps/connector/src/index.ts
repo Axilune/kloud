@@ -3,7 +3,7 @@ import { connectorUpdater } from './updates.js'
 import { forwardingWorker } from './forwarding.js'
 import { meshWorker } from './mesh.js'
 import { cloudflareWorker } from './cloudflare.js'
-import { databaseWorker } from './postgres-recovery.js'
+import { databaseWorker } from './database-jobs.js'
 import { publicAddressDiscovery } from './public-addresses.js'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -217,7 +217,9 @@ try {
               ...(databasesEnabled
                 ? [
                     'postgres',
-                    ...(newCapabilities ? ['database-public-v1'] : []),
+                    ...(newCapabilities
+                      ? ['database-public-v1', 'databases-v1']
+                      : []),
                   ]
                 : []),
               ...(forwardingEnabled ? ['forwarding'] : []),

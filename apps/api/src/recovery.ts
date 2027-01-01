@@ -23,9 +23,18 @@ import {
   demandDatabase,
   type Capability,
 } from './database-permissions.js'
+import { addPart, finish, readPart, removeOldFiles } from './database-files.js'
 import { publicAccess, syncPublicDatabases } from './database-public.js'
 import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 import { nextBackupRun } from './recovery-schedule.js'
+import {
+  databaseContainer,
+  databaseEngineNames,
+  databaseEngines,
+  keyValueEngines,
+  restoreProblem,
+  type DatabaseEngine,
+} from '@kloud/protocol/databases'
 
 const uuid = z.string().uuid()
 const slug = z
@@ -38,10 +47,19 @@ export const createBody = z
     slug,
     name: z.string().trim().min(1).max(100),
     connector_id: uuid,
-    version: z.literal('17.6').default('17.6'),
+    engine: z.enum(databaseEngineNames).default('postgres'),
+    /** Only the one that Kloud runs; older clients still send it. */
+    version: z.string().max(20).optional(),
     request_key: uuid,
   })
   .strict()
+/** Names of tables or collections, or null for all of them. */
+const tablesBody = z
+  .array(z.string().min(1).max(300))
+  .min(1)
+  .max(1000)
+  .nullable()
+  .default(null)
 const destinationBody = z
   .object({
     name: z.string().trim().min(1).max(100),
@@ -75,10 +93,23 @@ const destinationBody = z
   .strict()
 const limit = z
   .object({
-    destination: uuid,
-    maxBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    minimumPoints: z.number().int().min(1).max(10000),
-    reserveBytes: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    // 'server' is the backup folder that every connector has.
+    destination: z.union([uuid, z.literal('server')]),
+    maxBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(Number.MAX_SAFE_INTEGER),
+    minimumPoints: z.number().int().min(1).max(10000).default(1),
+    reserveBytes: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(1024 ** 3),
+    /** How many backups stay; the oldest goes when a new one is complete. */
+    keep: z.number().int().min(1).max(1000).optional(),
   })
   .strict()
 const policyBody = z
@@ -88,22 +119,44 @@ const policyBody = z
     cron: z.string().max(100),
     timezone: z.string().max(100),
     enabled: z.boolean().default(false),
+    tables: tablesBody,
   })
   .strict()
 export const recovery = new Hono<Env>()
 recovery.use('*', requireUser)
 const base = '/projects/:project/databases'
-async function activeHost(db: DB, id: string) {
+async function activeHost(db: DB, id: string, engine?: DatabaseEngine) {
+  const host = (
+    await db.query(
+      "SELECT capabilities FROM connectors WHERE id=$1 AND NOT revoked AND 'postgres'=ANY(capabilities)",
+      [id],
+    )
+  ).rows[0]
+  if (!host)
+    throw new HTTPException(409, {
+      message: 'Choose an active host with PostgreSQL management enabled',
+    })
+  if (
+    engine &&
+    engine !== 'postgres' &&
+    !host.capabilities.includes('databases-v1')
+  )
+    throw new HTTPException(409, {
+      message: `Update the connector on this server to run ${databaseEngines[engine].label}`,
+    })
+}
+/** An older connector would mistake a job it does not know for another one. */
+export async function demandModern(db: DB, resource: string) {
   if (
     !(
       await db.query(
-        "SELECT 1 FROM connectors WHERE id=$1 AND NOT revoked AND 'postgres'=ANY(capabilities)",
-        [id],
+        "SELECT 1 FROM database_resources r JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1 AND NOT c.revoked AND 'databases-v1'=ANY(c.capabilities)",
+        [resource],
       )
     ).rowCount
   )
     throw new HTTPException(409, {
-      message: 'Choose an active host with PostgreSQL management enabled',
+      message: 'Update the connector on this server first',
     })
 }
 async function resource(
@@ -111,32 +164,97 @@ async function resource(
   project: string,
   input: z.infer<typeof createBody>,
 ) {
-  await activeHost(db, input.connector_id)
+  const { engine } = input
+  await activeHost(db, input.connector_id, engine)
   if (await demandServerAllowed(db, project, input.connector_id))
     await demandRestrictions(db, input.connector_id)
+  const keyValue = keyValueEngines.includes(engine)
   const id = randomUUID(),
     credentials = {
-      username: 'kloud',
-      database: 'app',
+      // Redis and its relatives have one user and numbered databases.
+      username: keyValue ? 'default' : 'kloud',
+      database: keyValue ? '0' : 'app',
       password: randomBytes(32).toString('base64url'),
       adminPassword: randomBytes(32).toString('base64url'),
     }
   await db.query(
-    'INSERT INTO database_resources(id,project,slug,name,connector_id,version,encrypted_credentials) VALUES($1,$2,$3,$4,$5,$6,$7)',
+    'INSERT INTO database_resources(id,project,slug,name,connector_id,version,encrypted_credentials,engine) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',
     [
       id,
       project,
       input.slug,
       input.name,
       input.connector_id,
-      input.version,
+      databaseEngines[engine].version,
       seal(credentials),
+      engine,
     ],
   )
-  await reserve(db, project, `database:${id}`)
+  await reserve(db, project, `database:${id}`, memoryOf(engine))
   return id
 }
-async function enqueue(
+const memoryOf = (engine: DatabaseEngine) => ({
+  memory_mb: databaseEngines[engine].memory_mb,
+})
+/** The backup folder of a server, as a place that this project can use. */
+export async function serverDestination(
+  db: DB,
+  project: string,
+  connector: string,
+) {
+  const found = (
+    await db.query(
+      "SELECT id FROM backup_destinations WHERE project=$1 AND connector_id=$2 AND kind='disk' AND built_in",
+      [project, connector],
+    )
+  ).rows[0]
+  if (found) return found.id as string
+  const id = randomUUID()
+  await db.query(
+    "INSERT INTO backup_destinations(id,project,connector_id,name,kind,encrypted_config,built_in) VALUES($1,$2,$3,'This server','disk',$4,true)",
+    [id, project, connector, seal({ kind: 'disk', root: '' })],
+  )
+  return id
+}
+/** Resolves and checks where a backup of this database goes. */
+async function places(
+  db: DB,
+  project: string,
+  id: string,
+  wanted: z.infer<typeof limit>[],
+) {
+  const connector = (
+    await db.query(
+      'SELECT connector_id FROM database_resources WHERE id=$1 FOR UPDATE',
+      [id],
+    )
+  ).rows[0].connector_id as string
+  const list = []
+  for (const item of wanted)
+    list.push({
+      ...item,
+      destination:
+        item.destination === 'server'
+          ? await serverDestination(db, project, connector)
+          : item.destination,
+    })
+  const found = (
+    await db.query(
+      'SELECT id,kind FROM backup_destinations WHERE id=ANY($1::uuid[]) AND project=$2 AND connector_id=$3',
+      [list.map((item) => item.destination), project, connector],
+    )
+  ).rows
+  if (
+    found.length !== list.length ||
+    new Set(found.map((item) => item.kind)).size !== found.length
+  )
+    throw new HTTPException(400, {
+      message:
+        'Select one disk destination, one S3 destination, or both on this host',
+    })
+  return list
+}
+export async function enqueue(
   db: DB,
   user: User,
   id: string,
@@ -192,7 +310,7 @@ recovery.get(base, async (c) => {
   const access = await projectAccess(user, project)
   const rows = (
     await pool.query(
-      `SELECT r.id,r.slug,r.name,r.connector_id,r.version,r.state,r.created FROM database_resources r WHERE r.project=$1 AND ($3 OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$2 AND g.project=$1 AND (g.resource IS NULL OR g.resource=r.id))) ORDER BY r.name`,
+      `SELECT r.id,r.slug,r.name,r.connector_id,r.engine,r.version,r.state,r.created FROM database_resources r WHERE r.project=$1 AND ($3 OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$2 AND g.project=$1 AND (g.resource IS NULL OR g.resource=r.id))) ORDER BY r.name`,
       [project, user.id, access.can_manage_access],
     )
   ).rows
@@ -240,7 +358,7 @@ recovery.post(base, async (c) => {
       await demandDatabase(user, project, 'manage', null, db)
       const previous = (
         await db.query(
-          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.version FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
+          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.engine FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
           [body.request_key, project, user.id],
         )
       ).rows[0]
@@ -250,7 +368,7 @@ recovery.post(base, async (c) => {
           previous.slug !== body.slug ||
           previous.name !== body.name ||
           previous.connector_id !== body.connector_id ||
-          previous.version !== body.version
+          previous.engine !== body.engine
         )
           throw new HTTPException(409, {
             message: 'Request key was already used with different inputs',
@@ -267,13 +385,13 @@ recovery.get(`${base}/:id`, async (c) => {
   await demandDatabase(c.get('user'), c.req.param('project'), 'read', id)
   const row = (
     await pool.query(
-      'SELECT id,name,slug,version,connector_id,state FROM database_resources WHERE id=$1',
+      'SELECT id,name,slug,engine,version,connector_id,state,items,items_read FROM database_resources WHERE id=$1',
       [id],
     )
   ).rows[0]
   const jobs = (
     await pool.query(
-      'SELECT j.id,j.kind,j.state,j.created,j.started,j.finished,j.log,j.result,EXISTS(SELECT 1 FROM database_imports i WHERE i.job=j.id) AS has_import FROM database_jobs j WHERE j.resource=$1 ORDER BY sequence DESC LIMIT 50',
+      "SELECT j.id,j.kind,j.state,j.created,j.started,j.finished,j.log,j.result,EXISTS(SELECT 1 FROM database_imports i WHERE i.job=j.id) AS has_import FROM database_jobs j WHERE j.resource=$1 AND j.kind NOT IN ('tables','inspect') ORDER BY sequence DESC LIMIT 50",
       [id],
     )
   ).rows
@@ -292,7 +410,7 @@ recovery.get(`${base}/:id`, async (c) => {
   const runtime =
     (
       await pool.query(
-        "SELECT i.data->>'state' AS state,i.data->>'health' AS health,c.docker_seen AS seen,(c.docker_seen IS NULL OR c.docker_seen<now()-interval '20 seconds') AS stale FROM database_resources r JOIN inventory i ON i.connector_id=r.connector_id AND i.data->>'name'='kloud-postgres-' || r.id::text JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1",
+        "SELECT i.data->>'state' AS state,i.data->>'health' AS health,c.docker_seen AS seen,(c.docker_seen IS NULL OR c.docker_seen<now()-interval '20 seconds') AS stale FROM database_resources r JOIN inventory i ON i.connector_id=r.connector_id AND i.data->>'name'='kloud-' || r.engine || '-' || r.id::text JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1",
         [id],
       )
     ).rows[0] ?? null
@@ -313,7 +431,7 @@ recovery.get(`${base}/:id/credentials`, async (c) => {
       await demandDatabase(user, c.req.param('project'), 'reveal', id, db)
       const row = (
         await db.query(
-          'SELECT encrypted_credentials FROM database_resources WHERE id=$1',
+          'SELECT engine,encrypted_credentials FROM database_resources WHERE id=$1',
           [id],
         )
       ).rows[0]
@@ -322,8 +440,9 @@ recovery.get(`${base}/:id/credentials`, async (c) => {
       )
       return {
         ...credentials,
-        hostname: `kloud-postgres-${id}`,
-        port: 5432,
+        engine: row.engine as DatabaseEngine,
+        hostname: databaseContainer(row.engine, id),
+        port: databaseEngines[row.engine as DatabaseEngine].port,
         network: `kloud-db-${c.req.param('project')}`,
         public: await publicAccess(db, id),
       }
@@ -386,7 +505,7 @@ recovery.get(`${base}/destinations/list`, async (c) => {
   return c.json(
     (
       await pool.query(
-        'SELECT id,name,connector_id,kind FROM backup_destinations WHERE project=$1 ORDER BY name',
+        'SELECT id,name,connector_id,kind,built_in FROM backup_destinations WHERE project=$1 ORDER BY name',
         [c.req.param('project')],
       )
     ).rows,
@@ -477,30 +596,20 @@ recovery.post(`${base}/:id/policies`, async (c) => {
     c.get('user'),
     async (db, user) => {
       await demandDatabase(user, c.req.param('project'), 'backup', id, db)
-      const host = (
-        await db.query(
-          'SELECT connector_id FROM database_resources WHERE id=$1',
-          [id],
-        )
-      ).rows[0].connector_id
-      const destinations = (
-        await db.query(
-          'SELECT id,kind FROM backup_destinations WHERE id=ANY($1::uuid[]) AND project=$2 AND connector_id=$3',
-          [
-            body.destinations.map((d) => d.destination),
-            c.req.param('project'),
-            host,
-          ],
-        )
-      ).rows
       if (
-        destinations.length !== body.destinations.length ||
-        new Set(destinations.map((d) => d.kind)).size !== destinations.length
+        body.tables ||
+        body.destinations.some(
+          (item) => item.destination === 'server' || item.keep,
+        )
       )
-        throw new HTTPException(400, {
-          message:
-            'Select one disk destination, one S3 destination, or both on this host',
-        })
+        await demandModern(db, id)
+      await demandTables(db, id, body.tables)
+      const destinations = await places(
+        db,
+        c.req.param('project'),
+        id,
+        body.destinations,
+      )
       const policy = randomUUID()
       await db.query(
         'INSERT INTO backup_policies(id,resource,name,config,enabled,next_run) VALUES($1,$2,$3,$4,$5,$6)',
@@ -508,7 +617,7 @@ recovery.post(`${base}/:id/policies`, async (c) => {
           policy,
           id,
           body.name,
-          { ...body, owner: user.id },
+          { ...body, destinations, owner: user.id },
           body.enabled,
           next,
         ],
@@ -541,14 +650,85 @@ recovery.put(`${base}/:id/policies/:policy`, async (c) => {
   })
   return c.json({ saved: true })
 })
+recovery.delete(`${base}/:id/policies/:policy`, async (c) => {
+  const id = uuid.parse(c.req.param('id')),
+    policy = uuid.parse(c.req.param('policy'))
+  await permissionTransaction(c.get('user'), async (db, user) => {
+    await demandDatabase(user, c.req.param('project'), 'backup', id, db)
+    if (
+      (
+        await db.query(
+          "SELECT 1 FROM database_jobs WHERE policy=$1 AND state IN ('queued','running','unknown')",
+          [policy],
+        )
+      ).rowCount
+    )
+      throw new HTTPException(409, {
+        message: 'A backup of this schedule is still running',
+      })
+    // Its backups stay, and can be deleted one by one.
+    await db.query(
+      'UPDATE database_archives SET policy=NULL WHERE policy=$1 AND resource=$2',
+      [policy, id],
+    )
+    await db.query(
+      'UPDATE database_jobs SET policy=NULL WHERE policy=$1 AND resource=$2',
+      [policy, id],
+    )
+    const removed = await db.query(
+      'DELETE FROM backup_policies WHERE id=$1 AND resource=$2',
+      [policy, id],
+    )
+    if (!removed.rowCount) throw new HTTPException(404)
+  })
+  return c.json({ removed: true })
+})
+/** One way to refuse a choice of tables where there are none. */
+async function demandTables(db: DB, id: string, tables: string[] | null) {
+  if (!tables) return
+  const { engine } = (
+    await db.query('SELECT engine FROM database_resources WHERE id=$1', [id])
+  ).rows[0] as { engine: DatabaseEngine }
+  const { items, label } = databaseEngines[engine]
+  if (!items)
+    throw new HTTPException(400, {
+      message: `${label} can only be backed up as a whole`,
+    })
+}
 recovery.post(`${base}/:id/backups`, async (c) => {
   const id = uuid.parse(c.req.param('id')),
     body = z
-      .object({ policy: uuid, request_key: uuid })
-      .strict()
+      .union([
+        z.object({ policy: uuid, request_key: uuid }).strict(),
+        z
+          .object({
+            tables: tablesBody,
+            destinations: z
+              .array(limit)
+              .min(1)
+              .max(2)
+              .default([limit.parse({ destination: 'server' })]),
+            request_key: uuid,
+          })
+          .strict(),
+      ])
       .parse(await c.req.json())
   const job = await permissionTransaction(c.get('user'), async (db, user) => {
     await demandDatabase(user, c.req.param('project'), 'backup', id, db)
+    if (!('policy' in body)) {
+      await demandModern(db, id)
+      await demandTables(db, id, body.tables)
+      return enqueue(db, user, id, 'backup', body.request_key, {
+        tables: body.tables,
+        destinations: await places(
+          db,
+          c.req.param('project'),
+          id,
+          // Made by hand, so only removed by hand.
+          body.destinations.map(({ keep: _, ...item }) => item),
+        ),
+      })
+    }
     if (
       !(
         await db.query(
@@ -564,14 +744,16 @@ recovery.post(`${base}/:id/backups`, async (c) => {
 })
 recovery.post(`${base}/:id/restores`, async (c) => {
   const source = uuid.parse(c.req.param('id')),
-    body = createBody.extend({ archive: uuid }).parse(await c.req.json())
+    { engine: _engine, ...body } = createBody
+      .extend({ archive: uuid })
+      .parse(await c.req.json())
   const result = await permissionTransaction(
     c.get('user'),
     async (db, user) => {
       await demandDatabase(user, c.req.param('project'), 'restore', source, db)
       const archive = (
         await db.query(
-          "SELECT a.*,d.connector_id FROM database_archives a JOIN backup_destinations d ON d.id=a.destination WHERE a.id=$1 AND a.resource=$2 AND a.state='complete'",
+          "SELECT a.*,d.connector_id,r.engine FROM database_archives a JOIN backup_destinations d ON d.id=a.destination JOIN database_resources r ON r.id=a.resource WHERE a.id=$1 AND a.resource=$2 AND a.state='complete'",
           [body.archive, source],
         )
       ).rows[0]
@@ -587,7 +769,7 @@ recovery.post(`${base}/:id/restores`, async (c) => {
         })
       const previous = (
         await db.query(
-          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.version FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
+          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.engine FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
           [body.request_key, c.req.param('project'), user.id],
         )
       ).rows[0]
@@ -605,7 +787,10 @@ recovery.post(`${base}/:id/restores`, async (c) => {
           })
         return { id: previous.id, resource: previous.resource }
       }
-      const id = await resource(db, c.req.param('project'), body)
+      const id = await resource(db, c.req.param('project'), {
+        ...body,
+        engine: archive.engine,
+      })
       await db.query(
         "INSERT INTO database_grants(user_id,project,resource,capability) SELECT $1,$2,$3,unnest(ARRAY['read','manage','backup','restore']) FROM memberships WHERE user_id=$1 AND project_slug=$2 ON CONFLICT DO NOTHING",
         [user.id, c.req.param('project'), id],
@@ -639,7 +824,7 @@ recovery.post(`${base}/imports`, async (c) => {
       await demandDatabase(user, c.req.param('project'), 'restore', null, db)
       const previous = (
         await db.query(
-          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.version FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
+          'SELECT j.id,j.resource,j.kind,j.config,r.slug,r.name,r.connector_id,r.engine FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE request_key=$1 AND r.project=$2 AND actor=$3',
           [body.request_key, c.req.param('project'), user.id],
         )
       ).rows[0]
@@ -800,9 +985,10 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       ).rowCount
     )
       throw new HTTPException(401)
+    await removeOldFiles(db)
     // An expired lease is uncertain. Never automatically execute a duplicate restore.
     await db.query(
-      "UPDATE database_jobs SET state='unknown',finished=now(),log='Worker lease expired; inspect the host before any recovery operation. No automatic retry.' WHERE connector_id=$1 AND state='running' AND started<now()-interval '65 minutes'",
+      "UPDATE database_jobs SET state=CASE WHEN kind IN ('logs','tables','inspect','export','test-destination') THEN 'failed' ELSE 'unknown' END,finished=now(),log='Worker lease expired; inspect the host before any recovery operation. No automatic retry.' WHERE connector_id=$1 AND state='running' AND started<now()-interval '65 minutes'",
       [c.get('connector')],
     )
     if (
@@ -833,7 +1019,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
     }
     const row = (
       await db.query(
-        "SELECT j.*,r.project,r.slug,r.version,r.encrypted_credentials FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.connector_id=$1 AND j.state='queued' AND (j.kind='reconcile' OR NOT EXISTS(SELECT 1 FROM database_jobs uncertain WHERE uncertain.connector_id=j.connector_id AND uncertain.state='unknown')) ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j",
+        "SELECT j.*,r.project,r.slug,r.engine,r.version,r.encrypted_credentials FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.connector_id=$1 AND j.state='queued' AND (j.kind='reconcile' OR NOT EXISTS(SELECT 1 FROM database_jobs uncertain WHERE uncertain.connector_id=j.connector_id AND uncertain.state='unknown')) ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j",
         [c.get('connector')],
       )
     ).rows[0]
@@ -847,16 +1033,17 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
     ).rows[0]
     try {
       if (!actor) throw new Error('owner unavailable')
-      const cap: Capability =
-        row.kind === 'backup'
-          ? 'backup'
-          : row.kind === 'restore' || row.kind === 'import'
-            ? 'restore'
-            : row.kind === 'logs'
-              ? 'read'
-              : row.kind === 'test-destination'
-                ? 'destinations'
-                : 'manage'
+      const cap: Capability = ['backup', 'delete-archive'].includes(row.kind)
+        ? 'backup'
+        : ['restore', 'import', 'replace', 'export', 'inspect'].includes(
+              row.kind,
+            )
+          ? 'restore'
+          : ['logs', 'tables'].includes(row.kind)
+            ? 'read'
+            : row.kind === 'test-destination'
+              ? 'destinations'
+              : 'manage'
       await demandDatabase(
         actor,
         row.project,
@@ -868,11 +1055,24 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
             : row.resource,
         db,
       )
+      if (['replace', 'inspect'].includes(row.kind) && row.config.source)
+        await demandDatabase(
+          actor,
+          row.project,
+          'restore',
+          row.config.source,
+          db,
+        )
       if (['create', 'restore', 'import'].includes(row.kind)) {
         if (await demandServerAllowed(db, row.project, row.connector_id))
           await demandRestrictions(db, row.connector_id)
       }
-      guest = await reserve(db, row.project, `database:${row.resource}`)
+      guest = await reserve(
+        db,
+        row.project,
+        `database:${row.resource}`,
+        memoryOf(row.engine),
+      )
     } catch {
       await db.query(
         "UPDATE database_jobs SET state='cancelled',finished=now(),log='Current database permission or account access was revoked' WHERE id=$1",
@@ -881,19 +1081,23 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       return null
     }
     let backup: any = null
-    if (row.policy) {
-      const policy = (
-        await db.query(
-          'SELECT config FROM backup_policies WHERE id=$1 AND resource=$2',
-          [row.policy, row.resource],
-        )
-      ).rows[0]
-      if (!policy) throw new Error('Policy unavailable')
+    const policy = row.policy
+      ? (
+          await db.query(
+            'SELECT config FROM backup_policies WHERE id=$1 AND resource=$2',
+            [row.policy, row.resource],
+          )
+        ).rows[0]
+      : null
+    if (row.policy && !policy) throw new Error('Policy unavailable')
+    const plan = policy?.config ?? row.config
+    if (plan.destinations)
       backup = {
-        id: row.policy,
-        ...policy.config,
+        ...plan,
+        // Names the folder. Backups made by hand share the one of the database.
+        id: row.policy ?? row.resource,
         destinations: await Promise.all(
-          policy.config.destinations.map(async (d: any) => {
+          plan.destinations.map(async (d: any) => {
             const dest = (
               await db.query(
                 'SELECT encrypted_config FROM backup_destinations WHERE id=$1 AND project=$2 AND connector_id=$3',
@@ -903,25 +1107,51 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
             if (!dest) throw new Error('Destination unavailable')
             const points = (
               await db.query(
-                "SELECT id,metadata,created FROM database_archives WHERE policy=$1 AND destination=$2 AND state='complete' ORDER BY created",
-                [row.policy, d.destination],
+                "SELECT id,metadata,created FROM database_archives WHERE policy IS NOT DISTINCT FROM $1 AND resource=$3 AND destination=$2 AND state='complete' AND (metadata ? 'before_restore')=$4 ORDER BY created",
+                [
+                  row.policy,
+                  d.destination,
+                  row.resource,
+                  row.kind === 'replace',
+                ],
               )
             ).rows
             return { ...d, config: unseal(dest.encrypted_config), points }
           }),
         ),
       }
-    }
     let archive: any = null
-    if (row.kind === 'restore') {
+    if (row.config.archive) {
       const a = (
         await db.query(
           "SELECT a.*,d.encrypted_config FROM database_archives a JOIN backup_destinations d ON d.id=a.destination WHERE a.id=$1 AND a.state='complete'",
           [row.config.archive],
         )
       ).rows[0]
-      if (!a) throw new Error('Backup unavailable')
+      if (!a) {
+        await db.query(
+          "UPDATE database_jobs SET state='cancelled',finished=now(),log='This backup no longer exists' WHERE id=$1",
+          [row.id],
+        )
+        return null
+      }
       archive = { ...a.metadata, destination: unseal(a.encrypted_config) }
+    }
+    let transfer: { parts: number; checksum: string } | null = null
+    if (row.config.transfer && row.kind !== 'export') {
+      transfer = (
+        await db.query(
+          'SELECT checksum,(SELECT count(*)::int FROM database_transfer_parts p WHERE p.transfer=t.id) AS parts FROM database_transfers t WHERE id=$1 AND ready',
+          [row.config.transfer],
+        )
+      ).rows[0]
+      if (!transfer) {
+        await db.query(
+          "UPDATE database_jobs SET state='cancelled',finished=now(),log='The uploaded file is gone. Kloud only keeps it for a day.' WHERE id=$1",
+          [row.id],
+        )
+        return null
+      }
     }
     const destination =
       row.kind === 'test-destination'
@@ -950,6 +1180,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       resource: row.resource,
       project: row.project,
       slug: row.slug,
+      engine: row.engine,
       version: row.version,
       kind: row.kind,
       credentials: unseal(row.encrypted_credentials),
@@ -957,11 +1188,54 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       backup,
       archive,
       upload,
+      transfer,
+      ...(row.kind === 'replace' ? { all: row.config.all } : {}),
       destination: destination ? unseal(destination.encrypted_config) : null,
       reconciliation: row.kind === 'reconcile' ? row.config : null,
     }
   })
   return c.json({ job })
+})
+/** The file of a job that this server is working on. */
+async function jobFile(
+  db: DB,
+  job: string,
+  connector: string,
+  sending: boolean,
+) {
+  const row = (
+    await db.query(
+      "SELECT config->>'transfer' AS transfer FROM database_jobs WHERE id=$1 AND connector_id=$2 AND state='running' AND (kind='export')=$3",
+      [uuid.parse(job), connector, sending],
+    )
+  ).rows[0]
+  if (!row?.transfer) throw new HTTPException(404)
+  return row.transfer as string
+}
+const partNumber = z.coerce.number().int().min(0)
+recoveryWorker.get('/connectors/recovery/:id/parts/:part', async (c) => {
+  const { id, part } = c.req.param()
+  const content = await readPart(
+    pool,
+    await jobFile(pool, id, c.get('connector'), false),
+    partNumber.parse(part),
+  )
+  if (!content) throw new HTTPException(404)
+  c.header('Content-Type', 'application/octet-stream')
+  return c.body(new Uint8Array(content))
+})
+recoveryWorker.post('/connectors/recovery/:id/parts/:part', async (c) => {
+  const { id, part } = c.req.param()
+  const content = Buffer.from(await c.req.arrayBuffer())
+  await transaction(async (db) =>
+    addPart(
+      db,
+      await jobFile(db, id, c.get('connector'), true),
+      partNumber.parse(part),
+      content,
+    ),
+  )
+  return c.json({ saved: true })
 })
 recoveryWorker.post('/connectors/recovery/sync', async (c) =>
   c.json(
@@ -1068,19 +1342,18 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
         "UPDATE database_resources SET state='ready' WHERE id=$1",
         [row.resource],
       )
-    if (row.kind === 'backup' && row.policy) {
-      for (const artifact of body.artifacts) {
-        if (
-          !(
-            await db.query(
-              "SELECT 1 FROM backup_policies WHERE id=$1 AND config->'destinations' @> $2::jsonb",
-              [
+    if (['backup', 'replace'].includes(row.kind)) {
+      const allowed = (
+        row.policy
+          ? ((
+              await db.query('SELECT config FROM backup_policies WHERE id=$1', [
                 row.policy,
-                JSON.stringify([{ destination: artifact.destination }]),
-              ],
-            )
-          ).rowCount
-        )
+              ])
+            ).rows[0]?.config.destinations ?? [])
+          : (row.config.destinations ?? [])
+      ).map((item: any) => item.destination)
+      for (const artifact of body.artifacts) {
+        if (!allowed.includes(artifact.destination))
           throw new HTTPException(400)
         await db.query(
           'INSERT INTO database_archives(id,job,resource,policy,destination,state,metadata) VALUES($1,$2,$3,$4,$5,$6,$7)',
@@ -1097,10 +1370,34 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
       }
       if (body.pruned.length)
         await db.query(
-          "UPDATE database_archives SET state='pruned' WHERE id=ANY($1::uuid[]) AND policy=$2 AND resource=$3",
+          "UPDATE database_archives SET state='pruned' WHERE id=ANY($1::uuid[]) AND policy IS NOT DISTINCT FROM $2 AND resource=$3",
           [body.pruned, row.policy, row.resource],
         )
     }
+    if (row.kind === 'tables' && body.state === 'succeeded')
+      await db.query(
+        'UPDATE database_resources SET items=$2,items_read=now() WHERE id=$1',
+        [
+          row.resource,
+          JSON.stringify(
+            z
+              .array(z.object({ name: z.string(), bytes: z.number() }))
+              .nullable()
+              .parse(body.result.items),
+          ),
+        ],
+      )
+    if (row.kind === 'export' && body.state === 'succeeded')
+      await finish(db, row.config.transfer)
+    if (row.kind === 'replace' && body.state === 'succeeded')
+      await db.query('UPDATE database_resources SET items=NULL WHERE id=$1', [
+        row.resource,
+      ])
+    if (row.kind === 'delete-archive' && body.state === 'succeeded')
+      await db.query(
+        "UPDATE database_archives SET state='pruned' WHERE id=$1 AND resource=$2",
+        [row.config.archive, row.resource],
+      )
     // Imported bytes remain until a terminal acknowledged outcome, then release staging.
     if (body.state === 'succeeded')
       await db.query('DELETE FROM database_imports WHERE job=$1', [row.id])

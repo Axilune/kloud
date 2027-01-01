@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { retentionPlan, signedS3Request } from './postgres-storage.js'
-import { archiveVersions } from './postgres-recovery.js'
+import { restoreProblem } from '@kloud/protocol/databases'
+import { archiveVersions } from './database-engines.js'
 
 test('retention preserves minimum points and rejects storage-cap conflicts without pruning protected points', () => {
   const points = [1, 2, 3].map((n) => ({
@@ -65,11 +66,8 @@ test('PostgreSQL archive preflight derives actual versions and extensions from a
       extensions: ['pgcrypto', 'plpgsql'],
     },
   )
-  assert.throws(
-    () =>
-      archiveVersions(
-        '; Dumped from database version: 18.1\n; Dumped by pg_dump version: 18.1',
-      ),
+  assert.match(
+    restoreProblem('postgres', { engine: 'postgres', version: '18.1' })!,
     /newer/,
   )
   assert.throws(

@@ -5,6 +5,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { protectedPorts, validCidr } from '@kloud/protocol/forwarding'
+import { databaseEngines, type DatabaseEngine } from '@kloud/protocol/databases'
 import { pool } from './db.js'
 import { requireUser, type Env } from './auth.js'
 import { demandDatabase } from './database-permissions.js'
@@ -40,10 +41,18 @@ async function usedPorts(db: Database, connector: string, except: string) {
   return new Set(rows.map((row) => row.port))
 }
 
+/** What others on the way can read, which depends on how each type signs in. */
+const noteOf = (engine: DatabaseEngine) =>
+  ['redis', 'valkey', 'keydb', 'clickhouse'].includes(engine)
+    ? `${databaseEngines[engine].label} also sends the password itself without encryption, so only open it for IP addresses you trust.`
+    : ['mysql', 'mariadb'].includes(engine)
+      ? 'Most programs encrypt the connection by themselves, but they cannot check that they reached the right server.'
+      : 'Connections are not encrypted. The password itself is never sent, but the data is readable along the way.'
+
 export async function publicAccess(db: Database, id: string) {
   const row = (
     await db.query(
-      `SELECT p.port,p.sources,p.error,(p.applied=p.generation AND p.error IS NULL AND p.reported>now()-interval '60 seconds') AS open,
+      `SELECT r.engine,p.port,p.sources,p.error,(p.applied=p.generation AND p.error IS NULL AND p.reported>now()-interval '60 seconds') AS open,
         COALESCE(split_part(n.endpoint,':',1),c.public_addresses->'ipv4'->>'address') AS hostname
        FROM database_public p JOIN database_resources r ON r.id=p.resource JOIN connectors c ON c.id=r.connector_id
        LEFT JOIN mesh_nodes n ON n.connector_id=c.id WHERE p.resource=$1`,
@@ -57,7 +66,7 @@ export async function publicAccess(db: Database, id: string) {
     sources: row.sources as string[],
     open: row.open === true,
     error: row.error as string | null,
-    note: 'Connections are not encrypted. The password itself is never sent, but the data is readable along the way.',
+    note: noteOf(row.engine),
   }
 }
 
@@ -103,7 +112,7 @@ databasePublic.put(path, async (c) => {
       // Locks the server, so two databases cannot pick the same port.
       const host = (
         await db.query(
-          'SELECT c.id,c.capabilities FROM connectors c JOIN database_resources r ON r.connector_id=c.id WHERE r.id=$1 AND r.project=$2 AND NOT c.revoked FOR UPDATE OF c',
+          'SELECT c.id,c.capabilities,r.engine FROM connectors c JOIN database_resources r ON r.connector_id=c.id WHERE r.id=$1 AND r.project=$2 AND NOT c.revoked FOR UPDATE OF c',
           [id, project],
         )
       ).rows[0]
@@ -121,10 +130,11 @@ databasePublic.put(path, async (c) => {
       ).rows[0]?.port as number | undefined
       let port = body.port ?? current
       if (port === undefined) {
+        const usual = databaseEngines[host.engine as DatabaseEngine].port
         const [from, to] =
           space?.limits.ports && !space.limits.trusted
             ? [space.limits.ports.from, space.limits.ports.to]
-            : [5432, 5532]
+            : [usual, usual + 100]
         for (let next = from; next <= to && port === undefined; next++)
           if (!used.has(next) && !protectedPorts.includes(next)) port = next
       }
@@ -183,7 +193,7 @@ export async function syncPublicDatabases(
   return {
     databases: (
       await db.query(
-        'SELECT p.resource AS id,r.project,p.port,p.sources,p.generation FROM database_public p JOIN database_resources r ON r.id=p.resource WHERE r.connector_id=$1 ORDER BY p.resource',
+        'SELECT p.resource AS id,r.engine,r.project,p.port,p.sources,p.generation FROM database_public p JOIN database_resources r ON r.id=p.resource WHERE r.connector_id=$1 ORDER BY p.resource',
         [connector],
       )
     ).rows,

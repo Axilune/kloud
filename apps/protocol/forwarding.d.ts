@@ -18,6 +18,7 @@ export const protectedPorts: number[]
 export const listenerSchema: z.ZodType<ListenerConfig>
 export interface PublicDatabase {
   id: string
+  engine?: string
   project: string
   port: number
   sources: string[]

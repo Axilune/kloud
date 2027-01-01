@@ -6,7 +6,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readConfig } from './config.js'
-import { executeDatabaseJob } from './postgres-recovery.js'
+import { executeDatabaseJob } from './database-jobs.js'
 import { openDatabases } from './database-public.js'
 
 // Runs on the same throwaway Docker host as the shared space test.

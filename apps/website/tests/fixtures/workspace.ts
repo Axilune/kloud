@@ -184,6 +184,7 @@ export async function workspace(
           slug: 'data',
           name: 'Data',
           connector_id: cloud,
+          engine: 'postgres',
           version: '17.6',
           state: 'ready',
           created: now,
@@ -202,6 +203,7 @@ export async function workspace(
       id: database,
       name: 'Data',
       slug: 'data',
+      engine: 'postgres',
       version: '17.6',
       connector_id: cloud,
       state: 'ready',
@@ -213,6 +215,7 @@ export async function workspace(
     },
     [`GET ${store}/public`]: { public: null },
     [`GET ${store}/credentials`]: {
+      engine: 'postgres',
       username: 'kloud',
       database: 'app',
       password,

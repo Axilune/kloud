@@ -6,6 +6,11 @@ import {
   publicDatabasesSchema,
   type PublicDatabase,
 } from '@kloud/protocol/forwarding'
+import {
+  databaseContainer,
+  databaseEngines,
+  type DatabaseEngine,
+} from '@kloud/protocol/databases'
 import type { ConnectorConfig } from './config.js'
 import { dockerTools } from './mesh.js'
 
@@ -37,9 +42,12 @@ export async function openDatabases(
   const reports: PublicReport[] = []
   for (const item of databases) {
     const name = `kloud-postgres-public-${item.id}`
-    const target = `kloud-postgres-${item.id}`
+    const kind = (item.engine ?? 'postgres') as DatabaseEngine
+    const target = databaseContainer(kind, item.id)
     let error: string | null = null
     try {
+      const port = databaseEngines[kind]?.port
+      if (!port) throw new Error('Update the connector on this server first')
       if (!image) throw new Error('This needs the packaged connector image')
       const network = `kloud-db-${item.project}`
       const database = await find(`/containers/${target}/json`)
@@ -51,7 +59,7 @@ export async function openDatabases(
       )
         throw new Error('The database is not on this server')
       const version = createHash('sha256')
-        .update(JSON.stringify([image, network, item.port, item.sources]))
+        .update(JSON.stringify([image, network, item.port, port, item.sources]))
         .digest('hex')
       const current = await find(`/containers/${name}/json`)
       if (current && current.Config.Labels?.[label] !== item.id)
@@ -71,7 +79,7 @@ export async function openDatabases(
             '--network',
             network,
             '--publish',
-            `${item.port}:5432`,
+            `${item.port}:${port}`,
             '--restart',
             'unless-stopped',
             '--user',
@@ -93,7 +101,7 @@ export async function openDatabases(
             '--label',
             `kloud.version=${version}`,
             '--env',
-            `DATABASE_PUBLIC=${JSON.stringify({ target, sources: item.sources })}`,
+            `DATABASE_PUBLIC=${JSON.stringify({ target, port, sources: item.sources })}`,
             image,
             'node',
             'apps/connector/dist/database-public-node.js',

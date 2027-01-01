@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createWriteStream, createReadStream } from 'node:fs'
 import {
+  appendFile,
   mkdir,
   writeFile,
   realpath,
@@ -12,12 +13,27 @@ import {
   open,
   rmdir,
 } from 'node:fs/promises'
-import { join, resolve, relative, isAbsolute } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ConnectorConfig } from './config.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
 import { publicDatabases } from './database-public.js'
 import { guard, guestHost, guestNetwork, guestOf } from './guest.js'
+import {
+  databaseContainer,
+  databaseEngines,
+  restoreProblem,
+  type DatabaseEngine,
+} from '@kloud/protocol/databases'
+import {
+  demandSecrets,
+  drivers,
+  type Contents,
+  type Context,
+  type Credentials,
+  type ExecOptions,
+  type Item,
+} from './database-engines.js'
 import {
   fileChecksum,
   retentionPlan,
@@ -26,40 +42,62 @@ import {
   type RetainedPoint,
 } from './postgres-storage.js'
 
-type Credentials = {
-  username: string
-  password: string
-  adminPassword: string
-  database: string
+interface Transfer {
+  parts: number
+  checksum: string
 }
 type Job = {
   id: string
   resource: string
   project: string
   slug: string
+  /** Missing from a Kloud that only knows PostgreSQL. */
+  engine?: string
   version: string
   kind: string
   credentials: Credentials
   backup: any
   archive: any
   upload: any
+  /** A file that someone uploaded, in parts. */
+  transfer?: Transfer | null
+  /** Replace everything, or only what the backup holds. */
+  all?: boolean
   reconciliation?: { unknown_job: string; unknown_kind: string }
   destination?: any
   guest?: unknown
 }
+/** How files travel between a person and this server, through the API. */
+export interface JobFiles {
+  archive: () => Promise<Uint8Array>
+  part: (index: number) => Promise<Uint8Array>
+  send: (index: number, content: Uint8Array) => Promise<unknown>
+}
+const partBytes = 8 * 1024 * 1024
+// Nothing is changed by these, so there is nothing to check when one is lost.
+const harmless = ['logs', 'tables', 'inspect', 'export', 'test-destination']
 const uuidPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 function identifiers(job: Job) {
+  const engineName = (job.engine ?? 'postgres') as DatabaseEngine
   if (
     !uuidPattern.test(job.id) ||
     !uuidPattern.test(job.resource) ||
     !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(job.project) ||
-    job.version !== '17.6'
+    !Object.hasOwn(drivers, engineName)
   )
     throw new Error('Invalid database job identity')
+  const info = databaseEngines[engineName]
+  if (job.version !== info.version)
+    throw new Error(
+      `This server runs ${info.label} ${info.version}. Update its connector to use ${job.version}.`,
+    )
   return {
-    container: `kloud-postgres-${job.resource}`,
-    volume: `kloud-postgres-${job.resource}`,
+    engineName,
+    info,
+    driver: drivers[engineName],
+    container: databaseContainer(engineName, job.resource),
+    volume: databaseContainer(engineName, job.resource),
     network: `kloud-db-${job.project}`,
   }
 }
@@ -67,7 +105,7 @@ function docker(
   config: ConnectorConfig,
   args: string[],
   signal: AbortSignal,
-  options: { password?: string; output?: string; input?: string } = {},
+  options: ExecOptions = {},
 ) {
   return new Promise<string>((resolveCommand, reject) => {
     const child = spawn(
@@ -76,10 +114,7 @@ function docker(
       {
         signal,
         killSignal: 'SIGKILL',
-        env: {
-          ...commandEnvironment('docker'),
-          ...(options.password ? { PGPASSWORD: options.password } : {}),
-        },
+        env: { ...commandEnvironment('docker'), ...options.env },
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     )
@@ -100,12 +135,14 @@ function docker(
     if (file) child.stdout.pipe(file)
     else
       child.stdout.on('data', (chunk: Buffer) => {
-        output = (output + chunk.toString()).slice(-1024 * 1024)
+        output = (output + chunk.toString()).slice(-4 * 1024 * 1024)
       })
     child.stderr.on('data', (chunk: Buffer) => {
       error = (error + chunk.toString()).slice(-2000)
       if (args[0] === 'logs') output = (output + chunk.toString()).slice(-15000)
     })
+    // A command that stops early closes its input; its own error says why.
+    child.stdin.on('error', () => {})
     if (options.input) {
       const input = createReadStream(options.input)
       input.on('error', fail)
@@ -117,7 +154,10 @@ function docker(
         file?.destroy()
         fail(
           new Error(
-            `PostgreSQL/Docker command failed (${code}). ${args.includes('pg_restore') || args.includes('psql') ? 'Inspect PostgreSQL version, extension support, permissions and target state.' : error.replaceAll(options.password ?? '\u0000', '[redacted]')}`,
+            Object.values(options.env ?? {}).reduce(
+              (text, value) => text.split(value).join('[redacted]'),
+              error.trim() || `Docker command failed (${code})`,
+            ),
           ),
         )
         return
@@ -128,6 +168,57 @@ function docker(
       } else resolveCommand(output)
     })
   })
+}
+function contextOf(
+  job: Job,
+  config: ConnectorConfig,
+  signal: AbortSignal,
+): Context {
+  const { container } = identifiers(job)
+  const status = async () =>
+    (await engine(config.dockerSocket, 'GET', `/containers/${container}/json`))
+      .State
+  return {
+    container,
+    credentials: job.credentials,
+    id: job.id,
+    signal,
+    exec: (command, options = {}) =>
+      docker(
+        config,
+        [
+          'exec',
+          ...(options.input ? ['--interactive'] : []),
+          ...Object.keys(options.env ?? {}).flatMap((name) => ['--env', name]),
+          container,
+          ...command,
+        ],
+        signal,
+        options,
+      ),
+    copy: (from, to) =>
+      docker(config, ['cp', from, `${container}:${to}`], signal),
+    act: (action) =>
+      docker(
+        config,
+        action === 'stop'
+          ? ['stop', '--time', '60', container]
+          : ['start', container],
+        signal,
+      ),
+    running: async () => {
+      const state = await status()
+      return state.Running && !state.Restarting
+    },
+    logs: async () => {
+      const { StartedAt } = await status()
+      return docker(
+        config,
+        ['logs', '--tail', '200', '--since', StartedAt, container],
+        signal,
+      )
+    },
+  }
 }
 async function ownedContainer(job: Job, config: ConnectorConfig) {
   const { container } = identifiers(job)
@@ -147,8 +238,11 @@ async function provision(
   job: Job,
   config: ConnectorConfig,
   signal: AbortSignal,
+  stage: string,
 ) {
-  const { container, volume, network } = identifiers(job)
+  const { container, volume, network, info, driver, engineName } =
+    identifiers(job)
+  demandSecrets(job.credentials)
   try {
     await engine(config.dockerSocket, 'GET', `/containers/${container}/json`)
     throw new Error(
@@ -197,8 +291,7 @@ async function provision(
         },
       })
   }
-  const image = 'postgres:17.6-alpine'
-  await docker(config, ['pull', image], signal)
+  await docker(config, ['pull', '--quiet', info.image], signal)
   await engine(config.dockerSocket, 'POST', '/volumes/create', {
     Name: volume,
     Labels: { 'kloud.database': job.resource, 'kloud.project': job.project },
@@ -208,19 +301,16 @@ async function provision(
     'POST',
     `/containers/create?name=${container}`,
     {
-      Image: image,
-      Env: [
-        `POSTGRES_PASSWORD=${job.credentials.adminPassword}`,
-        'POSTGRES_USER=postgres',
-        'POSTGRES_DB=postgres',
-      ],
+      Image: info.image,
+      Env: driver.env(job.credentials),
+      ...(driver.command ? { Cmd: driver.command } : {}),
       Labels: {
         'kloud.project': job.project,
         'kloud.application': `database-${job.slug}`,
         'kloud.database': job.resource,
       },
       Healthcheck: {
-        Test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres'],
+        Test: ['CMD-SHELL', driver.health],
         Interval: 5e9,
         Timeout: 5e9,
         Retries: 12,
@@ -231,7 +321,7 @@ async function provision(
           {
             Type: 'volume',
             Source: volume,
-            Target: '/var/lib/postgresql/data',
+            Target: driver.data,
           },
         ],
         LogConfig: {
@@ -239,59 +329,43 @@ async function provision(
           Config: { 'max-size': '10m', 'max-file': '3' },
         },
         ...(guest ? guestHost(guest, network) : {}),
+        // ClickHouse starts many threads, which count as processes.
+        ...(guest && engineName === 'clickhouse' ? { PidsLimit: 4096 } : {}),
       },
       NetworkingConfig: {
         EndpointsConfig: { [network]: { Aliases: [container] } },
       },
     },
   )
+  const context = contextOf(job, config, signal)
+  if (driver.settings) {
+    const file = join(stage, 'settings')
+    await writeFile(
+      file,
+      driver.settings.text(job.credentials, guest?.memory_mb ?? null),
+      { mode: 0o644 },
+    )
+    await context.copy(file, driver.settings.path)
+    await rm(file)
+  }
   await engine(config.dockerSocket, 'POST', `/containers/${result.Id}/start`)
-  const deadline = Date.now() + 120000
+  const deadline = Date.now() + 180000
   while (Date.now() < deadline) {
     signal.throwIfAborted()
     const data = await ownedContainer(job, config)
     if (data.State.Health?.Status === 'healthy') break
-    if (!data.State.Running) throw new Error('PostgreSQL did not start')
+    if (!data.State.Running) throw new Error(`${info.label} did not start`)
     await delay(1000, undefined, { signal })
   }
   const healthy = await ownedContainer(job, config)
   if (healthy.State.Health?.Status !== 'healthy')
-    throw new Error('PostgreSQL readiness timed out')
-  if (!/^[A-Za-z0-9_-]{43}$/.test(job.credentials.password))
-    throw new Error('Invalid generated database password')
-  await docker(
-    config,
-    [
-      'exec',
-      '-e',
-      'PGPASSWORD',
-      container,
-      'psql',
-      '--username=postgres',
-      '--dbname=postgres',
-      '--set=ON_ERROR_STOP=1',
-      '--command',
-      `CREATE ROLE kloud LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${job.credentials.password}';`,
-    ],
-    signal,
-    { password: job.credentials.adminPassword },
-  )
-  await docker(
-    config,
-    [
-      'exec',
-      '-e',
-      'PGPASSWORD',
-      container,
-      'createdb',
-      '--username=postgres',
-      '--owner=kloud',
-      '--template=template0',
-      'app',
-    ],
-    signal,
-    { password: job.credentials.adminPassword },
-  )
+    throw new Error(`${info.label} readiness timed out`)
+  while (driver.ready && !(await driver.ready(context))) {
+    if (Date.now() > deadline)
+      throw new Error(`${info.label} readiness timed out`)
+    await delay(500, undefined, { signal })
+  }
+  await driver.prepare?.(context)
 }
 async function stopFailedTarget(job: Job, config: ConnectorConfig) {
   try {
@@ -304,150 +378,43 @@ async function stopFailedTarget(job: Job, config: ConnectorConfig) {
       )
   } catch {}
 }
-export function archiveVersions(list: string) {
-  const source = /Dumped from database version:\s*([\d.]+)/.exec(list)?.[1],
-    client = /Dumped by pg_dump version:\s*([\d.]+)/.exec(list)?.[1]
-  if (!source || !client)
-    throw new Error(
-      'Archive does not expose its source and dump-client versions',
-    )
-  if (Number(source.split('.')[0]) > 17 || Number(client.split('.')[0]) > 17)
-    throw new Error(
-      'This archive requires a newer PostgreSQL target/client; target version is 17.6',
-    )
-  const extensions = [
-    ...list.matchAll(/\bEXTENSION\s+-\s+([A-Za-z_][A-Za-z0-9_-]*)/g),
-  ].map((m) => m[1]!)
-  return {
-    sourceVersion: source,
-    dumpClientVersion: client,
-    extensions: [...new Set(extensions)],
-  }
-}
-async function restoreArchive(
+/** Says what a file holds, and refuses one that this database cannot take. */
+async function examine(
   job: Job,
   config: ConnectorConfig,
   path: string,
   signal: AbortSignal,
+): Promise<Contents> {
+  const { driver, engineName } = identifiers(job)
+  const contents = await driver.inspect(contextOf(job, config, signal), path)
+  const problem = restoreProblem(engineName, contents)
+  if (problem) throw new Error(problem)
+  return contents
+}
+/** Fills a new database. Its container is stopped and kept when that fails. */
+async function restoreNew(
+  job: Job,
+  config: ConnectorConfig,
+  path: string,
+  signal: AbortSignal,
+  stage: string,
 ) {
-  const handle = await open(path, 'r')
-  const signature = Buffer.alloc(5)
+  const { driver } = identifiers(job)
+  await provision(job, config, signal, stage)
   try {
-    await handle.read(signature, 0, 5, 0)
-  } finally {
-    await handle.close()
-  }
-  const header = signature.toString()
-  if (header !== 'PGDMP')
-    throw new Error('Only PostgreSQL custom-format archives are supported')
-  await provision(job, config, signal)
-  const { container } = identifiers(job),
-    remote = `/tmp/kloud-import-${job.id}.dump`
-  try {
-    await docker(config, ['cp', path, `${container}:${remote}`], signal)
-    const list = await docker(
-      config,
-      ['exec', container, 'pg_restore', '--list', remote],
-      signal,
-    )
-    const metadata = archiveVersions(list)
-    const available = (
-      await docker(
-        config,
-        [
-          'exec',
-          '-e',
-          'PGPASSWORD',
-          container,
-          'psql',
-          '--username=postgres',
-          '--dbname=app',
-          '--tuples-only',
-          '--no-align',
-          '--command',
-          'SELECT name FROM pg_available_extensions',
-        ],
-        signal,
-        { password: job.credentials.adminPassword },
-      )
-    )
-      .trim()
-      .split('\n')
-    const missing = metadata.extensions.filter((e) => !available.includes(e))
-    if (missing.length)
-      throw new Error(`Target lacks required extensions: ${missing.join(', ')}`)
-    // Extension installation is explicit and identifier-validated, before restricted-role restore.
-    for (const extension of metadata.extensions)
-      await docker(
-        config,
-        [
-          'exec',
-          '-e',
-          'PGPASSWORD',
-          container,
-          'psql',
-          '--username=postgres',
-          '--dbname=app',
-          '--set=ON_ERROR_STOP=1',
-          '--command',
-          `CREATE EXTENSION IF NOT EXISTS "${extension}";`,
-        ],
-        signal,
-        { password: job.credentials.adminPassword },
-      )
-    await docker(
-      config,
-      [
-        'exec',
-        '-e',
-        'PGPASSWORD',
-        container,
-        'pg_restore',
-        '--username=kloud',
-        '--dbname=app',
-        '--no-owner',
-        '--no-acl',
-        '--exit-on-error',
-        '--single-transaction',
-        remote,
-      ],
-      signal,
-      { password: job.credentials.password },
-    )
-    const tables = await docker(
-      config,
-      [
-        'exec',
-        '-e',
-        'PGPASSWORD',
-        container,
-        'psql',
-        '--username=kloud',
-        '--dbname=app',
-        '--tuples-only',
-        '--no-align',
-        '--command',
-        "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')",
-      ],
-      signal,
-      { password: job.credentials.password },
-    )
-    return {
-      ...metadata,
-      tables: Number(tables.trim()),
-      ownership: 'remapped to kloud; ACLs omitted',
-    }
+    const contents = await examine(job, config, path, signal)
+    await driver.restore(contextOf(job, config, signal), path, {
+      all: true,
+      contents,
+    })
+    return { sourceVersion: contents.version, items: names(contents.items) }
   } catch (e) {
     await stopFailedTarget(job, config)
     throw e
-  } finally {
-    await docker(
-      config,
-      ['exec', container, 'rm', '-f', remote],
-      AbortSignal.timeout(10000),
-    ).catch(() => {})
   }
 }
+// Long lists are only shown, so a part of them will do.
+const names = (items: string[] | null) => items?.slice(0, 1000) ?? null
 async function diskDirectory(root: string, policy: string) {
   if (!uuidPattern.test(policy))
     throw new Error('Invalid backup policy identity')
@@ -457,7 +424,8 @@ async function diskDirectory(root: string, policy: string) {
       'Set administrator-controlled BACKUP_DISK_ROOT before using disk backups',
     )
   const base = await realpath(allowed),
-    target = await realpath(root)
+    // Empty for the folder that the connector itself keeps for backups.
+    target = await realpath(root || allowed)
   const rel = relative(base, target)
   if (rel === '..' || rel.startsWith('../') || isAbsolute(rel))
     throw new Error('Backup destination escapes BACKUP_DISK_ROOT')
@@ -473,95 +441,99 @@ async function diskDirectory(root: string, policy: string) {
     throw new Error('Backup directory symlink escapes destination')
   return actual
 }
+/** Writes a backup to `path` and describes it. */
+async function dump(
+  job: Job,
+  config: ConnectorConfig,
+  path: string,
+  signal: AbortSignal,
+  wanted: string[] | null,
+) {
+  const { driver, info, engineName } = identifiers(job)
+  await ownedContainer(job, config)
+  const context = contextOf(job, config, signal)
+  const found = driver.items ? await driver.items(context) : null
+  if (wanted) {
+    if (!found)
+      throw new Error(`${info.label} can only be backed up as a whole`)
+    const missing = wanted.filter(
+      (name) =>
+        name.startsWith('-') || !found.some((item) => item.name === name),
+    )
+    if (missing.length)
+      throw new Error(
+        `Not in the database any more: ${missing.slice(0, 5).join(', ')}. Choose the ${info.items} of this backup again.`,
+      )
+  }
+  const estimated = wanted
+    ? found!
+        .filter((item) => wanted.includes(item.name))
+        .reduce((total, item) => total + item.bytes, 0)
+    : await driver.size(context)
+  const stage = await statfs(resolve(path, '..'))
+  if (stage.bavail * stage.bsize < estimated + 64 * 1024 * 1024)
+    throw new Error('Insufficient temporary staging space for database backup')
+  await driver.dump(context, path, wanted)
+  // A file that cannot be read back is no backup.
+  const contents = await driver.inspect(context, path)
+  return {
+    empty: found ? !found.length : false,
+    size: (await stat(path)).size,
+    checksum: await fileChecksum(path),
+    engine: engineName,
+    sourceVersion: info.version,
+    ...(contents.format
+      ? { rdb: contents.format, native: contents.native }
+      : {}),
+    partial: !!wanted,
+    items: names(wanted ?? found?.map((item) => item.name) ?? null),
+  }
+}
 async function backup(
   job: Job,
   config: ConnectorConfig,
   path: string,
   signal: AbortSignal,
 ) {
-  const { container } = identifiers(job)
-  await ownedContainer(job, config)
-  const estimated = Number(
-    (
-      await docker(
-        config,
-        [
-          'exec',
-          '-e',
-          'PGPASSWORD',
-          container,
-          'psql',
-          '--username=kloud',
-          '--dbname=app',
-          '--tuples-only',
-          '--no-align',
-          '--command',
-          'SELECT pg_database_size(current_database())',
-        ],
-        signal,
-        { password: job.credentials.password },
-      )
-    ).trim(),
-  )
-  const stage = await statfs(resolve(path, '..'))
-  if (stage.bavail * stage.bsize < estimated + 64 * 1024 * 1024)
-    throw new Error('Insufficient temporary staging space for database backup')
-  await docker(
+  const { empty: _, ...about } = await dump(
+    job,
     config,
-    [
-      'exec',
-      '-e',
-      'PGPASSWORD',
-      container,
-      'pg_dump',
-      '--username=kloud',
-      '--dbname=app',
-      '--format=custom',
-      '--no-owner',
-      '--no-acl',
-    ],
+    path,
     signal,
-    { password: job.credentials.password, output: path },
+    job.backup.tables ?? null,
   )
-  const size = (await stat(path)).size,
-    checksum = await fileChecksum(path)
-  // Check archive readability with the same versioned client before completing any artifact.
-  await docker(
-    config,
-    ['exec', '-i', container, 'pg_restore', '--list'],
-    signal,
-    { input: path },
-  )
-  const sourceVersion = (
-    await docker(
-      config,
-      [
-        'exec',
-        '-e',
-        'PGPASSWORD',
-        container,
-        'psql',
-        '--username=kloud',
-        '--dbname=app',
-        '--tuples-only',
-        '--no-align',
-        '--command',
-        'SHOW server_version',
-      ],
-      signal,
-      { password: job.credentials.password },
-    )
-  ).trim()
+  const { artifacts, pruned } = await store(job, path, signal, about)
+  const completed = artifacts.filter((a) => a.state === 'complete').length
+  return {
+    state:
+      completed === artifacts.length
+        ? 'succeeded'
+        : completed
+          ? 'partial'
+          : 'failed',
+    log: artifacts
+      .filter((a) => a.state !== 'complete')
+      .map((a) => a.metadata.error)
+      .join('\n'),
+    result: about,
+    artifacts,
+    pruned,
+  }
+}
+/** Keeps a finished backup in each of the places that `job.backup` names. */
+async function store(
+  job: Job,
+  path: string,
+  signal: AbortSignal,
+  about: { size: number; checksum: string },
+) {
+  const { size, checksum } = about
   const artifacts: any[] = [],
     pruned: string[] = []
   for (const destination of job.backup.destinations) {
     const metadata: any = {
+      ...about,
       kind: destination.config.kind,
-      size,
-      checksum,
-      sourceVersion,
-      dumpClientVersion: '17.6',
-      format: 'custom',
       policy: job.backup.id,
       job: job.id,
     }
@@ -573,6 +545,7 @@ async function backup(
         size,
         destination.maxBytes,
         destination.minimumPoints,
+        destination.keep,
       )
       if (destination.config.kind === 'disk') {
         const directory = await diskDirectory(
@@ -668,26 +641,163 @@ async function backup(
       })
     }
   }
-  const completed = artifacts.filter((a) => a.state === 'complete').length
-  return {
-    state:
-      completed === artifacts.length
-        ? 'succeeded'
-        : completed
-          ? 'partial'
-          : 'failed',
-    result: { size, checksum, sourceVersion, dumpClientVersion: '17.6' },
-    artifacts,
-    pruned,
+  return { artifacts, pruned }
+}
+const s3Key = (archive: any) => {
+  const prefix =
+    `${archive.destination.prefix.replace(/\/$/, '')}/${archive.policy}/`.replace(
+      /^\//,
+      '',
+    )
+  if (!archive.key?.startsWith(prefix))
+    throw new Error('Backup key is not owned by this policy')
+  return archive.key as string
+}
+const diskPath = async (archive: any) => {
+  const directory = await diskDirectory(
+    archive.destination.root,
+    archive.policy,
+  )
+  if (
+    !uuidPattern.test(archive.job) ||
+    resolve(archive.path) !== join(directory, `${archive.job}.dump`)
+  )
+    throw new Error('Backup path is not owned by this policy')
+  return archive.path as string
+}
+/** Brings the backup that a job is about to `path`. */
+async function collect(
+  job: Job,
+  path: string,
+  signal: AbortSignal,
+  files: JobFiles,
+) {
+  let checksum: string
+  if (job.transfer) {
+    checksum = job.transfer.checksum
+    for (let index = 0; index < job.transfer.parts; index++)
+      await appendFile(path, await files.part(index), { mode: 0o600 })
+  } else if (job.kind === 'import') {
+    checksum = job.upload.checksum
+    await writeFile(path, await files.archive(), { flag: 'wx', mode: 0o600 })
+  } else {
+    checksum = job.archive.checksum
+    const available = await statfs(resolve(path, '..'))
+    if (
+      available.bavail * available.bsize <
+      job.archive.size + 64 * 1024 * 1024
+    )
+      throw new Error('Insufficient restore staging space')
+    if (job.archive.kind === 'disk')
+      await copyFile(await diskPath(job.archive), path, 1)
+    else
+      await s3Transfer(
+        job.archive.destination,
+        'GET',
+        s3Key(job.archive),
+        path,
+        signal,
+      )
   }
+  if ((await fileChecksum(path)) !== checksum)
+    throw new Error('The backup file changed on its way here. Try it again.')
+}
+/** Restores into a database that is in use, with a way back. */
+async function replace(
+  job: Job,
+  config: ConnectorConfig,
+  stage: string,
+  path: string,
+  signal: AbortSignal,
+) {
+  const { driver } = identifiers(job)
+  const context = contextOf(job, config, signal)
+  const contents = await examine(job, config, path, signal)
+  const before = join(stage, 'before')
+  const { empty, ...about } = await dump(job, config, before, signal, null)
+  // Kept as a restore point, so the person can also undo a good restore.
+  const kept = empty
+    ? { artifacts: [], pruned: [] }
+    : await store(job, before, signal, {
+        ...about,
+        before_restore: true,
+      } as any)
+  const lost = kept.artifacts.find((item) => item.state !== 'complete')
+  if (lost)
+    throw new Error(
+      `Nothing was changed, because the current data could not be saved first: ${lost.metadata.error}`,
+    )
+  try {
+    await driver.restore(context, path, { all: job.all !== false, contents })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'Restore failed'
+    if (!driver.atomic)
+      try {
+        // The time for the restore may be over, but not for the way back.
+        const again = contextOf(
+          job,
+          config,
+          AbortSignal.timeout(30 * 60 * 1000),
+        )
+        await driver.restore(again, before, {
+          all: true,
+          contents: await driver.inspect(again, before),
+        })
+      } catch {
+        return {
+          state: 'failed',
+          log: `${reason}\nThe old data could not be put back either.${empty ? '' : ' It is kept as a restore point from before this restore.'}`,
+          result: {},
+          ...kept,
+        }
+      }
+    return {
+      state: 'failed',
+      log: `${reason}\nThe data from before is back.`,
+      result: {},
+      ...kept,
+    }
+  }
+  return {
+    state: 'succeeded',
+    result: { sourceVersion: contents.version, items: names(contents.items) },
+    ...kept,
+  }
+}
+/** Sends a backup to the API in parts, for a person to download. */
+async function exportArchive(path: string, files: JobFiles) {
+  const file = await open(path, 'r')
+  let parts = 0
+  try {
+    for (;;) {
+      const bytes = Buffer.alloc(partBytes)
+      const { bytesRead } = await file.read(bytes, 0, partBytes, null)
+      if (!bytesRead) break
+      await files.send(parts++, bytes.subarray(0, bytesRead))
+    }
+  } finally {
+    await file.close()
+  }
+  return { parts }
+}
+const tools =
+  /\b(?:pg_dump|pg_restore|mysqldump|mariadb-dump|mongodump|mongorestore|clickhouse-client|(?:redis|valkey|keydb)-cli --rdb)\b/
+/** Whether a backup or restore of a lost job is still at work. */
+async function working(config: ConnectorConfig, container: string) {
+  const { Processes } = await engine(
+    config.dockerSocket,
+    'GET',
+    `/containers/${container}/top?ps_args=${encodeURIComponent('-eo pid,args')}`,
+  )
+  return (Processes as string[][]).some((line) => tools.test(line.join(' ')))
 }
 export async function executeDatabaseJob(
   job: Job,
   config: ConnectorConfig,
   signal: AbortSignal,
-  fetchArchive: () => Promise<Uint8Array>,
+  files: JobFiles,
 ) {
-  const { container } = identifiers(job)
+  const { container, driver, info } = identifiers(job)
   const stage = resolve(
     process.env.BACKUP_STAGING_ROOT ??
       join(config.deploymentsDir, 'database-staging'),
@@ -725,31 +835,9 @@ export async function executeDatabaseJob(
           throw new Error(
             'Database startup or health is unresolved; inspect the host before releasing the pause',
           )
-        const active = Number(
-          (
-            await docker(
-              config,
-              [
-                'exec',
-                '-e',
-                'PGPASSWORD',
-                container,
-                'psql',
-                '--username=postgres',
-                '--dbname=postgres',
-                '--tuples-only',
-                '--no-align',
-                '--command',
-                "SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('pg_restore','pg_dump','createdb')",
-              ],
-              signal,
-              { password: job.credentials.adminPassword },
-            )
-          ).trim(),
-        )
-        if (active)
+        if (await working(config, container))
           throw new Error(
-            'PostgreSQL recovery commands remain active; the pause is retained',
+            'A backup or restore is still running in the database; the pause is retained',
           )
         if (
           ['create', 'restore', 'import'].includes(
@@ -812,58 +900,62 @@ export async function executeDatabaseJob(
       }
     }
     if (job.kind === 'create') {
-      await provision(job, config, signal)
+      await provision(job, config, signal, stage)
       return { state: 'succeeded', result: { container, private: true } }
     }
     if (job.kind === 'backup') return await backup(job, config, archive, signal)
     if (job.kind === 'import' || job.kind === 'restore') {
-      if (job.kind === 'import') {
-        const bytes = await fetchArchive()
-        await writeFile(archive, bytes, { flag: 'wx', mode: 0o600 })
-        if ((await fileChecksum(archive)) !== job.upload.checksum)
-          throw new Error('Uploaded archive checksum mismatch')
-      } else if (job.archive.kind === 'disk') {
-        const directory = await diskDirectory(
-          job.archive.destination.root,
-          job.archive.policy,
-        )
-        if (
-          !uuidPattern.test(job.archive.job) ||
-          resolve(job.archive.path) !==
-            join(directory, `${job.archive.job}.dump`)
-        )
-          throw new Error('Backup path is not owned by this policy')
-        const available = await statfs(stage)
-        if (
-          available.bavail * available.bsize <
-          job.archive.size + 64 * 1024 * 1024
-        )
-          throw new Error('Insufficient restore staging space')
-        await copyFile(job.archive.path, archive, 1)
-      } else {
-        const prefix =
-          `${job.archive.destination.prefix.replace(/\/$/, '')}/${job.archive.policy}/`.replace(
-            /^\//,
-            '',
-          )
-        if (!job.archive.key?.startsWith(prefix))
-          throw new Error('Backup key is not owned by this policy')
-        await s3Transfer(
-          job.archive.destination,
-          'GET',
-          job.archive.key,
-          archive,
-          signal,
-        )
-      }
-      if (job.archive && (await fileChecksum(archive)) !== job.archive.checksum)
-        throw new Error('Restore source checksum mismatch')
+      await collect(job, archive, signal, files)
       return {
         state: 'succeeded',
-        result: await restoreArchive(job, config, archive, signal),
+        result: await restoreNew(job, config, archive, signal, stage),
       }
     }
-    await ownedContainer(job, config)
+    if (job.kind === 'export') {
+      await collect(job, archive, signal, files)
+      return { state: 'succeeded', result: await exportArchive(archive, files) }
+    }
+    if (job.kind === 'delete-archive') {
+      if (job.archive.kind === 'disk')
+        await rm(await diskPath(job.archive), { force: true })
+      else
+        await s3Transfer(
+          job.archive.destination,
+          'DELETE',
+          s3Key(job.archive),
+          undefined,
+          signal,
+        )
+      return { state: 'succeeded', result: {} }
+    }
+    const data = await ownedContainer(job, config)
+    if (['tables', 'inspect', 'replace'].includes(job.kind)) {
+      if (!data.State.Running)
+        throw new Error('Start the database first, it is stopped')
+      const items = async (): Promise<Item[] | null> =>
+        (await driver.items?.(contextOf(job, config, signal)))?.slice(
+          0,
+          5000,
+        ) ?? null
+      if (job.kind === 'tables')
+        return { state: 'succeeded', result: { items: await items() } }
+      await collect(job, archive, signal, files)
+      if (job.kind === 'replace')
+        return await replace(job, config, stage, archive, signal)
+      const contents = await examine(job, config, archive, signal)
+      return {
+        state: 'succeeded',
+        result: {
+          source: {
+            engine: contents.engine,
+            version: contents.version ?? null,
+            items: names(contents.items),
+          },
+          current: await items(),
+          bytes: await driver.size(contextOf(job, config, signal)),
+        },
+      }
+    }
     if (job.kind === 'logs')
       return {
         state: 'succeeded',
@@ -872,16 +964,14 @@ export async function executeDatabaseJob(
           await docker(config, ['logs', '--tail', '100', container], signal)
         ).slice(-15000),
       }
-    const action =
-      job.kind === 'restart'
-        ? 'restart'
-        : job.kind === 'start'
-          ? 'start'
-          : 'stop'
+    const action = job.kind
+    // A job from a newer Kloud must not be mistaken for one of these.
+    if (!['start', 'stop', 'restart'].includes(action))
+      throw new Error('Update the connector on this server to do this')
     await engine(
       config.dockerSocket,
       'POST',
-      `/containers/${container}/${action}${action === 'start' ? '' : '?t=10'}`,
+      `/containers/${container}/${action}${action === 'start' ? '' : '?t=60'}`,
     )
     return { state: 'succeeded', result: { container } }
   } finally {
@@ -892,23 +982,33 @@ export async function databaseWorker(
   config: ConnectorConfig,
   signal: AbortSignal,
 ) {
-  const request = async (path: string, body?: unknown) => {
+  const request = async (path: string, body?: unknown, timeout = 30000) => {
+    const bytes = body instanceof Uint8Array
     const response = await fetch(
       new URL(`connectors/recovery/${path}`, config.apiUrl),
       {
         method: body === undefined ? 'GET' : 'POST',
         headers: {
           authorization: `Bearer ${config.token}`,
-          'content-type': 'application/json',
+          'content-type': bytes
+            ? 'application/octet-stream'
+            : 'application/json',
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+        body:
+          body === undefined
+            ? undefined
+            : bytes
+              ? (body as Uint8Array<ArrayBuffer>)
+              : JSON.stringify(body),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
       },
     )
     if (!response.ok)
       throw new Error(`Recovery API returned ${response.status}`)
     return response
   }
+  const download = async (path: string) =>
+    new Uint8Array(await (await request(path, undefined, 180000)).arrayBuffer())
   void publicDatabases(config, signal, async (reports) =>
     (await request('sync', { reports })).json(),
   )
@@ -924,19 +1024,22 @@ export async function databaseWorker(
             job,
             config,
             AbortSignal.any([signal, AbortSignal.timeout(60 * 60 * 1000)]),
-            async () =>
-              new Uint8Array(
-                await (await request(`${job.id}/archive`)).arrayBuffer(),
-              ),
+            {
+              archive: () => download(`${job.id}/archive`),
+              part: (index) => download(`${job.id}/parts/${index}`),
+              send: (index, content) =>
+                request(`${job.id}/parts/${index}`, content, 180000),
+            },
           )
         } catch (e) {
           const error =
             e instanceof Error ? e.message : 'Database operation failed'
           const uncertain =
-            signal.aborted ||
-            /timed out|aborted|signal|Docker.*failed \((?:5\d\d|undefined)/i.test(
-              error,
-            )
+            !harmless.includes(job.kind) &&
+            (signal.aborted ||
+              /timed out|aborted|signal|Docker.*failed \((?:5\d\d|undefined)/i.test(
+                error,
+              ))
           result = {
             state: uncertain ? 'unknown' : 'failed',
             result: {},
@@ -972,6 +1075,6 @@ export async function databaseWorker(
           e instanceof Error ? e.message : 'Unavailable',
         )
     }
-    await delay(5000, undefined, { signal }).catch(() => {})
+    await delay(2000, undefined, { signal }).catch(() => {})
   }
 }

@@ -166,7 +166,7 @@ export function Shell({ children }: { children: ReactNode }) {
           to={item.to}
           aria-current={active(item) ? 'page' : undefined}
           className={cn(
-            'flex h-[34px] shrink-0 items-center gap-2.5 rounded-lg px-2.5 text-sm pointer-coarse:h-11',
+            'flex h-[34px] shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm pointer-coarse:h-11',
             active(item)
               ? 'bg-accent font-semibold text-foreground'
               : 'text-muted-foreground hover:bg-hover hover:text-foreground',

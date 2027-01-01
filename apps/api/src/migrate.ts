@@ -9,6 +9,7 @@ import { migrateForwarding } from './forwarding.js'
 import { migrateMesh, migrateMeshDevices } from './mesh.js'
 import { migrateCloudflareTunnels } from './cloudflare-tunnels.js'
 import { migrateTunnels } from './tunnels.js'
+import { migrateDatabaseFiles } from './database-files.js'
 import { migrateRecovery } from './migrations-recovery.js'
 import { migrateGit } from './migrations-git.js'
 import { migrateGithubCallbacks } from './migrations-github-callbacks.js'
@@ -347,6 +348,7 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateCertificates(db)
   await migrateAppearance(db)
   await migrateTags(db)
+  await migrateDatabaseFiles(db)
 }
 export async function migrate() {
   await transaction(migrateDatabase)

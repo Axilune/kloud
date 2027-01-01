@@ -15,6 +15,7 @@ import {
   visibleContainer,
 } from './permissions.js'
 import { unseal } from './platform-secrets.js'
+import { databaseEngines, type DatabaseEngine } from '@kloud/protocol/databases'
 import { createBody, createDatabase } from './recovery.js'
 import { serviceAccess } from './service-permissions.js'
 import { createProject, memberSpaces } from './spaces.js'
@@ -124,7 +125,7 @@ export async function listApps(user: User) {
         [slugs],
       ),
       rows(
-        `SELECT r.id,r.project,r.slug,r.name,r.tag,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
+        `SELECT r.id,r.project,r.slug,r.name,r.tag,r.engine,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
          WHERE r.project=ANY($1) AND ($2::boolean OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=r.project AND m.role='admin')
            OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$3 AND g.project=r.project AND (g.resource IS NULL OR g.resource=r.id)))
          ORDER BY r.name`,
@@ -228,7 +229,7 @@ export async function listApps(user: User) {
         slug: row.slug,
         name: row.name,
         tag: row.tag as string | null,
-        kind: 'PostgreSQL',
+        kind: databaseEngines[row.engine as DatabaseEngine].label,
         state: states[row.state] ?? 'failed',
         deployment: null,
         deployed: null,

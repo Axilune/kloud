@@ -76,7 +76,7 @@ async function listAttention(user: User): Promise<Attention[]> {
       rows(
         `SELECT r.id,p.error AS public_error,j.kind,j.state,j.finished,j.log
          FROM database_resources r LEFT JOIN database_public p ON p.resource=r.id
-         LEFT JOIN LATERAL (SELECT kind,state,finished,log FROM database_jobs WHERE resource=r.id AND kind IN ('create','backup','restore','import') ORDER BY sequence DESC LIMIT 1) j ON true
+         LEFT JOIN LATERAL (SELECT kind,state,finished,log FROM database_jobs WHERE resource=r.id AND kind IN ('create','backup','restore','import','replace') ORDER BY sequence DESC LIMIT 1) j ON true
          WHERE r.project=ANY($1)`,
         [slugs],
       ),
@@ -121,6 +121,7 @@ async function listAttention(user: User): Promise<Attention[]> {
         backup: 'was not backed up',
         restore: 'could not be restored',
         import: 'could not be imported',
+        replace: 'was not restored',
       }
       if (['failed', 'unknown', 'partial'].includes(row.state))
         add(
