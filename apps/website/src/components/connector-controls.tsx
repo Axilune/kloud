@@ -5,11 +5,10 @@ import {
   AlertDialogDescription,
 } from './ui/alert-dialog'
 import QuickTip from './quickTip'
-import { Link } from '@tanstack/react-router'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { useEffect, useRef, useState } from 'react'
-import { Terminal, ArrowRight, RotateCw } from 'lucide-react'
+import { Terminal, RotateCw } from 'lucide-react'
 import type { Connector } from '../api'
 import { Button, Checkbox } from './ui/controls'
 import {
@@ -28,11 +27,9 @@ export type ConnectorAction = (
 export function ConnectorControls({
   connector: c,
   action,
-  showOpen = false,
 }: {
   connector: Connector
   action: ConnectorAction
-  showOpen?: boolean
 }) {
   const [pending, setPending] = useState<boolean>()
   const [busy, setBusy] = useState(false)
@@ -51,17 +48,6 @@ export function ConnectorControls({
   return (
     <>
       <div className="row-actions">
-        {showOpen && (
-          <Button asChild>
-            <Link
-              to="/connectors/$connectorId/overview"
-              params={{ connectorId: c.id }}
-            >
-              Open connector{' '}
-              <ArrowRight data-icon="inline-start" aria-hidden="true" />
-            </Link>
-          </Button>
-        )}
         <QuickTip
           content={
             available
@@ -79,7 +65,7 @@ export function ConnectorControls({
               }}
             >
               <Terminal data-icon="inline-start" aria-hidden="true" />
-              Host terminal
+              Terminal
             </Button>
           </span>
         </QuickTip>
@@ -105,7 +91,7 @@ export function ConnectorControls({
                 .finally(() => setBusy(false))
             }}
           />
-          <FieldLabel>Discover unassigned containers</FieldLabel>
+          <FieldLabel>Show containers Kloud did not deploy</FieldLabel>
         </Field>
         <Button
           disabled={c.revoked || busy}
@@ -116,7 +102,7 @@ export function ConnectorControls({
           }}
         >
           <RotateCw data-icon="inline-start" aria-hidden="true" />
-          Rotate token
+          New token
         </Button>
         <Button
           variant="destructive"
@@ -127,7 +113,7 @@ export function ConnectorControls({
             setConfirmation('delete')
           }}
         >
-          Delete connector
+          Remove server
         </Button>
       </div>
       <AlertDialog
@@ -148,8 +134,8 @@ export function ConnectorControls({
         >
           <AlertDialogTitle>
             {confirmation === 'delete'
-              ? `Delete connector ${c.name}?`
-              : `Rotate token for ${c.name}?`}
+              ? `Remove ${c.name}?`
+              : `Make a new token for ${c.name}?`}
           </AlertDialogTitle>
           <AlertDialogDescription className="mt-2">
             {confirmation === 'delete'
@@ -205,15 +191,15 @@ export function ConnectorControls({
                   ? 'Deleting connector…'
                   : 'Rotating token…'
                 : confirmation === 'delete'
-                  ? 'Delete connector'
-                  : 'Rotate token'}
+                  ? 'Remove server'
+                  : 'New token'}
             </Button>
           </div>
         </AlertDialogContent>
       </AlertDialog>
       <Dialog open={terminal} onOpenChange={setTerminal}>
         <DialogContent className="max-w-5xl">
-          <DialogTitle>Host terminal — {c.name}</DialogTitle>
+          <DialogTitle>Terminal of {c.name}</DialogTitle>
           <DialogDescription>
             SSH shell on the configured host, using the connector's SSH account.
           </DialogDescription>

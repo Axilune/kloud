@@ -332,8 +332,8 @@ export async function connectorResourceSession(id: string) {
   const data = await connectorSession(id)
   if (!canBrowseConnectorResources(data.user))
     throw redirect({
-      to: '/connectors/$connectorId/overview',
-      params: { connectorId: id },
+      to: '/servers/$serverId',
+      params: { serverId: id },
     })
   return data
 }

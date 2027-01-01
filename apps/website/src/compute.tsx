@@ -61,40 +61,9 @@ export function Compute({
         : 'Containers'
   const isStale = (row: ContainerRow) =>
     row.stale || !row.seen || now - Date.parse(row.seen) > 20000
-  const stale = data?.some(isStale)
   return (
     <>
-      <section className="compute-content flex flex-col gap-4">
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">{storage ? 'STORAGE' : 'COMPUTE'}</p>
-            <h1>{title}</h1>
-            {storage && (
-              <p className="text-muted-foreground">
-                {storage === 'cache' ? 'Caches' : 'Databases and caches'}{' '}
-                detected from container images. Deploy and configure them
-                through Services.
-              </p>
-            )}
-          </div>
-          {storage && project && (
-            <Button variant="outline" asChild>
-              <Link
-                to="/projects/$projectSlug/services"
-                params={{ projectSlug: project }}
-              >
-                Manage services
-              </Link>
-            </Button>
-          )}
-          <span className="text-sm text-muted-foreground" role="status">
-            {error
-              ? 'Connection interrupted'
-              : stale
-                ? 'Hosts need attention'
-                : 'Updates every 5s'}
-          </span>
-        </div>
+      <section className="min-w-0 flex flex-col gap-4">
         <ErrorMessage message={error} />
         {data === undefined && !error && (
           <p role="status">Loading {title.toLowerCase()}…</p>
@@ -229,7 +198,7 @@ function ContainerInventoryRow({
             assignedProject ? (
               <Link
                 className="hover:underline"
-                to="/projects/$projectSlug/compute/containers"
+                to="/projects/$projectSlug"
                 params={{ projectSlug: assignedProject.slug }}
                 onClick={(event) => event.stopPropagation()}
               >

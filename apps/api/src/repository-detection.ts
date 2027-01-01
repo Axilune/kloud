@@ -7,6 +7,8 @@ export interface DeploymentOption {
   app_root: string
   static?: { spa: boolean; build_command?: string }
   reason: string
+  /** Where the app listens, when its Dockerfile says so. */
+  port?: number
 }
 const usable = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 const skipped =
@@ -31,6 +33,12 @@ const generators: [string, string, boolean][] = [
 ]
 const folder = (path: string) =>
   path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '.'
+/** The last stage is the one that runs. */
+function exposedPort(dockerfile: string | null | undefined) {
+  const last = [...(dockerfile ?? '').matchAll(/^\s*EXPOSE\s+(\d+)/gim)].at(-1)
+  const port = Number(last?.[1])
+  return port > 0 && port < 65536 ? { port } : {}
+}
 const depth = (path: string) => path.split('/').length
 
 /** Lists what a repository can deploy as, most complete definition first. */
@@ -66,6 +74,7 @@ export function detectDeployments(
       context: folder(path),
       app_root: folder(path),
       reason: `${path} builds a container.`,
+      ...exposedPort(files[path]),
     })
 
   const prefix = appRoot === '.' ? '' : `${appRoot}/`

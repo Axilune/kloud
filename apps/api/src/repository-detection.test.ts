@@ -56,3 +56,12 @@ test('server frameworks and empty or broken repositories offer no static build',
   assert.deepEqual(detectDeployments([], { 'package.json': '{oops' }), [])
   assert.deepEqual(detectDeployments([], { 'package.json': 'null' }), [])
 })
+test('the port comes from the last stage of the Dockerfile', () => {
+  const port = (text: string) =>
+    detectDeployments(['Dockerfile'], { Dockerfile: text })[0]!.port
+  assert.equal(
+    port('FROM node AS build\nEXPOSE 9229\nFROM nginx\nexpose 8080/tcp'),
+    8080,
+  )
+  assert.equal(port('FROM node\nEXPOSE $PORT'), undefined)
+})

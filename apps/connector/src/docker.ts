@@ -102,6 +102,10 @@ export async function collect(
   const list = await get(socket, '/containers/json?all=true', signal)
   if (!Array.isArray(list) || list.length > 5000)
     throw new Error('Invalid Docker inventory')
+  // Docker reports all memory of the server for a container without a limit.
+  const total = await get(socket, '/info', signal)
+    .then((info) => Number(info?.MemTotal) || Infinity)
+    .catch(() => Infinity)
   const output: Container[] = []
   const samples = new Map<string, CPUStats>()
   const eligible = list.filter(
@@ -126,6 +130,8 @@ export async function collect(
               signal,
             )
             usage = metrics(stats, previous.get(item.Id))
+            if (usage.memoryLimit && usage.memoryLimit >= total)
+              usage.memoryLimit = null
             if (stats.cpu_stats) samples.set(item.Id, stats.cpu_stats)
           } catch {
             /* Container may disappear during collection. */

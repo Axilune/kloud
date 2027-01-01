@@ -119,10 +119,7 @@ export function ProjectAccessPage({
   return (
     <>
       {confirmationDialog}
-      <section className="admin-content flex flex-col gap-6">
-        <div className="page-heading">
-          <h1>Project access</h1>
-        </div>
+      <section className="min-w-0 flex flex-col gap-6">
         <ErrorMessage
           message={error || loadError || inventory.error || serviceList.error}
         />

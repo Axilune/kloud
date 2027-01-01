@@ -10,6 +10,7 @@ export interface DeploymentOption {
   app_root: string
   static?: DeploymentConfig['static']
   reason: string
+  port?: number
 }
 const kinds = {
   compose: { title: 'Docker Compose', icon: Layers },
@@ -18,7 +19,7 @@ const kinds = {
 }
 export function applyOption(
   value: DeploymentConfig,
-  { reason: _reason, ...option }: DeploymentOption,
+  { reason: _reason, port: _port, ...option }: DeploymentOption,
 ): DeploymentConfig {
   return {
     ...value,

@@ -111,6 +111,49 @@ test(
       assert.equal(own.inspection.build_file, 'web/Dockerfile')
       assert.equal(own.inspection.options[0].kind, 'dockerfile')
 
+      // The same answers before the app exists, and nothing is created for it.
+      const early = async (user: string, body: object) => {
+        const response = await app.request('/git-link', {
+          method: 'POST',
+          headers: {
+            origin: publicOrigin,
+            cookie: `session=${sessions[user]}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        })
+        return { status: response.status, body: (await response.json()) as any }
+      }
+      const link = `https://github.com/${secret}`
+      assert.equal(
+        (await early(owner, { url: link })).body.access,
+        'connection',
+      )
+      assert.equal((await early(friend, { url: link })).status, 403)
+      const space = randomUUID()
+      assert.equal((await early(friend, { url: link, space })).status, 404)
+      await pool.query(
+        "INSERT INTO spaces(id,name,limits) VALUES($1,'Friend','{}')",
+        [space],
+      )
+      await pool.query(
+        'INSERT INTO space_members(space,user_id) VALUES($1,$2)',
+        [space, friend],
+      )
+      for (const place of [{ space }, { project: 'demo' }]) {
+        const answer = (await early(friend, { url: link, ...place })).body
+        assert.equal(answer.access, 'none')
+        assert.ok(!JSON.stringify(answer).includes('Owner token'))
+      }
+      assert.equal(
+        (await early(friend, { url: link, project: 'other' })).status >= 400,
+        true,
+      )
+      assert.equal(
+        (await pool.query('SELECT count(*)::int AS n FROM projects')).rows[0].n,
+        2,
+      )
+
       // Someone else's connection is neither used nor mentioned.
       const hidden = await pasted(friend, `https://github.com/${secret}`)
       assert.equal(hidden.access, 'none')

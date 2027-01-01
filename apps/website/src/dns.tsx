@@ -710,25 +710,10 @@ export function DnsPage({
     if (zones.data && !zones.data.zones.some((z) => z.id === zone))
       setZone(zones.data.zones[0]?.id ?? '')
   }, [zones.data, zone])
-  const [showProviders, setShowProviders] = useState(false)
   return (
     <>
-      <section className="admin-content flex flex-col gap-5">
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">NETWORKING</p>
-            <h1>Cloud DNS</h1>
-          </div>
-          {zones.data?.can_manage_providers && (
-            <Button onClick={() => setShowProviders(!showProviders)}>
-              Private providers
-            </Button>
-          )}
-        </div>
+      <section className="min-w-0 flex flex-col gap-5">
         <ErrorMessage message={error || zones.error} />
-        {showProviders && (
-          <DnsProviders project={project} projects={projects} />
-        )}
         {zones.data?.zones.length === 0 && (
           <p className="text-muted-foreground">
             No domains are available. A provider owner must grant this project

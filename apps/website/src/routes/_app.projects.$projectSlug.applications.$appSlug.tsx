@@ -1,34 +1,21 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { projectSession, api } from '../api'
-import { ServiceDetail } from '../service-detail'
+import { api } from '../api'
+import { AppPage, type Service } from '../pages/app'
+
 export const Route = createFileRoute(
   '/_app/projects/$projectSlug/applications/$appSlug',
 )({
   remountDeps: ({ params }) => params,
-  staticData: { shell: { title: 'Services', active: 'services' } },
-  loader: async ({ params }) => {
-    const context = await projectSession(params.projectSlug)
-    const service = await api<{
-      name?: string
-      type?: 'application' | 'compose'
-      can_deploy?: boolean
-    }>(`/projects/${params.projectSlug}/applications/${params.appSlug}`)
-    return { ...context, service }
-  },
+  loader: ({ params }) =>
+    api<Service>(
+      `/projects/${params.projectSlug}/applications/${params.appSlug}`,
+    ),
   component: Page,
 })
 function Page() {
-  const { projectSlug, appSlug } = Route.useParams()
-  const context = Route.useLoaderData()
+  const { projectSlug } = Route.useParams()
+  const { tab } = Route.useSearch()
   return (
-    <>
-      <ServiceDetail
-        project={projectSlug}
-        slug={appSlug}
-        name={context.service.name ?? appSlug}
-        canDeploy={context.user.admin || !!context.service.can_deploy}
-        type={context.service.type}
-      />
-    </>
+    <AppPage project={projectSlug} service={Route.useLoaderData()} tab={tab} />
   )
 }

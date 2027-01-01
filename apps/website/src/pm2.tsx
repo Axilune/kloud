@@ -106,16 +106,7 @@ export function Pm2Page({
   )
   return (
     <>
-      <section className="compute-content flex flex-col gap-4">
-        <div className="page-heading">
-          <div>
-            <p className="eyebrow">COMPUTE</p>
-            <h1>PM2</h1>
-          </div>
-          <span className="text-sm text-muted-foreground">
-            Updates every 5s
-          </span>
-        </div>
+      <section className="min-w-0 flex flex-col gap-4">
         <ErrorMessage message={error} />
         {!data && !error && <p role="status">Loading PM2 applications…</p>}
         {data?.length === 0 && (
@@ -217,7 +208,7 @@ function Pm2Row({
               <Link
                 onClick={(event) => event.stopPropagation()}
                 className="hover:underline"
-                to="/projects/$projectSlug/compute/pm2"
+                to="/projects/$projectSlug"
                 params={{ projectSlug: app.project_slug }}
               >
                 {projects.find((p) => p.slug === app.project_slug)?.name}

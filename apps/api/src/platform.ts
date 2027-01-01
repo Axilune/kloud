@@ -124,7 +124,7 @@ platform.get(`${base}/configuration`, async (c) => {
   ).rows
   const runs = (
     await pool.query(
-      `SELECT r.id,r.revision,r.status,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 ORDER BY r.receipt_order DESC LIMIT 30`,
+      `SELECT r.id,r.revision,r.status,r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 ORDER BY r.receipt_order DESC LIMIT 30`,
       [c.req.param('project'), c.req.param('service')],
     )
   ).rows
@@ -997,7 +997,17 @@ platform.post(`${base}/domains`, async (c) => {
       `SELECT 1 FROM (${inventoryQuery}) inventory WHERE project=$1 AND application=$2 AND connector_id=$3 AND data->>'name'=$4`,
       [project, service, connector, body.config.container],
     )
-    if (!target.rowCount)
+    if (target.rowCount) return
+    // An address can be chosen before the first deployment creates the
+    // container. Servers check the owner again before they route to it, and
+    // older ones would hold up every other domain until it exists.
+    const upcoming = await db.query(
+      `SELECT 1 FROM services s, connectors c WHERE s.project_slug=$1 AND s.slug=$2 AND s.type='application'
+       AND $4=('kloud-'||s.project_slug||'-'||s.slug) AND c.id=$3 AND 'restricted-v1'=ANY(c.capabilities)
+       AND NOT EXISTS(SELECT 1 FROM (${inventoryQuery}) i WHERE i.project=$1 AND i.application=$2)`,
+      [project, service, connector, body.config.container],
+    )
+    if (!upcoming.rowCount)
       throw new HTTPException(400, {
         message: 'Choose a running container assigned to this service',
       })

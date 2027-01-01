@@ -1,11 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import type { MeshSharedTarget, MeshTarget } from '@kloud/protocol/mesh'
 import type { Tunnel } from '@kloud/protocol/tunnels'
 import { matchingZone } from './cloudflare-links'
-import { Badge } from './components/ui/badge'
 import { Button, Checkbox, Input, NativeSelect } from './components/ui/controls'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import {
   Field,
   FieldDescription,
@@ -50,7 +48,7 @@ const presets = {
   tcp: { label: 'Other TCP port', entry: 'tcp', port: '' },
   udp: { label: 'Other UDP port', entry: 'udp', port: '' },
 } as const
-type Preset = keyof typeof presets
+export type Preset = keyof typeof presets
 
 export function describeTarget(target: MeshSharedTarget) {
   return target.kind === 'address'
@@ -60,130 +58,22 @@ export function describeTarget(target: MeshSharedTarget) {
       : `port ${target.port}`
 }
 
-export function TunnelsCard({
-  members,
-  servers,
-  zones,
-  containers,
-  tunnels,
-  busy,
-  act,
-}: {
-  members: Member[]
-  // Also servers outside the network, which Cloudflare can still reach.
-  servers: Member[]
-  zones: Zone[]
-  containers: MeshContainer[]
-  tunnels: TunnelRow[]
-  busy: boolean
-  act: (path: string, method: string, body?: unknown) => Promise<boolean>
-}) {
-  const nameOf = (id: string) =>
-    servers.find((member) => member.id === id)?.name ?? 'unknown server'
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle asChild>
-          <h2>Tunnels</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <p className="text-sm text-muted-foreground">
-          Open something that Kloud did not deploy to the internet, such as
-          Jellyfin or a Minecraft server at home. Visitors connect to your
-          public server or to Cloudflare, and nothing has to be opened on your
-          home router. Kloud does not change the service.
-        </p>
-        {tunnels.map((tunnel) => {
-          const { entry } = tunnel
-          const address =
-            entry.kind === 'domain'
-              ? `${entry.https ? 'https' : 'http'}://${entry.hostname}`
-              : entry.kind === 'cloudflare'
-                ? `https://${entry.hostname}`
-                : `${tunnel.public_address ?? nameOf(tunnel.entry_connector)}:${entry.port}`
-          return (
-            <div
-              key={tunnel.id}
-              className="flex items-center justify-between gap-3 rounded-md border border-border p-3"
-            >
-              <div className="min-w-0">
-                <p className="font-medium">
-                  {tunnel.name}
-                  <Badge variant="outline" className="ml-2">
-                    {tunnel.error
-                      ? 'Error'
-                      : tunnel.reporting && tunnel.open
-                        ? 'Open'
-                        : 'Starting'}
-                  </Badge>
-                </p>
-                <p className="text-sm break-all">
-                  {address}
-                  {entry.kind === 'port' &&
-                    ` (${entry.protocol.toUpperCase()})`}
-                </p>
-                <p className="text-sm break-all text-muted-foreground">
-                  From{' '}
-                  {entry.kind === 'cloudflare'
-                    ? 'Cloudflare'
-                    : nameOf(tunnel.entry_connector)}{' '}
-                  to {describeTarget(tunnel.target)} on{' '}
-                  {nameOf(tunnel.connector_id)}
-                </p>
-                {tunnel.error && (
-                  <p className="text-sm text-destructive">{tunnel.error}</p>
-                )}
-                {entry.kind === 'domain' &&
-                  entry.https &&
-                  tunnel.certificate === 'error' && (
-                    <p className="text-sm text-destructive">
-                      No HTTPS certificate yet. Check that the domain points to{' '}
-                      {nameOf(tunnel.entry_connector)}. Kloud tries again every
-                      15 minutes.
-                    </p>
-                  )}
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                disabled={busy}
-                aria-label={`Remove tunnel ${tunnel.name}`}
-                onClick={() => void act(`/tunnels/${tunnel.id}`, 'DELETE')}
-              >
-                <Trash2 />
-              </Button>
-            </div>
-          )
-        })}
-        {members.length || (servers.length && zones.length) ? (
-          <TunnelForm
-            members={members}
-            servers={servers}
-            zones={zones}
-            containers={containers}
-            busy={busy}
-            act={act}
-          />
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Add your public server and the server that runs the service to the
-            network first, or connect Cloudflare under DNS providers.
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
-
-function TunnelForm({
+export function TunnelForm({
   members,
   servers,
   zones,
   containers,
   busy,
   act,
+  start,
 }: {
+  /** What to fill in when the form opens. */
+  start?: {
+    preset?: Preset
+    server?: string
+    container?: string
+    port?: number | null
+  }
   members: Member[]
   servers: Member[]
   zones: Zone[]
@@ -192,18 +82,22 @@ function TunnelForm({
   act: (path: string, method: string, body?: unknown) => Promise<boolean>
 }) {
   const open = members.find((member) => member.endpoint)
-  const [preset, setPreset] = useState<Preset>('web'),
-    [name, setName] = useState(''),
+  const [preset, setPreset] = useState<Preset>(start?.preset ?? 'web'),
+    [name, setName] = useState(start?.container ?? ''),
     [runsOn, setRunsOn] = useState(
-      (members.find((member) => !member.endpoint) ?? members[0] ?? servers[0]!)
-        .id,
+      start?.server ??
+        (
+          members.find((member) => !member.endpoint) ??
+          members[0] ??
+          servers[0]!
+        ).id,
     ),
     [entryServer, setEntryServer] = useState(
       (open ?? members[0])?.id ?? throughCloudflare,
     ),
     [error, setError] = useState(''),
     [kind, setKind] = useState<MeshTarget['kind']>('container'),
-    [port, setPort] = useState(''),
+    [port, setPort] = useState(String(start?.port ?? '')),
     [publicPort, setPublicPort] = useState(''),
     [https, setHttps] = useState(true),
     [proxyProtocol, setProxyProtocol] = useState(false)
@@ -291,7 +185,7 @@ function TunnelForm({
             </NativeSelect>
           </Field>
           <Field>
-            <FieldLabel htmlFor="tunnel-name">Tunnel name</FieldLabel>
+            <FieldLabel htmlFor="tunnel-name">Name</FieldLabel>
             <Input
               id="tunnel-name"
               required
@@ -334,7 +228,12 @@ function TunnelForm({
                 {kind === 'container' ? 'Container' : 'Device address'}
               </FieldLabel>
               {kind === 'container' && available.length ? (
-                <NativeSelect id="tunnel-host" name="host" required>
+                <NativeSelect
+                  id="tunnel-host"
+                  name="host"
+                  required
+                  defaultValue={start?.container}
+                >
                   {available.map((item) => (
                     <option key={item.name} value={item.name}>
                       {item.name}

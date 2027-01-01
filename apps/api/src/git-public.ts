@@ -49,11 +49,15 @@ export async function demandPublicOrigin(
   origin: string,
   user?: User,
 ) {
+  await demandPublicHost(origin, !!(await spaceOf(db, project)), user)
+}
+export async function demandPublicHost(
+  origin: string,
+  inSpace: boolean,
+  user?: User,
+) {
   const known = publicGitHosts.some((host) => origin === `https://${host}`)
-  if (
-    !known &&
-    ((user && !hasServer(user, 'git.create')) || (await spaceOf(db, project)))
-  )
+  if (!known && ((user && !hasServer(user, 'git.create')) || inSpace))
     throw new HTTPException(403, {
       message: `Use a repository on ${publicGitHosts.join(', ')}`,
     })

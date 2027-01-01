@@ -20,12 +20,12 @@ export function Card({
       data-slot="card"
       data-size={size}
       className={cn(
-        'ui-card flex min-w-0 flex-col gap-6 rounded-xl border border-border bg-card text-card-foreground shadow-sm break-words',
+        'ui-card flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card text-card-foreground break-words',
         size === 'flush'
           ? 'gap-0 p-0'
           : size === 'compact'
             ? 'gap-4 p-4'
-            : 'p-6',
+            : 'px-[18px] py-4',
         className,
       )}
       {...props}
@@ -91,10 +91,7 @@ export function CardTitle({
   return (
     <Component
       data-slot="card-title"
-      className={cn(
-        'text-base leading-none font-semibold tracking-tight',
-        className,
-      )}
+      className={cn('text-[15px] leading-tight font-semibold', className)}
       {...props}
     />
   )

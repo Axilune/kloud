@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { slug } from '@kloud/protocol'
@@ -8,6 +9,7 @@ import { requireUser, type Env, type User } from './auth.js'
 import { pool } from './db.js'
 import { inventoryQuery } from './dashboard.js'
 import {
+  demandServer,
   hasServer,
   permissionTransaction,
   visibleContainer,
@@ -280,6 +282,29 @@ apps.post('/apps', async (c) => {
     },
   )
   return c.json({ ...result, slug: body.slug }, 201)
+})
+
+/** Where a new app can run, before there is a project that could be asked. */
+apps.get('/apps/hosts', async (c) => {
+  const user = c.get('user')
+  const space = z.string().uuid().optional().parse(c.req.query('space'))
+  let servers: string[] | null = null
+  if (space) {
+    const mine = (await memberSpaces(pool, user)).find(
+      (item) => item.id === space,
+    )
+    if (!mine) throw new HTTPException(404, { message: 'Space not found' })
+    servers = mine.limits.servers
+  } else demandServer(user, 'projects.create')
+  return c.json(
+    (
+      await pool.query(
+        `SELECT id,name,capabilities,public_addresses,dns_targets,(seen IS NULL OR seen<now()-interval '1 minute') AS away
+         FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name`,
+        [servers],
+      )
+    ).rows,
+  )
 })
 
 apps.get('/activity', async (c) => {

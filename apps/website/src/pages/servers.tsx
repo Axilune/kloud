@@ -1,0 +1,356 @@
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
+import {
+  api,
+  canBrowseConnectorResources,
+  hasServer,
+  type Connector,
+  type Organization,
+  type Project,
+} from '../api'
+import { ErrorMessage, useLive } from '../components'
+import { connectorSetup, ConnectorToken } from '../components/connector-token'
+import { ConnectorControls } from '../components/connector-controls'
+import { CopyButton } from '../components/copy-button'
+import { StateMark } from '../components/state-mark'
+import { Card } from '../components/ui/card'
+import { Button, Input } from '../components/ui/controls'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../components/ui/dialog'
+import { Field, FieldLabel } from '../components/ui/field'
+import { Form } from '../components/ui/form'
+import { Compute } from '../compute'
+import { ConnectorUpdateControls } from '../connector-update-controls'
+import { activeTab, Facts, Nothing, Page, Row, RowList, Section } from '../page'
+import { Pm2Page } from '../pm2'
+import { effectiveAddresses, ServerAddressDetails } from '../server-addresses'
+import { useAction } from '../use-action'
+import { ago, appHref, useWorkspace } from '../workspace'
+
+function ServerState({ server }: { server: Connector }) {
+  return (
+    <StateMark
+      state={!server.seen ? 'new' : server.stale ? 'unreachable' : 'running'}
+      label={
+        !server.seen ? 'Waiting for it' : server.stale ? 'Offline' : 'Online'
+      }
+    />
+  )
+}
+export function ServersPage() {
+  const { user, apps } = useWorkspace()
+  const [turn, setTurn] = useState(0),
+    [adding, setAdding] = useState(false)
+  const { data, error } = useLive<Connector[]>('/connectors', turn)
+  const manage = hasServer(user, 'connectors.manage')
+  const add = manage && (
+    <Button variant="primary" onClick={() => setAdding(true)}>
+      <Plus aria-hidden="true" />
+      Connect a server
+    </Button>
+  )
+  return (
+    <Page title="Servers" actions={add} error={error}>
+      {data && !data.length && (
+        <Nothing title="No servers yet">
+          <p className="max-w-[56ch] text-[13px] text-muted-foreground">
+            A server is any Linux machine with Docker, in the cloud or at home.
+            Your apps run on it.
+          </p>
+        </Nothing>
+      )}
+      <div className="grid gap-4 desk:grid-cols-2">
+        {data?.map((server) => {
+          const address = effectiveAddresses(server)
+          const count = apps.filter((app) =>
+            app.servers.includes(server.name),
+          ).length
+          return (
+            <Card key={server.id}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2>
+                  <Link
+                    to="/servers/$serverId"
+                    params={{ serverId: server.id }}
+                    className="hover:underline"
+                  >
+                    {server.name}
+                  </Link>
+                </h2>
+                <ServerState server={server} />
+              </div>
+              <Facts
+                items={[
+                  ['Machine', server.host ?? 'Not connected yet'],
+                  [
+                    'Public address',
+                    address.ipv4 || address.ipv6 || 'Not known',
+                  ],
+                  ['Apps of this space', String(count)],
+                  server.stale &&
+                    !!server.seen && ['Last seen', ago(server.seen)],
+                ]}
+              />
+            </Card>
+          )
+        })}
+      </div>
+      <ConnectServer
+        open={adding}
+        onClose={() => setAdding(false)}
+        onAdded={() => setTurn((n) => n + 1)}
+      />
+    </Page>
+  )
+}
+
+/** Gives one command to paste, and says when the server has connected. */
+function ConnectServer({
+  open,
+  onClose,
+  onAdded,
+}: {
+  open: boolean
+  onClose: () => void
+  onAdded: () => void
+}) {
+  const [made, setMade] = useState<{ id: string; token: string }>(),
+    [failed, setFailed] = useState('')
+  const { busy, error, run } = useAction(onAdded)
+  const { data: organization } = useLive<Organization>(
+    open ? '/organizations/current' : null,
+  )
+  const { data: server } = useLive<Connector>(
+    made ? `/connectors/${made.id}` : null,
+  )
+  const connected = !!server?.seen
+  const command =
+    made && organization
+      ? connectorSetup(
+          organization.api_url ?? `${location.origin}/api`,
+          made.token,
+          location.origin,
+        )
+      : ''
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = new FormData(event.currentTarget).get('name')
+    void run('add', async () =>
+      setMade(await api('/admin/connectors', 'POST', { name })),
+    )
+  }
+  const close = () => {
+    setMade(undefined)
+    onClose()
+  }
+  return (
+    <Dialog open={open} onOpenChange={(value) => !value && close()}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        <DialogTitle>Connect a server</DialogTitle>
+        <DialogDescription>
+          It needs Linux with Docker and Docker Compose 2.23.1 or newer. No port
+          has to be opened for the connection itself.
+        </DialogDescription>
+        {!made ? (
+          <Form onSubmit={submit}>
+            <Field>
+              <FieldLabel>Name</FieldLabel>
+              <Input
+                name="name"
+                required
+                autoFocus
+                maxLength={100}
+                placeholder="Home server"
+              />
+            </Field>
+            <ErrorMessage message={error} />
+            <Button variant="primary" className="self-start" disabled={!!busy}>
+              Continue
+            </Button>
+          </Form>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-4">
+            <p>Paste this into a terminal on the new server:</p>
+            <pre
+              tabIndex={0}
+              aria-label="Command for the new server"
+              className="overflow-x-auto rounded-lg border border-border bg-rail p-4 font-mono text-[12.5px] leading-relaxed"
+            >
+              {command}
+            </pre>
+            <p className="text-[13px] text-muted-foreground">
+              The command contains a secret that is shown only now. Anyone who
+              has it can connect as this server.
+            </p>
+            <ErrorMessage message={failed} />
+            <div className="flex flex-wrap items-center gap-3">
+              <CopyButton
+                variant={connected ? 'secondary' : 'primary'}
+                text={command}
+                label="Copy the command"
+                onError={setFailed}
+              >
+                Copy
+              </CopyButton>
+              <span role="status">
+                <StateMark
+                  state={connected ? 'running' : 'deploying'}
+                  label={connected ? 'Connected' : 'Waiting for the server'}
+                />
+              </span>
+              <Button
+                variant={connected ? 'primary' : 'ghost'}
+                className="ml-auto"
+                onClick={close}
+              >
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function ServerPage({
+  initial,
+  projects,
+  tab: wanted,
+}: {
+  initial: Connector
+  projects: Project[]
+  tab?: string
+}) {
+  const { user, apps } = useWorkspace()
+  const navigate = useNavigate()
+  const [turn, setTurn] = useState(0),
+    [token, setToken] = useState('')
+  const { data, error } = useLive<Connector>(`/connectors/${initial.id}`, turn)
+  const action = useAction(() => setTurn((n) => n + 1))
+  const server = data ?? initial
+  const manage = hasServer(user, 'connectors.manage')
+  const browse = canBrowseConnectorResources(user)
+  const tabs = [
+    { id: 'overview', label: 'Overview' },
+    ...(browse ? [{ id: 'containers', label: 'Containers' }] : []),
+    ...(browse && server.capabilities.some((item) => item.startsWith('pm2'))
+      ? [{ id: 'pm2', label: 'PM2' }]
+      : []),
+    ...(manage ? [{ id: 'settings', label: 'Settings' }] : []),
+  ]
+  const tab = activeTab(tabs, wanted)
+  const address = effectiveAddresses(server)
+  const here = apps.filter((app) => app.servers.includes(server.name))
+  return (
+    <Page
+      title={server.name}
+      crumbs={[{ label: 'Servers', to: '/servers' }]}
+      status={<ServerState server={server} />}
+      tabs={tabs}
+      tab={tab}
+      error={error}
+    >
+      <ErrorMessage message={action.error} />
+      {tab === 'overview' && (
+        <>
+          <Card>
+            <h2>About this server</h2>
+            <Facts
+              items={[
+                ['Machine', server.host ?? 'Not connected yet'],
+                [
+                  'Public address',
+                  [address.ipv4, address.ipv6].filter(Boolean).join(', ') ||
+                    'Not known',
+                ],
+                ['Last seen', server.seen ? ago(server.seen) : 'Never'],
+                [
+                  'Other containers on it',
+                  server.discovery ? 'Shown' : 'Hidden',
+                ],
+              ]}
+            />
+          </Card>
+          <Section title="Apps of this space">
+            {here.length ? (
+              <RowList>
+                {here.map((app) => (
+                  <Row
+                    key={`${app.project}/${app.type}/${app.slug}`}
+                    title={
+                      <Link to={appHref(app)} className="hover:underline">
+                        {app.name}
+                      </Link>
+                    }
+                    detail={app.kind}
+                  >
+                    <StateMark state={app.state} />
+                  </Row>
+                ))}
+              </RowList>
+            ) : (
+              <p className="text-[13px] text-dim">None on this server yet.</p>
+            )}
+          </Section>
+        </>
+      )}
+      {tab === 'containers' && (
+        <Compute user={user} projects={projects} connector={server} />
+      )}
+      {tab === 'pm2' && (
+        <Pm2Page user={user} projects={projects} connector={server} />
+      )}
+      {tab === 'settings' && (
+        <>
+          <Card>
+            <ServerAddressDetails
+              key={JSON.stringify(server.dns_targets)}
+              server={server}
+              editable={manage}
+              onSaved={() => setTurn((n) => n + 1)}
+            />
+          </Card>
+          <Card>
+            <ConnectorUpdateControls
+              connector={server}
+              user={user}
+              onSaved={() => setTurn((n) => n + 1)}
+            />
+          </Card>
+          <Card>
+            <h2>Connection</h2>
+            <ConnectorControls
+              connector={server}
+              action={(path, method, body) =>
+                action.run('change', async () => {
+                  const result = await api<{ token?: string }>(
+                    path,
+                    method,
+                    body,
+                  )
+                  if (result.token) setToken(result.token)
+                  if ((body as { revoked?: boolean } | undefined)?.revoked)
+                    await navigate({ to: '/servers' })
+                })
+              }
+            />
+            {token && (
+              <ConnectorToken
+                key={token}
+                token={token}
+                rotated
+                onDismiss={() => setToken('')}
+              />
+            )}
+          </Card>
+        </>
+      )}
+    </Page>
+  )
+}

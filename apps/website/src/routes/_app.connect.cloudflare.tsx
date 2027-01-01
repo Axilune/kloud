@@ -1,19 +1,27 @@
-import { createFileRoute, getRouteApi } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { CloudflareConnect } from '../cloudflare-connect'
+import { Page as Frame } from '../page'
+import { useWorkspace } from '../workspace'
 
 export const Route = createFileRoute('/_app/connect/cloudflare')({
-  staticData: { shell: { title: 'Connect Cloudflare', active: 'dns' } },
   validateSearch: (search: Record<string, unknown>) => ({
     ...(typeof search.project === 'string' ? { project: search.project } : {}),
   }),
   component: Page,
 })
-const app = getRouteApi('/_app')
 function Page() {
   return (
-    <CloudflareConnect
-      projects={app.useLoaderData().projects}
-      initial={(Route.useSearch() as { project?: string }).project}
-    />
+    <Frame
+      title="Connect Cloudflare"
+      crumbs={[{ label: 'Integrations', to: '/integrations' }]}
+    >
+      <CloudflareConnect
+        projects={useWorkspace().projects.map((item) => ({
+          ...item,
+          can_manage_access: item.can_manage,
+        }))}
+        initial={(Route.useSearch() as { project?: string }).project}
+      />
+    </Frame>
   )
 }

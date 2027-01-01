@@ -364,6 +364,37 @@ test(
         (await request(`${base}/domains`, 'POST', domain)).status,
         409,
       )
+      // An address can wait for the first container of a new app.
+      await pool.query(
+        "INSERT INTO services(project_slug,slug,name,type) VALUES('demo','next','Next','application')",
+      )
+      const upcoming = (container: string) =>
+        request('/projects/demo/services/next/domains', 'POST', {
+          ...domain,
+          config: { ...domain.config, hostname: 'next.example.com', container },
+        })
+      const before = (
+        await pool.query('SELECT capabilities FROM connectors WHERE id=$1', [
+          host,
+        ])
+      ).rows[0].capabilities
+      await pool.query(
+        "UPDATE connectors SET capabilities=array_remove(capabilities,'restricted-v1') WHERE id=$1",
+        [host],
+      )
+      assert.equal((await upcoming('kloud-demo-next')).status, 400)
+      await pool.query(
+        "UPDATE connectors SET capabilities=capabilities||'{restricted-v1}' WHERE id=$1",
+        [host],
+      )
+      assert.equal((await upcoming('kloud-demo-web')).status, 400)
+      assert.equal((await upcoming('kloud-demo-next')).status, 201)
+      await pool.query("DELETE FROM services WHERE slug='next'")
+      await pool.query("DELETE FROM service_domains WHERE service='next'")
+      await pool.query('UPDATE connectors SET capabilities=$2 WHERE id=$1', [
+        host,
+        before,
+      ])
       const proxy = (await (
         await machine('proxy', {
           applied: null,

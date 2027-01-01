@@ -1,17 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { session } from '../api'
+import { Page } from '../page'
 
 export const Route = createFileRoute('/_app/about')({
-  remountDeps: ({ params }) => params,
-  staticData: { shell: { title: 'About', active: '' } },
-  beforeLoad: session,
   component: () => (
-    <section>
-      <h1>About</h1>
-      <p>
-        A Vite website and a Hono API, built together in one TypeScript
-        monorepo.
+    <Page title="About">
+      <p className="max-w-[60ch] text-muted-foreground">
+        Kloud hosts your apps, sites and databases on your own servers.
       </p>
-    </section>
+    </Page>
   ),
 })

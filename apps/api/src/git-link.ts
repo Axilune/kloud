@@ -4,9 +4,11 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { requireUser, type Env, type User } from './auth.js'
 import { pool } from './db.js'
-import { demandService } from './service-permissions.js'
+import { demandService, serviceAccess } from './service-permissions.js'
 import { demandGitCreation } from './git-permissions.js'
-import { hasServer } from './permissions.js'
+import { demandServer, hasServer } from './permissions.js'
+import { spaceOf } from './space-limits.js'
+import { memberSpaces } from './spaces.js'
 import { unseal } from './platform-secrets.js'
 import { parseRemote, RepositoryRefused } from './git-remote.js'
 import {
@@ -25,10 +27,11 @@ import {
   usable,
   visibleConnections,
 } from './git-connections.js'
-import { anonymousConnection, demandPublicOrigin } from './git-public.js'
+import { anonymousConnection, demandPublicHost } from './git-public.js'
 
 export const gitLink = new Hono<Env>()
 gitLink.use('/projects/:project/git-link', requireUser)
+gitLink.use('/git-link', requireUser)
 
 /** Accepts what people copy: clone addresses and pages inside a repository. */
 export function parseLink(raw: string) {
@@ -95,20 +98,62 @@ async function reach(row: GitConnection, link: Link) {
   return { token, repository, hooks }
 }
 
+/** Where the repository will run: an app, or one that is not created yet. */
+interface Place {
+  project?: string
+  service?: string
+  inSpace: boolean
+}
+
+/**
+ * Saved connections that an app could use before it exists. Whether the new
+ * app may really use one is checked again when its source is saved.
+ */
+async function futureConnections(user: User, place: Place) {
+  return (
+    await pool.query<GitConnection & { name: string }>(
+      `SELECT c.* FROM git_connections c WHERE NOT c.revoked
+       AND (c.owner=$1 OR (c.owner IS NULL AND ($2::boolean OR (c.all_projects AND NOT $3::boolean)))
+         OR ($4::text IS NOT NULL AND EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$4)))
+       AND (c.owner IS NULL OR c.owner=$1 OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled
+         AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$4)))) ORDER BY c.name,c.id`,
+      [
+        user.id,
+        hasServer(user, 'git.manage'),
+        place.inSpace,
+        place.project ?? null,
+      ],
+    )
+  ).rows
+}
+
 /** The best saved connection of this person that can open the repository. */
-async function findConnection(
-  user: User,
-  project: string,
-  service: string,
-  link: Link,
-) {
-  const rows = (await visibleConnections(pool, user, project, service)).filter(
-    (row) => new URL(row.origin).hostname === link.hostname,
-  )
+async function findConnection(user: User, place: Place, link: Link) {
+  const { project, service } = place
+  const mine = (row: { origin: string }) =>
+    new URL(row.origin).hostname === link.hostname
+  const candidates =
+    project && service
+      ? (await visibleConnections(pool, user, project, service))
+          .filter(mine)
+          .map(({ id, name }) => ({
+            name: name as string,
+            open: () => usable(pool, user, project, service, id),
+          }))
+      : (await futureConnections(user, place)).filter(mine).map((row) => ({
+          name: row.name,
+          open: async () => {
+            providerOrigin(row.provider, row.origin)
+            return { row, broad: true, bindings: [] }
+          },
+        }))
   const found = await Promise.all(
-    rows.map(async ({ id, name }) => {
+    candidates.map(async ({ name, open }) => {
       try {
-        const access = await usable(pool, user, project, service, id)
+        const access: Pick<
+          Awaited<ReturnType<typeof usable>>,
+          'broad' | 'bindings'
+        > & { row: GitConnection } = await open()
         const reached = await reach(access.row, link)
         if (
           !access.broad &&
@@ -135,12 +180,7 @@ async function findConnection(
 }
 
 /** What to do when nothing can open the repository. */
-async function guidance(
-  user: User,
-  project: string,
-  service: string,
-  link: Link,
-) {
+async function guidance(user: User, place: Place, link: Link) {
   const allowed = async (action: () => unknown) => {
     try {
       await action()
@@ -150,9 +190,11 @@ async function guidance(
       throw error
     }
   }
-  const connect = await allowed(() =>
-    demandGitCreation(pool, user, project, service),
-  )
+  const { project, service } = place
+  const connect =
+    project && service
+      ? await allowed(() => demandGitCreation(pool, user, project, service))
+      : place.inSpace || hasServer(user, 'git.create')
   const github = link.hostname === 'github.com'
   const forgejo =
     !github &&
@@ -221,19 +263,63 @@ const describe = (repository: Repository, branches: string[], link: Link) => {
   return { branch: branch ?? repository.default_branch, path }
 }
 
+const linkUrl = z.string().min(1).max(2000)
 gitLink.post('/projects/:project/git-link', async (c) => {
   const body = z
-    .object({
-      service: z.string().min(1),
-      url: z.string().min(1).max(2000),
-    })
+    .object({ service: z.string().min(1), url: linkUrl })
     .strict()
     .parse(await c.req.json())
   const user = c.get('user')
   const project = c.req.param('project')
   await demandService(user, project, 'deploy', body.service)
-  const link = parseLink(body.url)
-  const found = await findConnection(user, project, body.service, link)
+  return c.json(
+    await checkLink(
+      user,
+      {
+        project,
+        service: body.service,
+        inSpace: !!(await spaceOf(pool, project)),
+      },
+      body.url,
+    ),
+  )
+})
+/** The same check before the app exists, in a project or on its own. */
+gitLink.post('/git-link', async (c) => {
+  const body = z
+    .object({
+      url: linkUrl,
+      project: z.string().min(1).optional(),
+      space: z.string().uuid().optional(),
+    })
+    .strict()
+    .parse(await c.req.json())
+  const user = c.get('user')
+  if (body.project) {
+    if (!(await serviceAccess(user, body.project)).allows('create'))
+      throw new HTTPException(403, { message: 'Service permission required' })
+  } else if (!body.space) demandServer(user, 'projects.create')
+  else if (
+    !(await memberSpaces(pool, user)).some((space) => space.id === body.space)
+  )
+    throw new HTTPException(404, { message: 'Space not found' })
+  return c.json(
+    await checkLink(
+      user,
+      {
+        project: body.project,
+        inSpace: body.project
+          ? !!(await spaceOf(pool, body.project))
+          : !!body.space,
+      },
+      body.url,
+    ),
+  )
+})
+
+async function checkLink(user: User, place: Place, url: string) {
+  const link = parseLink(url)
+  const found = await findConnection(user, place, link)
   const answer = async (
     row: GitConnection,
     token: string,
@@ -260,44 +346,44 @@ gitLink.post('/projects/:project/git-link', async (c) => {
   }
   // A public repository also uses a connection when that brings auto-deploy.
   if (found?.hooks)
-    return c.json({
+    return {
       access: 'connection',
       connection_id: found.row.id,
       connection: found.name,
       auto_deploy: true,
       ...(await answer(found.row, found.token, found.repository)),
-    })
+    }
   let refused: unknown
   try {
-    await demandPublicOrigin(pool, project, link.origin, user)
+    await demandPublicHost(link.origin, place.inSpace, user)
     const row = anonymousConnection(link.origin)
     const repository = await getRepository(row, '', link.repository)
-    return c.json({
+    return {
       access: 'public',
       auto_deploy: false,
       message:
         'This repository is public, so it can be deployed right away. New pushes do not deploy on their own until you connect an app or token.',
       ...(await answer(row, '', { ...repository, private: false })),
-    })
+    }
   } catch (error) {
     if (!(error instanceof HTTPException)) throw error
     refused = error
   }
   if (found)
-    return c.json({
+    return {
       access: 'connection',
       connection_id: found.row.id,
       connection: found.name,
       auto_deploy: false,
       ...(await answer(found.row, found.token, found.repository)),
-    })
+    }
   // Only a refusal can mean that the repository is private.
   if (!(refused instanceof RepositoryRefused)) throw refused
-  return c.json({
+  return {
     access: 'none',
     repository: link.repository,
     provider_url: link.origin,
     message: `Kloud cannot open ${link.repository}. It is private, or the address has a typo: ${link.hostname} gives the same answer for both. If it is private, connect an account that can open it.`,
-    help: await guidance(user, project, body.service, link),
-  })
-})
+    help: await guidance(user, place, link),
+  }
+}

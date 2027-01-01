@@ -86,8 +86,7 @@ export function CloudflareConnect({
       setDone(true)
     })
   return (
-    <section className="admin-content flex max-w-2xl flex-col gap-5">
-      <h1>Connect your Cloudflare domains</h1>
+    <section className="flex max-w-2xl flex-col gap-5">
       {!manageable.length ? (
         <p className="text-muted-foreground">
           You need to manage a project before you can add domains to it. Ask the
@@ -111,10 +110,7 @@ export function CloudflareConnect({
             <ErrorMessage message={error} />
             {done ? (
               <Button asChild>
-                <Link
-                  to="/projects/$projectSlug/dns"
-                  params={{ projectSlug: project }}
-                >
+                <Link to="/domains" search={{ tab: 'records', project }}>
                   Manage DNS records
                 </Link>
               </Button>

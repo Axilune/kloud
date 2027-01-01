@@ -267,14 +267,26 @@ export async function executeServiceRun(
       )
       const image = job.artifacts?.image ?? desired.source.image
       if (!job.artifacts) step('fetch')
-      if (!job.artifacts)
-        await runCommand(
-          'docker',
-          [...docker, 'pull', image],
-          directory,
-          signal,
-          () => {},
-        )
+      if (!job.artifacts) {
+        let output = ''
+        try {
+          await runCommand(
+            'docker',
+            [...docker, 'pull', image],
+            directory,
+            signal,
+            (text) => (output = (output + text).slice(-4000)),
+          )
+        } catch (error) {
+          const reason = output
+            .split('\n')
+            .filter((line) => line.startsWith('Error'))
+            .at(-1)
+          throw reason
+            ? new Error(`The image could not be pulled. ${reason.trim()}`)
+            : error
+        }
+      }
       const inspected = await engine(
         config.dockerSocket,
         'GET',

@@ -88,9 +88,8 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <p className="text-sm text-muted-foreground">
-        Prepare repository connections before creating services. Repositories
-        and branches are selected in each service’s Source setup. Control who
-        can create connections under Administration / Users.
+        A connection lets Kloud read private repositories and deploy when you
+        push. You choose the repository when you add an app.
       </p>
       <ErrorMessage message={error || projectsError} />
       {hasServer(user, 'git.create') ? (
@@ -98,8 +97,7 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
           <CardHeader>
             <CardTitle>Create a connection</CardTitle>
             <CardDescription>
-              Save credentials once and make them available across projects and
-              teams. Credentials remain encrypted on the server.
+              Kloud stores the credentials encrypted and never shows them again.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
@@ -185,8 +183,8 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
                 </EmptyMedia>
                 <EmptyTitle>No Git connections</EmptyTitle>
                 <EmptyDescription>
-                  Create a connection above to make it available during service
-                  setup.
+                  Create one above, or paste a repository link when you add an
+                  app.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

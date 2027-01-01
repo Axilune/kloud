@@ -63,7 +63,22 @@ test('collector excludes dashboard infrastructure, sanitizes labels, handles sto
     null,
   )
   assert.equal(JSON.stringify(result).includes('never-send'), false)
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
+})
+
+test('all memory of the server is not a limit of a container', async () => {
+  const limit = async (value: number) =>
+    (
+      await collect('fixture', 'host', async (_, path) =>
+        path === '/info'
+          ? { MemTotal: 8000 }
+          : path.startsWith('/containers/json')
+            ? [{ Id: 'a'.repeat(64), Names: ['/web'], State: 'running' }]
+            : { memory_stats: { usage: 10, limit: value } },
+      )
+    ).containers[0]?.memoryLimit
+  assert.equal(await limit(8000), null)
+  assert.equal(await limit(2000), 2000)
 })
 
 test('one-shot CPU samples are retained across polls and cleared when containers disappear', async () => {
@@ -85,6 +100,7 @@ test('one-shot CPU samples are retained across polls and cleared when containers
               },
             ]
           : []
+      if (path === '/info') return {}
       assert.ok(path.includes('one-shot=true'))
       return {
         cpu_stats: {

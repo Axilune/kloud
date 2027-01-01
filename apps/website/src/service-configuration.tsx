@@ -531,6 +531,8 @@ export function SourceFields({
     </div>
   )
 }
+export type RuntimeSection =
+  'variables' | 'resources' | 'ports' | 'volumes' | 'networks' | 'health'
 export function RuntimeFields({
   value,
   onChange,
@@ -538,6 +540,7 @@ export function RuntimeFields({
   revealUrl,
   onReveal,
   allowPlaintext = false,
+  sections,
 }: {
   value: RuntimeConfig
   onChange: (value: RuntimeConfig) => void
@@ -545,345 +548,367 @@ export function RuntimeFields({
   revealUrl?: string
   onReveal?: (original: Record<string, string>) => void
   allowPlaintext?: boolean
+  /** Shows only these, when a page spreads the settings over tabs. */
+  sections?: RuntimeSection[]
 }) {
+  const shows = (section: RuntimeSection) =>
+    !sections || sections.includes(section)
   return (
     <div className="flex flex-col gap-5">
-      <CreationSettings
-        compact={compact}
-        card
-        title="Environment and secrets"
-        count={Object.keys(value.environment).length}
-      >
-        <h2 className="font-semibold">Environment and secrets</h2>
-        <p className="text-xs text-muted-foreground">
-          Values are encrypted and masked on later reads.
-        </p>
-        <EnvironmentEditor
-          value={value.environment}
-          onChange={(environment) => onChange({ ...value, environment })}
-          revealUrl={revealUrl}
-          onReveal={onReveal}
-          allowPlaintext={allowPlaintext}
-        />
-      </CreationSettings>
-      <CreationSettings
-        compact={compact}
-        title="Resources and restart"
-        count={
-          Number(!!value.memoryMb) +
-          Number(!!value.cpus) +
-          Number(value.restart !== 'unless-stopped')
-        }
-      >
-        <FieldGroup className="grid gap-4 md:grid-cols-3">
-          <Field>
-            <FieldLabel>Restart policy</FieldLabel>
-            <NativeSelect
-              value={value.restart}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  restart: e.target.value as RuntimeConfig['restart'],
-                })
-              }
-            >
-              {['unless-stopped', 'always', 'on-failure', 'no'].map((v) => (
-                <option key={v}>{v}</option>
-              ))}
-            </NativeSelect>
-          </Field>
-          <Field>
-            <FieldLabel>Memory limit (MiB)</FieldLabel>
-            <Input
-              type="number"
-              min={16}
-              value={value.memoryMb ?? ''}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  memoryMb: e.target.value ? Number(e.target.value) : undefined,
-                })
-              }
-            />
-          </Field>
-          <Field>
-            <FieldLabel>CPU limit</FieldLabel>
-            <Input
-              type="number"
-              min={0.1}
-              step={0.1}
-              value={value.cpus ?? ''}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  cpus: e.target.value ? Number(e.target.value) : undefined,
-                })
-              }
-            />
-          </Field>
-        </FieldGroup>
-      </CreationSettings>
-      <CreationSettings
-        compact={compact}
-        card
-        title="Published ports"
-        count={value.ports.length}
-      >
-        <h2 className="font-semibold">Published ports</h2>
-        {value.ports.map((port, i) => (
-          <FieldGroup
-            key={i}
-            className="flex flex-wrap items-end gap-2 flex-row"
-          >
-            <Field className="min-w-24 flex-1">
-              <FieldLabel>Host port</FieldLabel>
-              <Input
-                type="number"
-                required
-                min={1}
-                max={65535}
-                value={port.host}
+      {shows('variables') && (
+        <CreationSettings
+          compact={compact}
+          card
+          title="Environment and secrets"
+          count={Object.keys(value.environment).length}
+        >
+          <h2 className="font-semibold">Environment and secrets</h2>
+          <p className="text-xs text-muted-foreground">
+            Values are encrypted and masked on later reads.
+          </p>
+          <EnvironmentEditor
+            value={value.environment}
+            onChange={(environment) => onChange({ ...value, environment })}
+            revealUrl={revealUrl}
+            onReveal={onReveal}
+            allowPlaintext={allowPlaintext}
+          />
+        </CreationSettings>
+      )}
+      {shows('resources') && (
+        <CreationSettings
+          compact={compact}
+          title="Resources and restart"
+          count={
+            Number(!!value.memoryMb) +
+            Number(!!value.cpus) +
+            Number(value.restart !== 'unless-stopped')
+          }
+        >
+          <FieldGroup className="grid gap-4 md:grid-cols-3">
+            <Field>
+              <FieldLabel>Restart policy</FieldLabel>
+              <NativeSelect
+                value={value.restart}
                 onChange={(e) =>
                   onChange({
                     ...value,
-                    ports: value.ports.map((p, j) =>
-                      i === j ? { ...p, host: Number(e.target.value) } : p,
-                    ),
+                    restart: e.target.value as RuntimeConfig['restart'],
                   })
                 }
-              />
+              >
+                {['unless-stopped', 'always', 'on-failure', 'no'].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </NativeSelect>
             </Field>
-            <Field className="min-w-24 flex-1">
-              <FieldLabel>Container port</FieldLabel>
+            <Field>
+              <FieldLabel>Memory limit (MiB)</FieldLabel>
               <Input
                 type="number"
-                required
-                min={1}
-                max={65535}
-                value={port.container}
+                min={16}
+                value={value.memoryMb ?? ''}
                 onChange={(e) =>
                   onChange({
                     ...value,
-                    ports: value.ports.map((p, j) =>
-                      i === j ? { ...p, container: Number(e.target.value) } : p,
-                    ),
+                    memoryMb: e.target.value
+                      ? Number(e.target.value)
+                      : undefined,
                   })
                 }
               />
             </Field>
             <Field>
-              <FieldLabel>Protocol</FieldLabel>
-              <NativeSelect
-                value={port.protocol}
+              <FieldLabel>CPU limit</FieldLabel>
+              <Input
+                type="number"
+                min={0.1}
+                step={0.1}
+                value={value.cpus ?? ''}
                 onChange={(e) =>
                   onChange({
                     ...value,
-                    ports: value.ports.map((p, j) =>
-                      i === j
-                        ? { ...p, protocol: e.target.value as 'tcp' | 'udp' }
-                        : p,
-                    ),
+                    cpus: e.target.value ? Number(e.target.value) : undefined,
+                  })
+                }
+              />
+            </Field>
+          </FieldGroup>
+        </CreationSettings>
+      )}
+      {shows('ports') && (
+        <CreationSettings
+          compact={compact}
+          card
+          title="Published ports"
+          count={value.ports.length}
+        >
+          <h2 className="font-semibold">Published ports</h2>
+          {value.ports.map((port, i) => (
+            <FieldGroup
+              key={i}
+              className="flex flex-wrap items-end gap-2 flex-row"
+            >
+              <Field className="min-w-24 flex-1">
+                <FieldLabel>Host port</FieldLabel>
+                <Input
+                  type="number"
+                  required
+                  min={1}
+                  max={65535}
+                  value={port.host}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      ports: value.ports.map((p, j) =>
+                        i === j ? { ...p, host: Number(e.target.value) } : p,
+                      ),
+                    })
+                  }
+                />
+              </Field>
+              <Field className="min-w-24 flex-1">
+                <FieldLabel>Container port</FieldLabel>
+                <Input
+                  type="number"
+                  required
+                  min={1}
+                  max={65535}
+                  value={port.container}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      ports: value.ports.map((p, j) =>
+                        i === j
+                          ? { ...p, container: Number(e.target.value) }
+                          : p,
+                      ),
+                    })
+                  }
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Protocol</FieldLabel>
+                <NativeSelect
+                  value={port.protocol}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      ports: value.ports.map((p, j) =>
+                        i === j
+                          ? { ...p, protocol: e.target.value as 'tcp' | 'udp' }
+                          : p,
+                      ),
+                    })
+                  }
+                >
+                  <option value="tcp">TCP</option>
+                  <option value="udp">UDP</option>
+                </NativeSelect>
+              </Field>
+              <Button
+                type="button"
+                aria-label={'Remove port ' + port.host}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    ports: value.ports.filter((_, j) => j !== i),
                   })
                 }
               >
-                <option value="tcp">TCP</option>
-                <option value="udp">UDP</option>
-              </NativeSelect>
-            </Field>
-            <Button
-              type="button"
-              aria-label={'Remove port ' + port.host}
-              onClick={() =>
-                onChange({
-                  ...value,
-                  ports: value.ports.filter((_, j) => j !== i),
-                })
-              }
-            >
-              Remove
-            </Button>
-          </FieldGroup>
-        ))}
-        <Button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...value,
-              ports: [
-                ...value.ports,
-                { host: 8080, container: 80, protocol: 'tcp' },
-              ],
-            })
-          }
-        >
-          Add port
-        </Button>
-      </CreationSettings>
-      <CreationSettings
-        compact={compact}
-        card
-        title="Persistent volumes"
-        count={value.volumes.length}
-      >
-        <h2 className="font-semibold">Persistent volumes</h2>
-        {value.volumes.map((volume, i) => (
-          <FieldGroup
-            key={i}
-            className="flex flex-wrap items-end gap-2 flex-row"
+                Remove
+              </Button>
+            </FieldGroup>
+          ))}
+          <Button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...value,
+                ports: [
+                  ...value.ports,
+                  { host: 8080, container: 80, protocol: 'tcp' },
+                ],
+              })
+            }
           >
-            <Field className="min-w-24 flex-1">
-              <FieldLabel>Volume name</FieldLabel>
-              <Input
-                required
-                value={volume.source}
-                onChange={(e) =>
+            Add port
+          </Button>
+        </CreationSettings>
+      )}
+      {shows('volumes') && (
+        <CreationSettings
+          compact={compact}
+          card
+          title="Persistent volumes"
+          count={value.volumes.length}
+        >
+          <h2 className="font-semibold">Persistent volumes</h2>
+          {value.volumes.map((volume, i) => (
+            <FieldGroup
+              key={i}
+              className="flex flex-wrap items-end gap-2 flex-row"
+            >
+              <Field className="min-w-24 flex-1">
+                <FieldLabel>Volume name</FieldLabel>
+                <Input
+                  required
+                  value={volume.source}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      volumes: value.volumes.map((v, j) =>
+                        i === j ? { ...v, source: e.target.value } : v,
+                      ),
+                    })
+                  }
+                />
+              </Field>
+              <Field className="min-w-24 flex-1">
+                <FieldLabel>Mount path</FieldLabel>
+                <Input
+                  required
+                  placeholder="/data"
+                  value={volume.target}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      volumes: value.volumes.map((v, j) =>
+                        i === j ? { ...v, target: e.target.value } : v,
+                      ),
+                    })
+                  }
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Access</FieldLabel>
+                <NativeSelect
+                  value={String(volume.readOnly)}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      volumes: value.volumes.map((v, j) =>
+                        i === j
+                          ? { ...v, readOnly: e.target.value === 'true' }
+                          : v,
+                      ),
+                    })
+                  }
+                >
+                  <option value="false">Read and write</option>
+                  <option value="true">Read only</option>
+                </NativeSelect>
+              </Field>
+              <Button
+                type="button"
+                aria-label={'Remove volume ' + volume.source}
+                onClick={() =>
                   onChange({
                     ...value,
-                    volumes: value.volumes.map((v, j) =>
-                      i === j ? { ...v, source: e.target.value } : v,
-                    ),
-                  })
-                }
-              />
-            </Field>
-            <Field className="min-w-24 flex-1">
-              <FieldLabel>Mount path</FieldLabel>
-              <Input
-                required
-                placeholder="/data"
-                value={volume.target}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    volumes: value.volumes.map((v, j) =>
-                      i === j ? { ...v, target: e.target.value } : v,
-                    ),
-                  })
-                }
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Access</FieldLabel>
-              <NativeSelect
-                value={String(volume.readOnly)}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    volumes: value.volumes.map((v, j) =>
-                      i === j
-                        ? { ...v, readOnly: e.target.value === 'true' }
-                        : v,
-                    ),
+                    volumes: value.volumes.filter((_, j) => j !== i),
                   })
                 }
               >
-                <option value="false">Read and write</option>
-                <option value="true">Read only</option>
-              </NativeSelect>
-            </Field>
-            <Button
-              type="button"
-              aria-label={'Remove volume ' + volume.source}
-              onClick={() =>
-                onChange({
-                  ...value,
-                  volumes: value.volumes.filter((_, j) => j !== i),
-                })
-              }
-            >
-              Remove
-            </Button>
-          </FieldGroup>
-        ))}
-        <Button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...value,
-              volumes: [
-                ...value.volumes,
-                { source: 'data', target: '/data', readOnly: false },
-              ],
-            })
-          }
+                Remove
+              </Button>
+            </FieldGroup>
+          ))}
+          <Button
+            type="button"
+            onClick={() =>
+              onChange({
+                ...value,
+                volumes: [
+                  ...value.volumes,
+                  { source: 'data', target: '/data', readOnly: false },
+                ],
+              })
+            }
+          >
+            Add volume
+          </Button>
+        </CreationSettings>
+      )}
+      {shows('networks') && (
+        <CreationSettings
+          compact={compact}
+          title="Networks"
+          count={value.networks.length}
         >
-          Add volume
-        </Button>
-      </CreationSettings>
-      <CreationSettings
-        compact={compact}
-        title="Networks"
-        count={value.networks.length}
-      >
-        <Field>
-          <FieldLabel>Networks</FieldLabel>
-          <Input
-            placeholder="app-network, shared-network"
-            defaultValue={value.networks.join(', ')}
-            onChange={(e) =>
-              onChange({
-                ...value,
-                networks: e.target.value
-                  .split(',')
-                  .map((v) => v.trim())
-                  .filter(Boolean),
-              })
-            }
-          />
-          <span className="text-xs">
-            Comma-separated existing Docker network names.
-          </span>
-        </Field>
-      </CreationSettings>
-      <CreationSettings
-        compact={compact}
-        title="Health check"
-        count={value.healthcheck ? 1 : 0}
-      >
-        <Field>
-          <FieldLabel>Health check command</FieldLabel>
-          <Textarea
-            placeholder={
-              '/bin/sh\n-c\ncurl --fail http://localhost:3000/health'
-            }
-            defaultValue={value.healthcheck?.command.join('\n') ?? ''}
-            onChange={(e) =>
-              onChange({
-                ...value,
-                healthcheck: e.target.value
-                  ? {
-                      command: e.target.value.split('\n'),
-                      intervalSeconds: value.healthcheck?.intervalSeconds ?? 30,
-                    }
-                  : undefined,
-              })
-            }
-          />
-          <span className="text-xs">
-            One argument per line. Leave blank to use the image’s health check.
-          </span>
-        </Field>
-        {value.healthcheck && (
           <Field>
-            <FieldLabel>Health check interval (seconds)</FieldLabel>
+            <FieldLabel>Networks</FieldLabel>
             <Input
-              type="number"
-              min={1}
-              max={3600}
-              value={value.healthcheck.intervalSeconds}
+              placeholder="app-network, shared-network"
+              defaultValue={value.networks.join(', ')}
               onChange={(e) =>
                 onChange({
                   ...value,
-                  healthcheck: {
-                    ...value.healthcheck!,
-                    intervalSeconds: Number(e.target.value),
-                  },
+                  networks: e.target.value
+                    .split(',')
+                    .map((v) => v.trim())
+                    .filter(Boolean),
                 })
               }
             />
+            <span className="text-xs">
+              Comma-separated existing Docker network names.
+            </span>
           </Field>
-        )}
-      </CreationSettings>
+        </CreationSettings>
+      )}
+      {shows('health') && (
+        <CreationSettings
+          compact={compact}
+          title="Health check"
+          count={value.healthcheck ? 1 : 0}
+        >
+          <Field>
+            <FieldLabel>Health check command</FieldLabel>
+            <Textarea
+              placeholder={
+                '/bin/sh\n-c\ncurl --fail http://localhost:3000/health'
+              }
+              defaultValue={value.healthcheck?.command.join('\n') ?? ''}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  healthcheck: e.target.value
+                    ? {
+                        command: e.target.value.split('\n'),
+                        intervalSeconds:
+                          value.healthcheck?.intervalSeconds ?? 30,
+                      }
+                    : undefined,
+                })
+              }
+            />
+            <span className="text-xs">
+              One argument per line. Leave blank to use the image’s health
+              check.
+            </span>
+          </Field>
+          {value.healthcheck && (
+            <Field>
+              <FieldLabel>Health check interval (seconds)</FieldLabel>
+              <Input
+                type="number"
+                min={1}
+                max={3600}
+                value={value.healthcheck.intervalSeconds}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    healthcheck: {
+                      ...value.healthcheck!,
+                      intervalSeconds: Number(e.target.value),
+                    },
+                  })
+                }
+              />
+            </Field>
+          )}
+        </CreationSettings>
+      )}
     </div>
   )
 }
