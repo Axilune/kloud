@@ -1,8 +1,9 @@
+import { SearchSelect } from './ui/search-select'
 import { Form } from './ui/form'
 import { useId, useState } from 'react'
 import { api, type ContainerRow, type Project } from '../api'
 import { ErrorMessage, usePolling } from '../components'
-import { Button, Input, NativeSelect } from './ui/controls'
+import { Button, Input } from './ui/controls'
 import { Field, FieldLabel } from './ui/field'
 import {
   Dialog,
@@ -74,7 +75,7 @@ export function ContainerAssignment({
           <ErrorMessage message={error || projects.error} />
           <Field>
             <FieldLabel htmlFor={id + '-project'}>Project</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id={id + '-project'}
               value={project}
               required
@@ -87,7 +88,7 @@ export function ContainerAssignment({
                   {project.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel htmlFor={id + '-application'}>

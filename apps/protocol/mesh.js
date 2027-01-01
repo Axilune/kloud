@@ -19,6 +19,34 @@ const hostname = z
   .string()
   .max(253)
   .regex(/^(?=.*[a-zA-Z0-9])[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?$/)
+const wireguardKey = z.string().regex(/^[A-Za-z0-9+/]{43}=$/)
+const base64 = (length) =>
+  z
+    .string()
+    .max(Math.ceil(length / 3) * 4)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/)
+/**
+ * WireGuard has no post-quantum handshake, but it mixes in a preshared key.
+ * Two servers agree on one with ML-KEM-768. The server with the lower WireGuard
+ * key chooses it and sends it wrapped for the other, so Kloud only ever passes
+ * on public keys and wrapped secrets.
+ */
+export const meshKemSchema = z
+  .object({
+    public_key: base64(1184),
+    // By the WireGuard key of the other server. `for` names its ML-KEM key.
+    wrapped: z
+      .record(
+        wireguardKey,
+        z
+          .object({ for: z.string().max(64), ciphertext: base64(1088) })
+          .strict(),
+      )
+      .default({}),
+    // Wrapped secrets this server uses, by the WireGuard key of the sender.
+    accepted: z.record(wireguardKey, z.string().max(64)).default({}),
+  })
+  .strict()
 const container = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}$/)
 /** `host` or `host:port` that other servers use to reach this one. */
 export const meshEndpointSchema = z
@@ -82,12 +110,23 @@ export const meshStateSchema = z.object({
     .object({ address: z.ipv4(), listen_port: port.nullable() })
     .nullable(),
   desired: z.string().max(64),
+  // Whether this API knows what `kem` in a report means.
+  post_quantum: z.boolean().optional(),
   peers: z.array(
     z.object({
       public_key: z.string().regex(/^[A-Za-z0-9+/]{43}=$/),
       endpoint: z.string().max(260).nullable(),
       allowed_ips: z.array(z.ipv4()).min(1),
       keepalive: z.boolean(),
+      // For a phone or laptop, whose app cannot agree on one by itself.
+      preshared_key: wireguardKey.optional(),
+      kem: z
+        .object({
+          public_key: base64(1184),
+          ciphertext: base64(1088).optional(),
+          accepted: z.string().max(64).optional(),
+        })
+        .optional(),
     }),
   ),
   // Services on other servers that this one can use.
@@ -117,6 +156,7 @@ export const meshReportSchema = z
     services: z.record(z.string().uuid(), z.string().max(300)),
     // Published ports; an empty string means the port is open.
     ports: z.record(z.string().uuid(), z.string().max(300)).default({}),
+    kem: meshKemSchema.optional(),
   })
   .strict()
 

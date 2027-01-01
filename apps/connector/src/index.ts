@@ -1,3 +1,4 @@
+import { hybridLink } from './api-link.js'
 import { connectorUpdater } from './updates.js'
 import { forwardingWorker } from './forwarding.js'
 import { meshWorker } from './mesh.js'
@@ -102,6 +103,7 @@ let backoff = 1000
 let newCapabilities = true
 try {
   while (!shutdown.signal.aborted) {
+    const hybrid = await hybridLink(config.apiUrl.toString())
     await new Promise<void>((resolve) => {
       const ws = new WebSocket(url, {
         headers: { authorization: `Bearer ${config.token}` },
@@ -205,7 +207,10 @@ try {
                   ]
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),
-              ...(meshEnabled && newCapabilities ? ['mesh-v1'] : []),
+              ...(proxyEnabled && newCapabilities ? ['certificates-v1'] : []),
+              ...(meshEnabled && newCapabilities
+                ? ['mesh-v1', 'mesh-pq-v1']
+                : []),
               ...(config.dockerEnabled && newCapabilities
                 ? ['cloudflare-v1']
                 : []),
@@ -218,6 +223,10 @@ try {
               ...(forwardingEnabled ? ['forwarding'] : []),
               ...(pm2 ? ['pm2'] : []),
               ...(config.hostTerminal ? ['host-terminal'] : []),
+              // How the connection to Kloud itself is protected.
+              ...(url.protocol === 'wss:' && newCapabilities
+                ? ['link-tls', ...(hybrid ? ['link-pq'] : [])]
+                : []),
             ],
           }),
         )

@@ -127,7 +127,8 @@ use Cloud DNS separately with its existing permissions.
 
 HTTPS uses Certbot webroot HTTP-01 challenges. Public DNS must resolve to the proxy and
 port 80 must be reachable. Certificate material persists in the proxy directory. Renewal
-runs every twelve hours and reloads NGINX. Wildcards and DNS-01
+runs every twelve hours and reloads NGINX. Each domain is handled on its own, so one that
+fails does not hold up the others, and the page of the domain shows the reason. Wildcards and DNS-01
 remain deferred. A domain can point to a service on another server over the
 [private network](PRIVATE_CONNECTIVITY.md). Optional generic host-local TCP/UDP listeners are separate from
 HTTP routing; public PostgreSQL stays blocked pending verified native TLS/renewal. Proxy images are configurable via `PROXY_NGINX_IMAGE`
@@ -136,6 +137,35 @@ and `PROXY_CERTBOT_IMAGE`; pin tested image digests for production.
 The routing controller is new and opt-in. Validate on a non-production host before
 cutover. Real public ACME issuance/renewal needs an externally reachable domain and is
 not covered by local tests. No comparative NGINX/Traefik throughput claim is made.
+
+### Your own certificate
+
+Choose **Certificate** next to a domain to upload one that you bought: the certificate, its
+chain and the private key. Kloud checks that they belong together and cover the domain,
+stores the key encrypted and never shows it again. Kloud cannot renew it, so upload the
+next one before it expires. Removing it brings back the automatic one.
+
+### Post-quantum protection
+
+Someone can record encrypted traffic today and decrypt it once quantum computers are able
+to. Kloud protects the key exchange against that where it controls both ends:
+
+- **HTTPS of your apps**: NGINX prefers the hybrid `X25519MLKEM768`. Browsers that do not
+  know it use X25519, without this protection.
+- **Private network**: WireGuard has no post-quantum handshake. Servers agree on an extra
+  preshared key for each pair with ML-KEM. New VPN devices get one in their configuration;
+  add devices from before this feature again. These keys are not replaced periodically.
+- **Connectors to the dashboard**: protected when the HTTPS proxy in front of your
+  dashboard supports the same exchange. **Servers** shows whether it does.
+
+Certificates still use classical signatures, including paid ones, because browsers accept
+no others yet. This does not protect against someone who already has a quantum computer
+and impersonates a server during a connection.
+
+## Tags
+
+Inside a project, give each app or database a tag such as `Services` or `Databases`. The
+project lists everything with the same tag together. Tags do not affect deployments.
 
 ## Validation
 

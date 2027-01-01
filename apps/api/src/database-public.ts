@@ -121,9 +121,10 @@ databasePublic.put(path, async (c) => {
       ).rows[0]?.port as number | undefined
       let port = body.port ?? current
       if (port === undefined) {
-        const [from, to] = space?.limits.ports
-          ? [space.limits.ports.from, space.limits.ports.to]
-          : [5432, 5532]
+        const [from, to] =
+          space?.limits.ports && !space.limits.trusted
+            ? [space.limits.ports.from, space.limits.ports.to]
+            : [5432, 5532]
         for (let next = from; next <= to && port === undefined; next++)
           if (!used.has(next) && !protectedPorts.includes(next)) port = next
       }

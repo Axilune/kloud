@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { useState, type FormEvent } from 'react'
 import { GitBranch, Pencil, Trash2 } from 'lucide-react'
@@ -8,7 +9,7 @@ import {
   type ConnectionAvailability,
 } from './connection-availability-fields'
 import { GithubAppConnect } from './github-app-connect'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import {
   Card,
   CardHeader,
@@ -103,7 +104,7 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
           <CardContent className="flex flex-col gap-4">
             <Field>
               <FieldLabel>Setup project</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={project}
                 onChange={(e) => setSelectedProject(e.target.value)}
               >
@@ -115,7 +116,7 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
                     {p.name}
                   </option>
                 ))}
-              </NativeSelect>
+              </SearchSelect>
               <FieldDescription>
                 This project provides setup context; it does not limit where a
                 saved connection can be reused.
@@ -123,7 +124,7 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
             </Field>
             <Field>
               <FieldLabel>Connection type</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
               >
@@ -131,7 +132,7 @@ export function GitConnectionsAdmin({ user }: { user: User }) {
                 <option value="github">GitHub personal access token</option>
                 <option value="forgejo">Forgejo access token</option>
                 <option value="gitea">Gitea access token</option>
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             <ConnectionAvailabilityFields
               value={sharing}

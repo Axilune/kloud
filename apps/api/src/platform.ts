@@ -12,7 +12,7 @@ import {
   formatEnvironment,
   environmentChanges,
 } from '@kloud/protocol/environment'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -44,6 +44,15 @@ import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
 import { proxyRoutes } from './tunnels.js'
+import {
+  certificateBody,
+  certificateDetails,
+  certificateFor,
+  removeCertificate,
+  saveCertificate,
+  sweepCertificates,
+  uploadedCertificates,
+} from './certificates.js'
 import { registerRolloutRoutes, routesDigest } from './rollout-api.js'
 import { reserveRoutePort } from './mesh.js'
 import { cloudflareError, cloudflareOpen } from './cloudflare-provider.js'
@@ -129,7 +138,15 @@ platform.get(`${base}/configuration`, async (c) => {
     )
   ).rows
   const access = await serviceAccess(c.get('user'), c.req.param('project'))
+  const release = (
+    await pool.query(
+      "SELECT compose_state->'targets' AS targets FROM service_release_state WHERE project=$1 AND service=$2",
+      [c.req.param('project'), c.req.param('service')],
+    )
+  ).rows[0]
   return c.json({
+    // Which container now runs each Compose service that was replaced.
+    compose_targets: release?.targets ?? {},
     revisions: rows,
     runs: runs.map(({ encrypted_config, ...run }) => ({
       ...run,
@@ -952,7 +969,10 @@ platform.get(`${base}/domains`, async (c) => {
   return c.json(
     (
       await pool.query(
-        `SELECT d.*,s.desired,s.applied,s.certificates,s.error AS proxy_error,${cloudflareOpen('d', 'f')} AS open,
+        `SELECT d.*,s.desired,s.applied,s.error AS proxy_error,
+          -- The server also knows the names of other people, so only this one.
+          COALESCE(s.certificates->>(d.config->>'hostname'),'pending') AS certificate_state,s.certificate_details->(d.config->>'hostname') AS certificate,
+          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,
           CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (d.project||'/'||d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],
@@ -1048,6 +1068,7 @@ platform.post(`${base}/domains`, async (c) => {
     )
     return c.json({ saved: true }, 201)
   }
+  const id = randomUUID()
   const runsOn = body.target_connector ?? body.connector_id
   const remote = runsOn !== body.connector_id
   await permissionTransaction(c.get('user'), async (db, actor) => {
@@ -1077,6 +1098,7 @@ platform.post(`${base}/domains`, async (c) => {
     // Shared with tunnels, so a hostname cannot be claimed twice at once.
     await db.query('SELECT pg_advisory_xact_lock(842196)')
     await demandAllowed(db)
+    await sweepCertificates(db)
     if (
       (
         await db.query("SELECT 1 FROM tunnels WHERE entry->>'hostname'=$1", [
@@ -1112,7 +1134,7 @@ platform.post(`${base}/domains`, async (c) => {
     await db.query(
       'INSERT INTO service_domains(id,project,service,connector_id,config,target_connector,mesh_port) VALUES($1,$2,$3,$4,$5,$6,$7)',
       [
-        randomUUID(),
+        id,
         c.req.param('project'),
         c.req.param('service'),
         body.connector_id,
@@ -1122,7 +1144,7 @@ platform.post(`${base}/domains`, async (c) => {
       ],
     )
   })
-  return c.json({ saved: true }, 201)
+  return c.json({ saved: true, id }, 201)
 })
 platform.post(`${base}/domains/:id/dns`, async (c) => {
   const body = z
@@ -1199,8 +1221,51 @@ platform.delete(`${base}/domains/:id`, async (c) => {
         c.req.param('service'),
       ],
     )
+    await sweepCertificates(db)
   })
   await sweepCloudflare()
+  return c.json({ removed: true })
+})
+/** The hostname behind a route, for someone who may change that app. */
+async function ownRoute(db: PoolClient, actor: User, c: Context<Env>) {
+  const project = c.req.param('project')!,
+    service = c.req.param('service')!
+  await demandService(actor, project, 'deploy', service, db)
+  const route = (
+    await db.query(
+      'SELECT connector_id,config,cloudflare_tunnel FROM service_domains WHERE id=$1 AND project=$2 AND service=$3 FOR UPDATE',
+      [uuid.parse(c.req.param('id')), project, service],
+    )
+  ).rows[0]
+  if (!route) throw new HTTPException(404)
+  if (route.cloudflare_tunnel || !route.config.https)
+    throw new HTTPException(409, {
+      message: route.cloudflare_tunnel
+        ? 'Cloudflare provides the certificate of this domain'
+        : 'Turn on HTTPS for this domain first',
+    })
+  return route as { connector_id: string; config: { hostname: string } }
+}
+platform.put(`${base}/domains/:id/certificate`, async (c) => {
+  const body = certificateBody.parse(await c.req.json())
+  return c.json(
+    await permissionTransaction(c.get('user'), async (db, actor) => {
+      const route = await ownRoute(db, actor, c)
+      return saveCertificate(
+        db,
+        actor.id,
+        route.connector_id,
+        route.config.hostname,
+        body,
+      )
+    }),
+  )
+})
+platform.delete(`${base}/domains/:id/certificate`, async (c) => {
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    const route = await ownRoute(db, actor, c)
+    await removeCertificate(db, route.config.hostname)
+  })
   return c.json({ removed: true })
 })
 
@@ -1446,13 +1511,15 @@ platformWorker.post('/connectors/platform/proxy', async (c) => {
         .record(z.string(), z.enum(['ready', 'pending', 'error']))
         .optional(),
       skipped: z.array(z.string().max(300)).max(5000).default([]),
+      certificate_details: certificateDetails.optional(),
+      post_quantum: z.boolean().nullable().optional(),
     })
     .strict()
     .parse(await c.req.json())
   const routes = await proxyRoutes(pool, connector)
   const desired = routesDigest(routes)
   await pool.query(
-    'INSERT INTO proxy_status(connector_id,desired,applied,error,certificates,skipped) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(connector_id) DO UPDATE SET desired=$2,applied=$3,error=$4,certificates=$5,skipped=$6,updated=now()',
+    'INSERT INTO proxy_status(connector_id,desired,applied,error,certificates,skipped,certificate_details,post_quantum) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(connector_id) DO UPDATE SET desired=$2,applied=$3,error=$4,certificates=$5,skipped=$6,certificate_details=$7,post_quantum=$8,updated=now()',
     [
       connector,
       desired,
@@ -1460,10 +1527,32 @@ platformWorker.post('/connectors/platform/proxy', async (c) => {
       report.error,
       report.certificates ?? {},
       JSON.stringify(report.skipped),
+      report.certificate_details ?? {},
+      report.post_quantum ?? null,
     ],
   )
-  // Tells the connector that it may leave out a broken route and say so.
-  return c.json({ routes, desired, partial: true })
+  const uploaded = await uploadedCertificates(pool, secureNames(routes))
+  // `partial` tells the connector that it may leave out a broken route and say
+  // so, `uploaded` that it may also report details of its certificates.
+  return c.json({ routes, desired, partial: true, uploaded })
+})
+const secureNames = (routes: Awaited<ReturnType<typeof proxyRoutes>>) =>
+  routes
+    .filter((route) => route.config.https)
+    .map((route) => route.config.hostname as string)
+platformWorker.post('/connectors/platform/certificate', async (c) => {
+  const { hostname } = z
+    .object({ hostname: z.string().max(253) })
+    .strict()
+    .parse(await c.req.json())
+  // A server only gets the keys of names it receives visitors for.
+  const names = secureNames(await proxyRoutes(pool, c.get('connector')))
+  const found = names.includes(hostname)
+    ? await certificateFor(pool, hostname)
+    : undefined
+  if (!found) throw new HTTPException(404)
+  c.header('Cache-Control', 'no-store')
+  return c.json(found)
 })
 
 registerRolloutRoutes(platformWorker)

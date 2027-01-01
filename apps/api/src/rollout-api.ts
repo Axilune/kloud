@@ -93,6 +93,34 @@ interface ServiceRoute {
   target_connector: string | null
   cloudflare_tunnel: string | null
 }
+/** Said before anything starts, because there is nothing to switch later. */
+function demandSwitchable(
+  strategy: string | undefined,
+  body: Pick<z.infer<typeof bodySchema>, 'previous' | 'compose'>,
+  domains: ServiceRoute[],
+) {
+  if (strategy !== 'blue-green') return
+  if (body.compose) {
+    for (const target of Object.values(body.compose.targets))
+      if (
+        target.previous &&
+        target.action === 'redeploy' &&
+        !domains.some((domain) =>
+          [target.previous, target.original, target.candidate].includes(
+            domain.config.container,
+          ),
+        )
+      )
+        throw new HTTPException(409, {
+          message:
+            'Only services with a domain can be replaced without downtime. Choose others in the settings of this app.',
+        })
+  } else if (body.previous && !domains.length)
+    throw new HTTPException(409, {
+      message:
+        'Deploying without downtime needs a domain. Add one, or turn it off for this app.',
+    })
+}
 /** Every way visitors reach these containers follows the current routes. */
 async function routesApplied(
   db: Pick<typeof pool, 'query'>,
@@ -326,6 +354,11 @@ export function registerRolloutRoutes(
         })
 
       if (body.stage === 'prepared') {
+        demandSwitchable(
+          unseal(run.encrypted_config).deployment?.strategy,
+          body,
+          await serviceRoutes(db, run.project, run.service, c.get('connector')),
+        )
         const state = (
           await db.query(
             'SELECT * FROM service_release_state WHERE project=$1 AND service=$2 FOR UPDATE',
@@ -410,31 +443,7 @@ export function registerRolloutRoutes(
           run.service,
           c.get('connector'),
         )
-        if (
-          body.previous &&
-          !domains.length &&
-          unseal(run.encrypted_config).deployment?.strategy === 'blue-green'
-        )
-          throw new HTTPException(409, {
-            message:
-              'Attach a managed HTTP domain before replacing a blue/green release',
-          })
         if (body.compose) {
-          for (const target of Object.values(body.compose.targets)) {
-            if (
-              target.previous &&
-              target.action === 'redeploy' &&
-              !domains.some((domain) =>
-                [target.previous, target.original, target.candidate].includes(
-                  domain.config.container,
-                ),
-              )
-            )
-              throw new HTTPException(409, {
-                message:
-                  'Every replaced Compose service needs a managed route; resolve internal discovery before blue/green',
-              })
-          }
           for (const domain of domains) {
             const target = Object.values(body.compose.targets).find((target) =>
               [target.previous, target.original, target.candidate].includes(

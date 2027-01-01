@@ -1,7 +1,8 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useState } from 'react'
 import { api } from './api'
 import { ErrorMessage } from './components'
-import { Button, Input, NativeSelect, Textarea } from './components/ui/controls'
+import { Button, Input, Textarea } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -115,14 +116,14 @@ export function GitAddressConnect({
       {allowShared && (
         <Field>
           <FieldLabel htmlFor="git-address-scope">Ownership</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             id="git-address-scope"
             value={scope}
             onChange={(e) => setScope(e.target.value)}
           >
             <option value="personal">Personal</option>
             <option value="shared">Shared</option>
-          </NativeSelect>
+          </SearchSelect>
         </Field>
       )}
       <ErrorMessage message={error} />

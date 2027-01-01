@@ -1,6 +1,17 @@
 /* Resolve sources from the workspace root, not the Vite process's cwd. */
 @import 'tailwindcss' source('../../../');
 
+/* How much of a large screen pages use. People choose it under Settings. */
+:root {
+  --content-width: 1120px;
+}
+:root[data-width='wide'] {
+  --content-width: 1600px;
+}
+:root[data-width='full'] {
+  --content-width: none;
+}
+
 @layer base {
   button:not(:disabled),
   [role='button']:not(:disabled),
@@ -81,7 +92,7 @@
     width: auto;
   }
   [data-slot='field'][data-invalid='true'] .ui-input,
-  [data-slot='field'][data-invalid='true'] .ui-native-select {
+  [data-slot='field'][data-invalid='true'] .ui-search-select {
     border-color: var(--color-destructive);
   }
   [data-slot='field']:has(:disabled) {

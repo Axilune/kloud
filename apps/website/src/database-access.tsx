@@ -1,10 +1,11 @@
+import { SearchSelect } from './components/ui/search-select'
 import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { FieldSet, Field, FieldLabel } from '@/components/ui/field'
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { ErrorMessage, usePolling } from './components'
 import { Card } from './components/ui/card'
-import { Button, Checkbox, NativeSelect } from './components/ui/controls'
+import { Button, Checkbox } from './components/ui/controls'
 const capabilities = [
   'read',
   'manage',
@@ -105,7 +106,7 @@ export function DatabaseAccess({
         <FieldSet disabled={busy} className="flex flex-col gap-3">
           <Field>
             <FieldLabel>Project member</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={member}
               onChange={(e) => {
                 setDirty(false)
@@ -118,11 +119,11 @@ export function DatabaseAccess({
                   {m.username}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel>Database scope</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={target}
               onChange={(e) => {
                 setDirty(false)
@@ -135,7 +136,7 @@ export function DatabaseAccess({
                   {r.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {capabilities.map((capability) => (
             <Field

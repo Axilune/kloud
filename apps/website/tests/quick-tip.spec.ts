@@ -35,27 +35,3 @@ test('QuickTip wraps text and SVG roots and opens on hover and keyboard focus', 
   await expect(page.getByRole('tooltip')).toHaveText('Link tooltip')
   await expect(link).toHaveAttribute('data-state', 'instant-open')
 })
-
-test('disabled sidebar actions use QuickTip with a focusable wrapper', async ({
-  page,
-}) => {
-  await page.route('**/api/**', (route) => {
-    const path = new URL(route.request().url()).pathname
-    const data: Record<string, unknown> = {
-      '/api/auth/me': { id: 'owner', username: 'owner', admin: true },
-      '/api/projects': [{ slug: 'demo', name: 'Demo' }],
-      '/api/projects/demo/containers': [],
-      '/api/admin/users': [],
-    }
-    return route.fulfill({ json: data[path] ?? { ok: true } })
-  })
-  await page.goto('/projects/demo/compute/containers')
-  const action = page.getByRole('button', { name: 'Builds', exact: true })
-  await expect(action).toBeDisabled()
-  await action.locator('..').hover()
-  await expect(page.getByRole('tooltip')).toHaveText('Coming in a later update')
-  await page.keyboard.press('Escape')
-  await action.locator('..').focus()
-  await expect(page.getByRole('tooltip')).toHaveText('Coming in a later update')
-  await expect(page.locator('[title]')).toHaveCount(0)
-})

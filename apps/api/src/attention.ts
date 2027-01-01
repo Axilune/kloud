@@ -58,7 +58,8 @@ async function listAttention(user: User): Promise<Attention[]> {
             WHEN s.skipped ? (d.project||'/'||d.service) THEN 'The app behind this domain is not running.'
             WHEN s.error IS NOT NULL THEN 'This server cannot route the domain right now.'
             ELSE COALESCE(n.status->>'error',n.status->'services'->>(d.id::text)) END AS error,
-          d.cloudflare_tunnel IS NULL AND (d.config->>'https')::boolean AND s.error IS NULL AND COALESCE(s.certificates->>(d.config->>'hostname'),'pending')<>'ready' AS insecure
+          d.cloudflare_tunnel IS NULL AND (d.config->>'https')::boolean AND s.error IS NULL AND COALESCE(s.certificates->>(d.config->>'hostname'),'pending')<>'ready' AS insecure,
+          s.certificate_details->(d.config->>'hostname') AS certificate
          FROM service_domains d
          LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id
          WHERE d.project=ANY($1) ORDER BY hostname`,
@@ -228,6 +229,12 @@ async function listAttention(user: User): Promise<Attention[]> {
     if (!busy && app.state === 'running') {
       const failing = addresses.find((item) => item.error)
       const insecure = addresses.find((item) => item.insecure)
+      const expiring = addresses.find(
+        ({ certificate }) =>
+          certificate?.expires &&
+          Date.parse(certificate.expires) - Date.now() <
+            (certificate.source === 'uploaded' ? 14 : 7) * 86400000,
+      )
       if (failing)
         add(
           'domain',
@@ -241,8 +248,20 @@ async function listAttention(user: User): Promise<Attention[]> {
           'certificate',
           'warning',
           `${insecure.hostname} has no HTTPS certificate yet`,
-          'This takes a minute after the domain points at the server. If it stays, the DNS record is missing or wrong.',
-          [open('Check the DNS record', 'domains')],
+          insecure.certificate?.error ??
+            'This takes a minute after the domain points at the server. If it stays, the DNS record is missing or wrong.',
+          [open('Check the domain', 'domains')],
+        )
+      else if (expiring)
+        add(
+          'certificate',
+          'warning',
+          `The certificate of ${expiring.hostname} expires soon`,
+          expiring.certificate.source === 'uploaded'
+            ? `It is valid until ${expiring.certificate.expires.slice(0, 10)}. Upload the new one, or switch to a free certificate that renews itself.`
+            : (expiring.certificate.error ??
+                `It is valid until ${expiring.certificate.expires.slice(0, 10)} and could not be renewed yet.`),
+          [open('Check the domain', 'domains')],
         )
     }
     if (app.state === 'unreachable')

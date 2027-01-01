@@ -143,7 +143,7 @@ test('readiness requires all configured checks and stop-first requires explicit 
       new AbortController().signal,
       () => {},
     ),
-    /timed out/,
+    /not ready in time/,
   )
   assert.ok(!f.events.includes('cutover'))
   assert.equal(
@@ -165,4 +165,28 @@ test('incompatible overlap fails closed and cannot silently select downtime', ()
   ])
     assert.throws(() => assertOverlap(spec, true))
   assert.throws(() => assertOverlap({ HostConfig: {} }, false), /Review/)
+})
+
+test('the new version takes the name of the app once it is ready, and waits again', async () => {
+  const f = fixture()
+  await runBlueGreen(
+    {
+      ...f.driver,
+      takeName: async () => {
+        f.events.push('name')
+        return true
+      },
+    },
+    f.spec,
+    'new',
+    f.original,
+    { ...f.context, policy: { ...f.policy, drainSeconds: 0 } },
+    AbortSignal.timeout(5000),
+    () => {},
+  )
+  const order = f.events.filter((event) => event !== 'started')
+  assert.ok(order.indexOf('start') < order.indexOf('name'))
+  assert.ok(order.indexOf('name') < order.indexOf('ready'))
+  assert.ok(order.indexOf('ready') < order.indexOf('stop'))
+  assert.ok(f.events.lastIndexOf('started') > f.events.indexOf('name'))
 })

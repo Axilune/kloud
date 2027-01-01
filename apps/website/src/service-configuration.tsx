@@ -1,18 +1,18 @@
-import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
-import { RepositoryOnboarding } from './repository-onboarding'
+import { SearchSelect } from './components/ui/search-select'
+import {
+  FieldDescription,
+  FieldGroup,
+  Field,
+  FieldLabel,
+} from '@/components/ui/field'
+import { RepositorySource } from './pages/repository-source'
 import { BuildInputsFields } from './build-inputs-fields'
 import { newServicePolicy } from './deployment-policy-fields'
 import type { ServerAddresses } from './server-addresses'
 import { EnvironmentEditor } from './environment-editor'
 import { Children, isValidElement, useState, type ReactNode } from 'react'
 import type { PlatformConfig, RuntimeConfig } from '@kloud/protocol/platform'
-import {
-  Button,
-  Checkbox,
-  Input,
-  NativeSelect,
-  Textarea,
-} from './components/ui/controls'
+import { Button, Checkbox, Input, Textarea } from './components/ui/controls'
 import { Card, CardHeader, CardTitle, CardContent } from './components/ui/card'
 import { CollapsibleSection } from './components/ui/collapsible'
 
@@ -85,8 +85,8 @@ export function SourceFields({
         <>
           {' '}
           <Field>
-            <FieldLabel>Deployment source</FieldLabel>
-            <NativeSelect
+            <FieldLabel>Where the app comes from</FieldLabel>
+            <SearchSelect
               value={source.type}
               onChange={(e) => {
                 const value = e.target.value
@@ -111,7 +111,7 @@ export function SourceFields({
               {source.type === 'static' && (
                 <option value="static">Uploaded files</option>
               )}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
         </>
       )}
@@ -133,7 +133,7 @@ export function SourceFields({
             />
           </Field>
           <CreationSettings
-            compact={mode === 'create'}
+            compact
             title="Registry credentials"
             count={source.registry ? 1 : 0}
           >
@@ -236,10 +236,9 @@ export function SourceFields({
       {source.type === 'github' && (
         <>
           {project && service ? (
-            <RepositoryOnboarding
+            <RepositorySource
               onProvider={setProvider}
-              project={project}
-              service={service}
+              place={{ project, slug: service }}
               value={source.config}
               onChange={(next) =>
                 onChange({ ...config, source: { ...source, config: next } })
@@ -264,7 +263,7 @@ export function SourceFields({
               />
             </Field>
           )}
-          {provider !== 'git' && (
+          {source.config.connection_id && provider !== 'git' && (
             <Field orientation="horizontal" className="flex items-center gap-2">
               <Checkbox
                 checked={source.config.enabled}
@@ -278,14 +277,12 @@ export function SourceFields({
                   })
                 }
               />
-              <FieldLabel>
-                Automatically deploy signed pushes after setup is completed
-              </FieldLabel>
+              <FieldLabel>Deploy every push to this branch</FieldLabel>
             </Field>
           )}
           <CreationSettings
-            compact={mode === 'create'}
-            title="Build settings"
+            compact
+            title="How it is built"
             count={
               Number(source.config.branch !== 'main') +
               Number(
@@ -296,7 +293,7 @@ export function SourceFields({
           >
             <Field>
               <FieldLabel>Deploy as</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={source.config.kind}
                 onChange={(e) => {
                   const kind = e.target.value as typeof source.config.kind
@@ -321,7 +318,7 @@ export function SourceFields({
                 <option value="dockerfile">Dockerfile</option>
                 <option value="compose">Docker Compose</option>
                 <option value="static">Static site</option>
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             {(!project || !service || !source.config.connection_id) && (
               <Field>
@@ -344,7 +341,7 @@ export function SourceFields({
               </Field>
             )}
             <Field>
-              <FieldLabel>Application root (repository-relative)</FieldLabel>
+              <FieldLabel>Folder of the app</FieldLabel>
               <Input
                 value={source.config.app_root ?? '.'}
                 required
@@ -361,7 +358,7 @@ export function SourceFields({
               <span className="text-xs text-muted-foreground">
                 {source.config.kind === 'static'
                   ? 'The build command runs in this folder.'
-                  : 'The app directory is separate from its Dockerfile and build context. Workspace apps may need a repository-root context.'}
+                  : 'Where the app is inside the repository. A dot means the top level.'}
               </span>
             </Field>
             {source.config.kind === 'static' && (
@@ -444,8 +441,8 @@ export function SourceFields({
             <Field>
               <FieldLabel>
                 {source.config.kind === 'static'
-                  ? 'Folder to publish (repository-relative)'
-                  : 'Build context (repository-relative)'}
+                  ? 'Folder to publish'
+                  : 'Folder the build can use'}
               </FieldLabel>
               <Input
                 data-config-path="source.config.context"
@@ -521,12 +518,14 @@ export function SourceFields({
         </p>
       )}
       {source.type !== 'static' && (
-        <BuildInputsFields
-          project={project}
-          service={service}
-          value={config.build_inputs}
-          onChange={(build_inputs) => onChange({ ...config, build_inputs })}
-        />
+        <CollapsibleSection title="Build secrets and private registries">
+          <BuildInputsFields
+            project={project}
+            service={service}
+            value={config.build_inputs}
+            onChange={(build_inputs) => onChange({ ...config, build_inputs })}
+          />
+        </CollapsibleSection>
       )}
     </div>
   )
@@ -578,7 +577,7 @@ export function RuntimeFields({
       {shows('resources') && (
         <CreationSettings
           compact={compact}
-          title="Resources and restart"
+          title="Memory, processor and restarts"
           count={
             Number(!!value.memoryMb) +
             Number(!!value.cpus) +
@@ -587,8 +586,8 @@ export function RuntimeFields({
         >
           <FieldGroup className="grid gap-4 md:grid-cols-3">
             <Field>
-              <FieldLabel>Restart policy</FieldLabel>
-              <NativeSelect
+              <FieldLabel>Start again by itself</FieldLabel>
+              <SearchSelect
                 value={value.restart}
                 onChange={(e) =>
                   onChange({
@@ -597,14 +596,20 @@ export function RuntimeFields({
                   })
                 }
               >
-                {['unless-stopped', 'always', 'on-failure', 'no'].map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </NativeSelect>
+                <option value="unless-stopped">
+                  Always, until you stop it
+                </option>
+                <option value="always">
+                  Always, also after a server restart
+                </option>
+                <option value="on-failure">Only after a crash</option>
+                <option value="no">Never</option>
+              </SearchSelect>
             </Field>
             <Field>
-              <FieldLabel>Memory limit (MiB)</FieldLabel>
+              <FieldLabel>Most memory (MB)</FieldLabel>
               <Input
+                placeholder="No limit"
                 type="number"
                 min={16}
                 value={value.memoryMb ?? ''}
@@ -619,8 +624,9 @@ export function RuntimeFields({
               />
             </Field>
             <Field>
-              <FieldLabel>CPU limit</FieldLabel>
+              <FieldLabel>Most processor cores</FieldLabel>
               <Input
+                placeholder="No limit"
                 type="number"
                 min={0.1}
                 step={0.1}
@@ -640,17 +646,17 @@ export function RuntimeFields({
         <CreationSettings
           compact={compact}
           card
-          title="Published ports"
+          title="Ports of the server"
           count={value.ports.length}
         >
-          <h2 className="font-semibold">Published ports</h2>
+          <h2 className="font-semibold">Ports of the server</h2>
           {value.ports.map((port, i) => (
             <FieldGroup
               key={i}
               className="flex flex-wrap items-end gap-2 flex-row"
             >
               <Field className="min-w-24 flex-1">
-                <FieldLabel>Host port</FieldLabel>
+                <FieldLabel>Port of the server</FieldLabel>
                 <Input
                   type="number"
                   required
@@ -668,7 +674,7 @@ export function RuntimeFields({
                 />
               </Field>
               <Field className="min-w-24 flex-1">
-                <FieldLabel>Container port</FieldLabel>
+                <FieldLabel>Port of the app</FieldLabel>
                 <Input
                   type="number"
                   required
@@ -689,7 +695,7 @@ export function RuntimeFields({
               </Field>
               <Field>
                 <FieldLabel>Protocol</FieldLabel>
-                <NativeSelect
+                <SearchSelect
                   value={port.protocol}
                   onChange={(e) =>
                     onChange({
@@ -704,7 +710,7 @@ export function RuntimeFields({
                 >
                   <option value="tcp">TCP</option>
                   <option value="udp">UDP</option>
-                </NativeSelect>
+                </SearchSelect>
               </Field>
               <Button
                 type="button"
@@ -782,7 +788,7 @@ export function RuntimeFields({
               </Field>
               <Field>
                 <FieldLabel>Access</FieldLabel>
-                <NativeSelect
+                <SearchSelect
                   value={String(volume.readOnly)}
                   onChange={(e) =>
                     onChange({
@@ -797,7 +803,7 @@ export function RuntimeFields({
                 >
                   <option value="false">Read and write</option>
                   <option value="true">Read only</option>
-                </NativeSelect>
+                </SearchSelect>
               </Field>
               <Button
                 type="button"
@@ -832,11 +838,11 @@ export function RuntimeFields({
       {shows('networks') && (
         <CreationSettings
           compact={compact}
-          title="Networks"
+          title="Docker networks"
           count={value.networks.length}
         >
           <Field>
-            <FieldLabel>Networks</FieldLabel>
+            <FieldLabel>Docker networks</FieldLabel>
             <Input
               placeholder="app-network, shared-network"
               defaultValue={value.networks.join(', ')}
@@ -850,9 +856,10 @@ export function RuntimeFields({
                 })
               }
             />
-            <span className="text-xs">
-              Comma-separated existing Docker network names.
-            </span>
+            <FieldDescription>
+              Names of existing networks with commas between them. The app can
+              then reach the containers in them.
+            </FieldDescription>
           </Field>
         </CreationSettings>
       )}
@@ -882,10 +889,10 @@ export function RuntimeFields({
                 })
               }
             />
-            <span className="text-xs">
-              One argument per line. Leave blank to use the image’s health
-              check.
-            </span>
+            <FieldDescription>
+              One argument per line. Empty uses the check of the image, if it
+              has one.
+            </FieldDescription>
           </Field>
           {value.healthcheck && (
             <Field>
@@ -923,8 +930,8 @@ export function HostField({
 }) {
   return (
     <Field>
-      <FieldLabel>Deployment host</FieldLabel>
-      <NativeSelect
+      <FieldLabel>Server</FieldLabel>
+      <SearchSelect
         required
         value={config.connector_id}
         onChange={(e) =>
@@ -967,7 +974,7 @@ export function HostField({
                 : ''}
           </option>
         ))}
-      </NativeSelect>
+      </SearchSelect>
     </Field>
   )
 }

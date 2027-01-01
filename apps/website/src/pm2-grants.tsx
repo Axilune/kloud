@@ -1,10 +1,11 @@
+import { SearchSelect } from './components/ui/search-select'
 import { FieldLegend, Field, FieldLabel } from '@/components/ui/field'
 import { CardFieldset } from './components/ui/card'
 import { useState } from 'react'
 import { normalizePm2Grants, type Pm2Grant } from '@kloud/protocol/pm2'
 import type { Pm2App } from './pm2'
 import { usePolling, ErrorMessage } from './components'
-import { Button, NativeSelect } from './components/ui/controls'
+import { Button } from './components/ui/controls'
 import {
   CheckboxTree,
   CheckboxTreeCheckboxState,
@@ -85,7 +86,7 @@ export function Pm2GrantsEditor({
       ))}
       <Field>
         <FieldLabel>PM2 application</FieldLabel>
-        <NativeSelect
+        <SearchSelect
           aria-label="PM2 grant target"
           value={target}
           onChange={(e) => setTarget(e.target.value)}
@@ -96,7 +97,7 @@ export function Pm2GrantsEditor({
               {app.name} ({app.namespace} · {app.connector_name})
             </option>
           ))}
-        </NativeSelect>
+        </SearchSelect>
       </Field>
       <CheckboxTree
         data={items}

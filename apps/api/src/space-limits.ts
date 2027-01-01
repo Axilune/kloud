@@ -26,13 +26,38 @@ export async function spaceOf(
   db: Database,
   project: string,
 ): Promise<Space | null> {
-  return (
-    (
-      await db.query<Space>(
-        'SELECT s.id,s.name,s.limits FROM spaces s JOIN projects p ON p.space=s.id WHERE p.slug=$1',
-        [project],
-      )
-    ).rows[0] ?? null
+  const space = (
+    await db.query<Space>(
+      'SELECT s.id,s.name,s.limits FROM spaces s JOIN projects p ON p.space=s.id WHERE p.slug=$1',
+      [project],
+    )
+  ).rows[0]
+  return space ? (await applied(db, [space]))[0]! : null
+}
+/** Fills in what a trusted space may use, which also covers later servers. */
+export async function applied<T extends Pick<Space, 'limits'>>(
+  db: Database,
+  spaces: T[],
+): Promise<T[]> {
+  if (!spaces.some((space) => space.limits.trusted)) return spaces
+  const servers = (
+    await db.query<{ id: string }>(
+      'SELECT id FROM connectors WHERE NOT revoked',
+    )
+  ).rows.map((row) => row.id)
+  return spaces.map((space) =>
+    space.limits.trusted
+      ? {
+          ...space,
+          limits: {
+            ...space.limits,
+            servers,
+            domains: [],
+            own_domains: true,
+            ports: { from: 1024, to: 65535 },
+          },
+        }
+      : space,
   )
 }
 /** Servers a project may use, or null when it may use all of them. */
@@ -85,7 +110,7 @@ export async function demandHostnameAllowed(
 ) {
   const space = await spaceOf(db, project)
   if (!space) return
-  const { domains, own_domains } = space.limits
+  const { domains, own_domains, trusted } = space.limits
   // Another path of a name also decides what its visitors see.
   const taken = await db.query(
     `SELECT 1 FROM service_domains d JOIN projects p ON p.slug=d.project
@@ -93,6 +118,20 @@ export async function demandHostnameAllowed(
     [hostname, space.id],
   )
   if (taken.rowCount) throw refuse('This domain is already used', 409)
+  if (trusted) {
+    const reserved = (
+      await db.query<{ name: string }>(
+        "SELECT jsonb_array_elements_text(limits->'domains') AS name FROM spaces WHERE id<>$1",
+        [space.id],
+      )
+    ).rows
+    if (
+      hostname === new URL(publicOrigin).hostname ||
+      reserved.some((row) => within(hostname, row.name))
+    )
+      throw refuse('This domain is already used', 409)
+    return
+  }
   if (domains.some((root) => within(hostname, root))) return
   const allowed = domains.length
     ? `Use a name under ${domains.join(' or ')}`
@@ -146,6 +185,7 @@ export async function reserve(
   await db.query('SELECT 1 FROM spaces WHERE id=$1 FOR UPDATE', [space.id])
   const memory_mb = wanted.memory_mb ?? defaultMemory
   const cpus = wanted.cpus ?? Math.min(1, space.limits.cpus)
+  const { trusted } = space.limits
   const used = (
     await db.query(
       `SELECT COALESCE(sum(u.memory_mb),0)::int AS memory_mb,COALESCE(sum(u.cpus),0)::float8 AS cpus
@@ -153,13 +193,13 @@ export async function reserve(
       [space.id, project, name],
     )
   ).rows[0]
-  if (used.memory_mb + memory_mb > space.limits.memory_mb)
+  if (!trusted && used.memory_mb + memory_mb > space.limits.memory_mb)
     throw refuse(
       `This needs ${memory_mb} MB of memory, and your space has ${Math.max(0, space.limits.memory_mb - used.memory_mb)} MB left`,
       409,
     )
   // Small rounding differences must not refuse the last share of a CPU.
-  if (used.cpus + cpus > space.limits.cpus + 0.001)
+  if (!trusted && used.cpus + cpus > space.limits.cpus + 0.001)
     throw refuse(
       `This needs ${cpus} CPU, and your space has ${Math.max(0, +(space.limits.cpus - used.cpus).toFixed(2))} left`,
       409,
@@ -168,5 +208,9 @@ export async function reserve(
     'INSERT INTO space_usage(project,name,memory_mb,cpus) VALUES($1,$2,$3,$4) ON CONFLICT(project,name) DO UPDATE SET memory_mb=$3,cpus=$4',
     [project, name, memory_mb, cpus],
   )
-  return { memory_mb, cpus, ports: space.limits.ports }
+  return {
+    memory_mb: trusted ? (wanted.memory_mb ?? null) : memory_mb,
+    cpus: trusted ? (wanted.cpus ?? null) : cpus,
+    ports: space.limits.ports,
+  }
 }

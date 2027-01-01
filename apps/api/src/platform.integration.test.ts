@@ -405,7 +405,7 @@ test(
       assert.equal(proxy.routes.length, 1)
       assert.equal(proxy.desired.length, 64)
       const domains = (await (await request(`${base}/domains`)).json()) as any[]
-      assert.equal(domains[0].certificates['app.example.com'], 'error')
+      assert.equal(domains[0].certificate_state, 'error')
       assert.equal(domains[0].applied, null)
       await pool.query('UPDATE connectors SET revoked=true WHERE id=$1', [host])
       assert.equal((await machine('claim')).status, 401)

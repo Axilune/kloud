@@ -5,7 +5,7 @@ export interface ListenerConfig {
   port: number
   container: string
   compose_service?: string
-  network: string
+  network?: string
   target_port: number
   sources: string[]
   enabled: boolean

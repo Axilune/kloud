@@ -1,6 +1,7 @@
 import {
   createHash,
   generateKeyPairSync,
+  randomBytes,
   randomUUID,
   type KeyObject,
 } from 'node:crypto'
@@ -18,6 +19,7 @@ import {
   meshDeviceNumbers,
   meshPort,
   meshSubnet,
+  type MeshKem,
   type MeshPeer,
   type MeshServe,
   type MeshState,
@@ -35,6 +37,7 @@ import {
   hasServer,
   permissionTransaction,
 } from './permissions.js'
+import { seal, unseal } from './platform-secrets.js'
 import { digest, setPrivateOrigins } from './security.js'
 
 type Database = Pick<PoolClient, 'query'>
@@ -85,6 +88,7 @@ export interface MeshDevice {
   number: number
   public_key: string
   entry_connector: string
+  preshared_key?: string
 }
 export interface MeshNode {
   id: string
@@ -92,6 +96,36 @@ export interface MeshNode {
   endpoint: string | null
   public_key: string
   online: boolean
+  kem?: MeshKem | null
+}
+const fingerprint = (value: string) =>
+  createHash('sha256').update(value).digest('hex')
+/** What `me` needs to agree on a preshared key with `other`. */
+function kemOf(me: MeshNode, other: MeshNode): Pick<MeshPeer, 'kem'> {
+  if (!me.kem || !other.kem) return {}
+  const wrapped = other.kem.wrapped[me.public_key]
+  const accepted = other.kem.accepted[me.public_key]
+  return {
+    kem: {
+      public_key: other.kem.public_key,
+      // Without this, a server that was reinstalled could not open it.
+      ...(wrapped?.for === fingerprint(me.kem.public_key)
+        ? { ciphertext: wrapped.ciphertext }
+        : {}),
+      ...(accepted ? { accepted } : {}),
+    },
+  }
+}
+/** Both sides use the same preshared key. */
+export function quantumSafe(a: MeshNode, b: MeshNode) {
+  const agreed = (from: MeshNode, to: MeshNode) => {
+    const wrapped = from.kem?.wrapped[to.public_key]
+    return (
+      !!wrapped &&
+      to.kem?.accepted[from.public_key] === fingerprint(wrapped.ciphertext)
+    )
+  }
+  return agreed(a, b) || agreed(b, a)
 }
 /**
  * Two servers talk directly when either has a public address. Otherwise their
@@ -115,6 +149,7 @@ export function meshPeers(
         endpoint: node.endpoint,
         allowed_ips: [meshAddress(node.number)],
         keepalive: !me.endpoint,
+        ...kemOf(me, node),
       })
   if (relay)
     for (const node of ordered)
@@ -134,6 +169,9 @@ export function meshPeers(
         endpoint: null,
         allowed_ips: [meshAddress(device.number)],
         keepalive: false,
+        ...(device.preshared_key
+          ? { preshared_key: device.preshared_key }
+          : {}),
       })),
   ]
 }
@@ -258,13 +296,26 @@ mesh.get('/mesh', async (c) => {
         (c.seen IS NOT NULL AND c.seen>now()-interval '20 seconds') AS online,
         'cloudflare-v1'=ANY(c.capabilities) AS cloudflare,
         c.public_addresses->'ipv4'->>'address' AS suggested,
-        n.number,n.endpoint,n.public_key,n.status,
+        n.number,n.endpoint,n.public_key,n.status,CASE WHEN 'mesh-pq-v1'=ANY(c.capabilities) THEN n.kem END AS kem,
         (n.reported IS NOT NULL AND n.reported>now()-interval '30 seconds') AS reporting
        FROM connectors c LEFT JOIN mesh_nodes n ON n.connector_id=c.id
        WHERE NOT c.revoked ORDER BY c.name,c.id`,
     )
   ).rows
-  const names = new Map(nodes.map((node) => [node.public_key, node.name]))
+  const byKey = new Map(nodes.map((node) => [node.public_key, node]))
+  const connections = (node: any) => {
+    const others = node.reporting
+      ? Object.entries(node.status.handshakes ?? {})
+          .filter(([, at]) => Date.now() / 1000 - Number(at) < 200)
+          .map(([key]) => byKey.get(key))
+          .filter(Boolean)
+      : []
+    return {
+      connected: others.map((other) => other.name),
+      post_quantum:
+        !!others.length && others.every((other) => quantumSafe(node, other)),
+    }
+  }
   return c.json({
     nodes: nodes.map((node) => ({
       id: node.id,
@@ -280,12 +331,7 @@ mesh.get('/mesh', async (c) => {
       error: node.number !== null && node.reporting ? node.status.error : null,
       reporting: node.reporting,
       // WireGuard renews a handshake every two minutes while traffic flows.
-      connected: node.reporting
-        ? Object.entries(node.status.handshakes ?? {})
-            .filter(([, at]) => Date.now() / 1000 - Number(at) < 200)
-            .map(([key]) => names.get(key))
-            .filter(Boolean)
-        : [],
+      ...connections(node),
     })),
     // Names for the picker, only for people who may browse containers anyway.
     containers: canBrowseResources(c.get('user'))
@@ -303,7 +349,8 @@ mesh.get('/mesh', async (c) => {
             CASE WHEN t.entry->>'kind'='port' THEN NULLIF(e.status->'ports'->>(t.id::text),'') ELSE p.error END) END AS error,
           (t.cloudflare_tunnel IS NOT NULL OR (n.reported>now()-interval '30 seconds' AND e.reported>now()-interval '30 seconds')) IS TRUE AS reporting,
           CASE WHEN t.cloudflare_tunnel IS NOT NULL THEN ${cloudflareOpen('t', 'f')} WHEN t.entry->>'kind'='port' THEN e.status->'ports'->>(t.id::text)='' ELSE p.applied=p.desired END IS TRUE AS open,
-          p.certificates->>(t.entry->>'hostname') AS certificate
+          p.certificates->>(t.entry->>'hostname') AS certificate,p.certificate_details->(t.entry->>'hostname') AS certificate_details,
+          (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=t.entry->>'hostname') AS uploaded
          FROM tunnels t LEFT JOIN mesh_nodes n ON n.connector_id=t.connector_id LEFT JOIN mesh_nodes e ON e.connector_id=t.entry_connector
          LEFT JOIN cloudflare_status f ON f.connector_id=t.connector_id
          LEFT JOIN proxy_status p ON p.connector_id=t.entry_connector ORDER BY t.name,t.id`,
@@ -318,7 +365,7 @@ mesh.get('/mesh', async (c) => {
       : [],
     devices: (
       await pool.query(
-        `SELECT d.id,d.name,d.number,d.entry_connector,
+        `SELECT d.id,d.name,d.number,d.entry_connector,d.encrypted_psk IS NOT NULL AS post_quantum,
           (n.status->'handshakes'->>d.public_key)::bigint AS handshake
          FROM mesh_devices d JOIN mesh_nodes n ON n.connector_id=d.entry_connector ORDER BY d.name,d.id`,
       )
@@ -468,7 +515,8 @@ mesh.post('/mesh/devices', async (c) => {
     .strict()
     .parse(await c.req.json())
   const id = randomUUID(),
-    keys = generateKeyPairSync('x25519')
+    keys = generateKeyPairSync('x25519'),
+    psk = randomBytes(32).toString('base64')
   const { number, entry } = await permissionTransaction(
     c.get('user'),
     async (db, actor) => {
@@ -476,7 +524,7 @@ mesh.post('/mesh/devices', async (c) => {
       await db.query('SELECT pg_advisory_xact_lock(842196)')
       const entry = (
         await db.query(
-          'SELECT endpoint,public_key FROM mesh_nodes WHERE connector_id=$1',
+          "SELECT n.endpoint,n.public_key,'mesh-pq-v1'=ANY(c.capabilities) AS psk FROM mesh_nodes n JOIN connectors c ON c.id=n.connector_id WHERE n.connector_id=$1",
           [body.entry_connector],
         )
       ).rows[0]
@@ -496,13 +544,15 @@ mesh.post('/mesh/devices', async (c) => {
           message: 'No device addresses are left',
         })
       await db.query(
-        'INSERT INTO mesh_devices(id,name,number,public_key,entry_connector) VALUES($1,$2,$3,$4,$5)',
+        'INSERT INTO mesh_devices(id,name,number,public_key,entry_connector,encrypted_psk) VALUES($1,$2,$3,$4,$5,$6)',
         [
           id,
           body.name,
           number,
           rawKey(keys.publicKey, 'spki'),
           body.entry_connector,
+          // The server needs it too, so unlike the private key it is kept.
+          entry.psk ? seal(psk) : null,
         ],
       )
       return { number: number as number, entry }
@@ -520,6 +570,7 @@ mesh.post('/mesh/devices', async (c) => {
         '',
         '[Peer]',
         `PublicKey = ${entry.public_key}`,
+        ...(entry.psk ? [`PresharedKey = ${psk}`] : []),
         `Endpoint = ${entry.endpoint.includes(':') ? entry.endpoint : `${entry.endpoint}:${meshPort}`}`,
         // Only the private network goes through the tunnel, not all traffic.
         `AllowedIPs = ${meshSubnet}`,
@@ -562,15 +613,18 @@ meshWorker.post('/connectors/mesh/sync', async (c) => {
       ).rows[0]?.id as string | undefined)
     : undefined
   if (!connector) return c.json({ error: 'Invalid connector credential' }, 401)
-  const { public_key, ...status } = meshReportSchema.parse(await c.req.json())
+  const { public_key, kem, ...status } = meshReportSchema.parse(
+    await c.req.json(),
+  )
   // Only the public half of a server's key ever reaches this API.
   await pool.query(
-    'UPDATE mesh_nodes SET public_key=$2,status=$3,reported=now() WHERE connector_id=$1',
-    [connector, public_key, status],
+    // The first report after a restart has no `kem`; the others keep using it.
+    'UPDATE mesh_nodes SET public_key=$2,status=$3,reported=now(),kem=CASE WHEN public_key IS DISTINCT FROM $2 THEN $4::jsonb ELSE COALESCE($4::jsonb,kem) END WHERE connector_id=$1',
+    [connector, public_key, status, kem ?? null],
   )
   const nodes = (
     await pool.query(
-      `SELECT n.connector_id AS id,n.number,n.endpoint,n.public_key,
+      `SELECT n.connector_id AS id,n.number,n.endpoint,n.public_key,CASE WHEN 'mesh-pq-v1'=ANY(c.capabilities) THEN n.kem END AS kem,
         (n.reported IS NOT NULL AND n.reported>now()-interval '60 seconds') AS online
        FROM mesh_nodes n JOIN connectors c ON c.id=n.connector_id
        WHERE NOT c.revoked AND n.public_key IS NOT NULL ORDER BY n.number`,
@@ -597,11 +651,17 @@ meshWorker.post('/connectors/mesh/sync', async (c) => {
     )
   ).rows
   const serve = await served(pool, connector)
-  const devices = (
+  const devices: MeshDevice[] = (
     await pool.query(
-      'SELECT number,public_key,entry_connector FROM mesh_devices ORDER BY number',
+      'SELECT number,public_key,entry_connector,encrypted_psk FROM mesh_devices ORDER BY number',
     )
-  ).rows as MeshDevice[]
+  ).rows.map(({ encrypted_psk, ...device }) => ({
+    ...device,
+    // Only for the server that the device connects to.
+    ...(encrypted_psk && device.entry_connector === connector
+      ? { preshared_key: unseal(encrypted_psk) as string }
+      : {}),
+  }))
   // Also restores the dashboard's private addresses after an API restart.
   await refreshPrivateOrigins()
   return c.json({
@@ -610,6 +670,7 @@ meshWorker.post('/connectors/mesh/sync', async (c) => {
       listen_port: me.endpoint ? Number(me.endpoint.split(':')[1]) : null,
     },
     desired: hash(serve),
+    post_quantum: true,
     peers: meshPeers(nodes, connector, devices),
     listen: listen.map((row) => ({
       port: row.port,

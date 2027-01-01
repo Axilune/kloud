@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { CardFieldset } from './components/ui/card'
 import { Separator } from '@/components/ui/separator'
@@ -10,7 +11,7 @@ import {
 import { useEffect, useState } from 'react'
 import { api } from './api'
 import { ErrorMessage } from './components'
-import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
+import { Button, Input, Checkbox } from './components/ui/controls'
 
 interface Registry {
   id: string
@@ -149,12 +150,12 @@ export function RegistryConnectionsFields({
           </Field>
           <Field>
             <FieldLabel>Ownership</FieldLabel>
-            <NativeSelect data-registry-scope>
+            <SearchSelect data-registry-scope>
               <option value="personal">Personal</option>
               <option value="shared">
                 Shared (organization administrators)
               </option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Button
             type="button"

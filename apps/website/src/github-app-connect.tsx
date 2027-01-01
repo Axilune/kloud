@@ -1,8 +1,9 @@
+import { SearchSelect } from './components/ui/search-select'
 import { CardFieldset } from './components/ui/card'
 import { useEffect, useRef, useState } from 'react'
 import { GitBranch } from 'lucide-react'
 import { api } from './api'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import {
   Field,
   FieldLegend,
@@ -266,14 +267,14 @@ export function GithubAppConnect({
       {!administration && (
         <Field>
           <FieldLabel>Ownership</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={scope}
             disabled={busy}
             onChange={(e) => setScope(e.target.value)}
           >
             <option value="personal">Personal</option>
             {allowShared && <option value="shared">Shared</option>}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
       )}
       <ErrorMessage message={error} />

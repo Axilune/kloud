@@ -22,6 +22,7 @@ import {
   hasServer,
   permissionTransaction,
 } from './permissions.js'
+import { applied } from './space-limits.js'
 import { browserOrigin, digest, token } from './security.js'
 
 export async function migrateSpaces(db: PoolClient) {
@@ -59,13 +60,16 @@ const notFound = () => new HTTPException(404, { message: 'Space not found' })
 
 /** Spaces this person may create things in. */
 export async function memberSpaces(db: Database, user: User) {
-  return (
-    await db.query<{ id: string; name: string; limits: SpaceLimits }>(
-      `SELECT id,name,limits FROM spaces s WHERE $1::boolean
+  return applied(
+    db,
+    (
+      await db.query<{ id: string; name: string; limits: SpaceLimits }>(
+        `SELECT id,name,limits FROM spaces s WHERE $1::boolean
          OR EXISTS(SELECT 1 FROM space_members m WHERE m.space=s.id AND m.user_id=$2) ORDER BY name,id`,
-      [hasServer(user, 'projects.manage'), user.id],
-    )
-  ).rows
+        [hasServer(user, 'projects.manage'), user.id],
+      )
+    ).rows,
+  )
 }
 
 /**
@@ -161,6 +165,7 @@ const spaceBody = z
   })
   .strict()
 async function demandServers(db: Database, limits: SpaceLimits) {
+  if (limits.trusted) return
   const found = await db.query(
     'SELECT 1 FROM connectors WHERE id=ANY($1::uuid[]) AND NOT revoked',
     [limits.servers],

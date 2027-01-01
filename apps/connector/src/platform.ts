@@ -11,6 +11,7 @@ import {
 import type { DeploymentJob } from '@kloud/protocol'
 import {
   applyComposeRelease,
+  keepUnchangedImages,
   SkippedDeployment,
   reconcileComposeRelease,
 } from './compose-rollout.js'
@@ -451,6 +452,11 @@ export async function executeServiceRun(
       artifacts[name] = pinned
       service.image = pinned
     }
+    await keepUnchangedImages(
+      config.dockerSocket,
+      parsed,
+      `kloud-${job.project}-${job.service}`,
+    )
     await writeFile(runtime, JSON.stringify(parsed), { mode: 0o600 })
     if (desired.deployment.compose) {
       await applyComposeRelease({
@@ -575,9 +581,7 @@ export async function serviceWorker(
               () => executeServiceRun(job, config, executionSignal, log),
             ),
           }
-          result.log =
-            output +
-            '\nDeployment completed. Check runtime health in Containers.'
+          result.log = output + '\nDeployment completed.'
         } catch (error) {
           log(
             `\n${error instanceof Error ? error.message : 'Deployment failed'}\n`,
@@ -586,7 +590,7 @@ export async function serviceWorker(
             status: 'failed',
             log:
               output +
-              '\nDeployment failed. Check host connectivity, source credentials, image availability, and runtime configuration. Volumes were retained.',
+              '\nDeployment failed. The storage of the app was not touched.',
             artifacts: null,
           }
           if (error instanceof UncertainRolloutError) result.uncertain = true
@@ -641,7 +645,18 @@ export async function platformPost(
       signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
     },
   )
-  if (!response.ok) throw new Error(`Platform API returned ${response.status}`)
+  if (!response.ok) {
+    // A conflict is about this deployment, so the person gets to read why.
+    const reason =
+      response.status === 409
+        ? ((await response.json().catch(() => null)) as any)?.error
+        : undefined
+    throw new Error(
+      typeof reason === 'string' && reason
+        ? reason
+        : `Platform API returned ${response.status}`,
+    )
+  }
   return response.json()
 }
 
@@ -673,7 +688,7 @@ function rolloutContext(
       let id: string | undefined
       try {
         const script =
-          "try { const response = await fetch(process.argv[1], {redirect:'manual',signal:AbortSignal.timeout(Number(process.argv[2]))}); process.exit(response.status >= 200 && response.status <= 299 ? 0 : 1) } catch { process.exit(1) }"
+          "try { const response = await fetch(process.argv[1], {redirect:'manual',signal:AbortSignal.timeout(Number(process.argv[2]))}); process.exit(response.status >= 200 && response.status <= 399 ? 0 : 1) } catch { process.exit(1) }"
         id = (
           await engine(config.dockerSocket, 'POST', '/containers/create', {
             Image: config.buildHelperImage,
@@ -789,7 +804,7 @@ async function reconcileServiceRun(
     try {
       if (details.stage === 'failed')
         throw new Error('This candidate already failed before cutover')
-      const { waitReadiness } = await import('./rollout.js')
+      const { drain, stopQuery, waitReadiness } = await import('./rollout.js')
       const driver = {
         inspect: async (id: string) =>
           engine(config.dockerSocket, 'GET', `/containers/${id}/json`),
@@ -816,10 +831,11 @@ async function reconcileServiceRun(
       }
       await context.progress('serving', details.candidate, details.previous)
       if (previous) {
+        await drain(context.policy, signal, log)
         await engine(
           config.dockerSocket,
           'POST',
-          `/containers/${previous.Id}/stop?t=${context.policy.stopGraceSeconds}`,
+          `/containers/${previous.Id}/stop?${stopQuery(context.policy, context.policy.stopGraceSeconds)}`,
         )
         await engine(
           config.dockerSocket,

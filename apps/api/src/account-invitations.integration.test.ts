@@ -236,6 +236,31 @@ test(
       assert.equal(pendingShadow.disabled, true)
       assert.equal(pendingShadow.invitation_pending, true)
       assert.deepEqual(pendingShadow.capabilities, [])
+      // They are shown as invited, not as disabled, and editing them keeps
+      // the invitation that they were sent.
+      const people = await (
+        await request('/admin/users', sessions.owner)
+      ).json()
+      const shown = (people.users ?? people).find(
+        (item: any) => item.id === pending.id,
+      )
+      assert.equal(shown.disabled, false)
+      assert.equal(shown.invited, true)
+      const edit = (body: unknown) =>
+        request(`/admin/users/${pending.id}`, sessions.owner, body, 'PUT')
+      const grants = { admin: false, capabilities: ['connectors.manage'] }
+      assert.equal((await edit({ ...grants, disabled: false })).status, 409)
+      const edited = await edit(grants)
+      assert.equal(edited.status, 200, await edited.clone().text())
+      assert.deepEqual(
+        (
+          await pool.query(
+            'SELECT disabled,invitation_pending FROM users WHERE id=$1',
+            [pending.id],
+          )
+        ).rows[0],
+        { disabled: true, invitation_pending: true },
+      )
       assert.equal(
         (
           await request('/auth/password', undefined, {

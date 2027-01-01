@@ -1,8 +1,9 @@
+import { SearchSelect } from './components/ui/search-select'
 import { FieldLegend, Field, FieldLabel } from '@/components/ui/field'
 import { CardFieldset } from './components/ui/card'
 import { useState } from 'react'
 import { serviceCapabilities, type ServiceGrant, type Service } from './api'
-import { Button, NativeSelect } from './components/ui/controls'
+import { Button } from './components/ui/controls'
 import {
   CheckboxTree,
   CheckboxTreeCheckboxState,
@@ -121,7 +122,7 @@ export function ServiceGrantsEditor({
       )}
       <Field data-disabled={disabled}>
         <FieldLabel>Service target</FieldLabel>
-        <NativeSelect
+        <SearchSelect
           aria-label="Service target"
           value={target}
           disabled={disabled}
@@ -133,7 +134,7 @@ export function ServiceGrantsEditor({
               {service.name}
             </option>
           ))}
-        </NativeSelect>
+        </SearchSelect>
       </Field>
       <CheckboxTree
         data={items}

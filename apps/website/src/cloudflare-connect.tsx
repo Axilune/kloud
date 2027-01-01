@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { Link } from '@tanstack/react-router'
@@ -5,7 +6,7 @@ import { dnsActions, dnsTypes } from '@kloud/protocol/dns'
 import { api, type Project } from './api'
 import { cloudflareTokenUrl, TunnelPermissionNote } from './cloudflare-links'
 import { ErrorMessage } from './components'
-import { Button, Checkbox, Input, NativeSelect } from './components/ui/controls'
+import { Button, Checkbox, Input } from './components/ui/controls'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import { Field, FieldDescription, FieldLabel } from './components/ui/field'
 import { Form } from './components/ui/form'
@@ -171,7 +172,7 @@ export function CloudflareConnect({
                     <FieldLabel htmlFor="cloudflare-project">
                       Project
                     </FieldLabel>
-                    <NativeSelect
+                    <SearchSelect
                       id="cloudflare-project"
                       value={project}
                       disabled={!!provider}
@@ -182,7 +183,7 @@ export function CloudflareConnect({
                           {item.name}
                         </option>
                       ))}
-                    </NativeSelect>
+                    </SearchSelect>
                   </Field>
                   {!provider && (
                     <Field>

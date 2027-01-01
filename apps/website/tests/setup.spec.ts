@@ -39,9 +39,7 @@ test('first Organization Administrator can set a password and sign in', async ({
       }),
     ).toBeVisible()
     await page.getByRole('button', { name: 'Sign in' }).click()
-    await expect(
-      page.getByRole('heading', { name: 'No projects yet' }),
-    ).toBeVisible()
+    await expect(page.getByText('Nothing is running here yet')).toBeVisible()
     const user = await db.query('SELECT admin FROM users WHERE username=$1', [
       username,
     ])
@@ -77,7 +75,9 @@ test('empty installations prompt for Organization Administrator setup and valida
       name: 'Create Organization Administrator',
     })
     .click()
-  await expect(page.getByRole('alert')).toHaveText('Passwords must match')
+  await expect(page.getByRole('alert').first()).toHaveText(
+    'Passwords must match',
+  )
 })
 
 test('populated installations show normal sign-in', async ({ page }) => {

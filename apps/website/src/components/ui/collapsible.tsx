@@ -47,12 +47,11 @@ export function CollapsibleSection({
           >
             <span className="flex min-w-0 items-center gap-2">
               <span className="font-medium">{summary ?? title}</span>
-              {count !== undefined && <Badge variant="outline">{count}</Badge>}
+              {!!count && <Badge variant="outline">{count}</Badge>}
             </span>
             <ChevronDown
               data-icon="inline-start"
               aria-hidden="true"
-
               className={cn(
                 'shrink-0 text-muted-foreground transition-transform',
                 open ? 'rotate-180' : '',
@@ -63,7 +62,7 @@ export function CollapsibleSection({
         <Primitive.Content
           forceMount
           hidden={!open}
-          className="min-w-0 px-4 pb-4"
+          className="min-w-0 px-4 pt-1 pb-4"
         >
           {children}
         </Primitive.Content>

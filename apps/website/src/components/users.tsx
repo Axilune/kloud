@@ -36,6 +36,7 @@ import QuickTip from './quickTip'
 type AdminUser = User & {
   disabled: boolean
   enrolled: boolean
+  invited: boolean
   projects: string[]
 }
 type Action = (path: string, method: string, body: unknown) => Promise<boolean>
@@ -45,6 +46,8 @@ type EditorProps = {
   projects: Project[]
   action: Action
 }
+const accountState = (user: AdminUser) =>
+  user.disabled ? 'Disabled' : user.invited ? 'Invited' : 'Active'
 const isProtected = (user: AdminUser, current: User) =>
   !current.admin && (user.admin || !!user.capabilities?.length)
 
@@ -64,7 +67,7 @@ export function Users({
         user.username,
         user.email ?? '',
         user.admin ? 'Organization Administrator' : 'Member',
-        user.disabled ? 'Disabled' : user.enrolled ? 'Active' : 'Invited',
+        accountState(user),
         ...user.projects,
         ...(user.capabilities ?? []),
       ].some((value) => value.toLowerCase().includes(query)),
@@ -150,11 +153,7 @@ export function Users({
                 </TableCell>
                 <TableCell className="p-4">
                   <Badge variant={user.disabled ? 'outline' : 'secondary'}>
-                    {user.disabled
-                      ? 'Disabled'
-                      : user.enrolled
-                        ? 'Active'
-                        : 'Invited'}
+                    {accountState(user)}
                   </Badge>
                 </TableCell>
                 <TableCell className="p-4">
@@ -332,7 +331,8 @@ function UserForm({
     setError('')
     const body = user
       ? {
-          disabled,
+          // Until they accept, there is no account here to disable.
+          ...(user.invited ? {} : { disabled }),
           ...(hasServer(current, 'projects.manage')
             ? { projects: selected }
             : {}),
@@ -431,18 +431,24 @@ function UserForm({
         {user && (
           <section className="flex flex-col gap-2">
             <h3 className="text-sm font-medium">Account status</h3>
-            <Field
-              data-disabled={current.id === user.id}
-              orientation="horizontal"
-              className="checkbox flex items-center gap-2"
-            >
-              <Checkbox
-                checked={disabled}
-                disabled={current.id === user.id}
-                onCheckedChange={(checked) => setDisabled(checked === true)}
-              />
-              <FieldLabel>Disabled</FieldLabel>
-            </Field>
+            {user.invited ? (
+              <p className="text-sm text-muted-foreground">
+                Invited. They can sign in here once they accept the invitation.
+              </p>
+            ) : (
+              <Field
+                data-disabled={current.id === user.id}
+                orientation="horizontal"
+                className="checkbox flex items-center gap-2"
+              >
+                <Checkbox
+                  checked={disabled}
+                  disabled={current.id === user.id}
+                  onCheckedChange={(checked) => setDisabled(checked === true)}
+                />
+                <FieldLabel>Disabled, cannot sign in here</FieldLabel>
+              </Field>
+            )}
             {current.id === user.id && (
               <p className="text-xs text-muted-foreground">
                 You cannot disable your own account.

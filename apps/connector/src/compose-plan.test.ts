@@ -90,7 +90,7 @@ test('candidate Compose rejects fixed ports, writable volumes and ambiguous cand
         },
         { web: 'candidate' },
       ),
-    /writable/,
+    /writes to a volume/,
   )
   assert.throws(
     () =>
@@ -104,7 +104,7 @@ test('candidate Compose rejects fixed ports, writable volumes and ambiguous cand
         },
         { web: 'web-new', api: 'api-new' },
       ),
-    /another candidate/,
+    /another service/,
   )
 })
 test('dependency comparison is stable, protected, and detects secret input changes', () => {

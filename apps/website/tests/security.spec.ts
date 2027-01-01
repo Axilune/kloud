@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
+import { accountSchema, addAccount, removeAccount } from './fixtures/account'
 import { createRequire } from 'node:module'
-import { randomUUID, scryptSync } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 
 const require = createRequire(
   new URL('../../api/package.json', import.meta.url),
@@ -74,12 +75,8 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
   const db = new Pool({ connectionString: process.env.E2E_DATABASE_URL })
   const id = randomUUID(),
     username = 'security-' + id,
-    password = 'a secure browser test password',
-    salt = 'test-security-salt'
-  await db.query(
-    'INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)',
-    [id, username, salt + ':' + scryptSync(password, salt, 64).toString('hex')],
-  )
+    password = 'a secure browser test password'
+  await addAccount(db, id, username, password)
   try {
     const cdp = await context.newCDPSession(page)
     await cdp.send('WebAuthn.enable')
@@ -98,7 +95,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(
-      page.getByRole('heading', { name: 'Account security', exact: true }),
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
     await expect(
       page.getByRole('button', { name: 'Enable Email', exact: true }),
@@ -106,7 +103,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     await expect(
       page.getByRole('button', { name: 'Add passkey', exact: true }),
     ).toBeDisabled()
-    await page.getByLabel('Current password').fill(password)
+    await page.getByLabel('Current password', { exact: true }).fill(password)
     await page
       .getByRole('button', { name: 'Confirm identity', exact: true })
       .click()
@@ -131,7 +128,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     const recovery = await page.locator('ul.font-mono li').allTextContents()
     expect(recovery).toHaveLength(10)
     await page.getByRole('button', { name: 'I have saved these codes' }).click()
-    await page.getByLabel('Current password').fill(password)
+    await page.getByLabel('Current password', { exact: true }).fill(password)
     await page
       .getByRole('button', { name: 'Confirm identity', exact: true })
       .click()
@@ -155,10 +152,10 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     ).toBeVisible()
     await page.getByRole('radio', { name: 'Passkey', exact: true }).click()
     await expect(
-      page.getByRole('heading', { name: 'Account security', exact: true }),
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
   } finally {
-    await db.query('DELETE FROM users WHERE id=$1', [id])
+    await removeAccount(db, id)
     await db.end()
   }
 })
@@ -168,12 +165,9 @@ test('invitation activation needs only a password', async ({ page }) => {
   const { createHash, randomBytes } = await import('node:crypto')
   const id = randomUUID(),
     invitation = randomBytes(32).toString('base64url')
-  await db.query('INSERT INTO users(id,username) VALUES($1,$2)', [
-    id,
-    'invited-' + id,
-  ])
+  await addAccount(db, id, 'invited-' + id)
   await db.query(
-    "INSERT INTO invitations(token,user_id,expires) VALUES($1,$2,now()+interval '1 hour')",
+    `INSERT INTO ${await accountSchema(db)}.invitations(token,user_id,expires) VALUES($1,$2,now()+interval '1 hour')`,
     [createHash('sha256').update(invitation).digest('hex'), id],
   )
   try {
@@ -191,11 +185,15 @@ test('invitation activation needs only a password', async ({ page }) => {
       page.getByText('Your password is registered.', { exact: false }),
     ).toBeVisible()
     expect(
-      (await db.query('SELECT 1 FROM passkeys WHERE user_id=$1', [id]))
-        .rowCount,
+      (
+        await db.query(
+          `SELECT 1 FROM ${await accountSchema(db)}.passkeys WHERE user_id=$1`,
+          [id],
+        )
+      ).rowCount,
     ).toBe(0)
   } finally {
-    await db.query('DELETE FROM users WHERE id=$1', [id])
+    await removeAccount(db, id)
     await db.end()
   }
 })

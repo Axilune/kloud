@@ -16,6 +16,13 @@ export interface MeshPeer {
   endpoint: string | null
   allowed_ips: string[]
   keepalive: boolean
+  preshared_key?: string
+  kem?: { public_key: string; ciphertext?: string; accepted?: string }
+}
+export interface MeshKem {
+  public_key: string
+  wrapped: Record<string, { for: string; ciphertext: string }>
+  accepted: Record<string, string>
 }
 export interface MeshServe {
   key: string
@@ -42,6 +49,7 @@ export interface MeshPublish {
 export interface MeshState {
   node: { address: string; listen_port: number | null } | null
   desired: string
+  post_quantum?: boolean
   peers: MeshPeer[]
   listen: { port: number; address: string; protocol?: 'tcp' | 'udp' }[]
   serve: MeshServe[]
@@ -54,6 +62,7 @@ export interface MeshReport {
   handshakes: Record<string, number>
   services: Record<string, string>
   ports: Record<string, string>
+  kem?: MeshKem
 }
 export const meshEndpointSchema: z.ZodType<string>
 export const meshTargetSchema: z.ZodType<MeshTarget>

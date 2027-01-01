@@ -115,6 +115,28 @@ test(
       const next = await machine('claim')
       assert.equal(((await next.json()) as any).job.id, second)
       const nextCandidate = `kloud-demo-web-release-${second}`
+      // Without a domain there is no traffic to move, so nothing is started.
+      const refused = await machine(`${second}/rollout`, {
+        stage: 'prepared',
+        candidate: nextCandidate,
+        previous: candidate,
+      })
+      assert.equal(refused.status, 409)
+      assert.match(await refused.text(), /needs a domain/)
+      await pool.query(
+        "INSERT INTO service_domains(id,project,service,connector_id,config) SELECT gen_random_uuid(),'demo','web',connector_id,$2 FROM service_runs WHERE id=$1",
+        [
+          second,
+          {
+            hostname: 'demo.example.com',
+            path: '/',
+            port: 80,
+            https: false,
+            redirect: false,
+            container: candidate,
+          },
+        ],
+      )
       for (const stage of ['prepared', 'started', 'ready', 'uncertain'])
         assert.equal(
           (

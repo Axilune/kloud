@@ -1,5 +1,6 @@
 import { z } from 'zod'
 export interface SpaceLimits {
+  trusted: boolean
   servers: string[]
   memory_mb: number
   cpus: number
@@ -8,8 +9,8 @@ export interface SpaceLimits {
   ports: { from: number; to: number } | null
 }
 export interface Guest {
-  memory_mb: number
-  cpus: number
+  memory_mb: number | null
+  cpus: number | null
   ports: { from: number; to: number } | null
 }
 export const spaceLimitsSchema: z.ZodType<SpaceLimits, Partial<SpaceLimits>>

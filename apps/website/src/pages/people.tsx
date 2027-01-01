@@ -1,3 +1,4 @@
+import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
@@ -102,8 +103,8 @@ export function SpaceCards() {
       {data && !data.spaces.length && (
         <Nothing title="No spaces yet">
           <p className="max-w-[60ch] text-[13px] text-muted-foreground">
-            A friend with a space hosts their own apps on your servers, within
-            limits you set. They never see your apps.
+            A friend with a space hosts their own apps on your servers, with or
+            without limits. They never see your apps.
           </p>
           <Button asChild>
             <Link to="/people/new-space">Create a space for a friend</Link>
@@ -294,6 +295,7 @@ async function invite(space: string, person: string) {
 }
 
 const defaults: SpaceLimits = {
+  trusted: false,
   servers: [],
   memory_mb: 2048,
   cpus: 2,
@@ -328,7 +330,7 @@ export function SpaceForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run('save', async () => {
-      if (!limits.servers.length)
+      if (!limits.trusted && !limits.servers.length)
         throw new Error('Choose at least one server that they can use.')
       const body = { name, limits: { ...limits, domains: suffixes } }
       if (space) {
@@ -375,124 +377,180 @@ export function SpaceForm({
             </Field>
           )}
         </FieldGroup>
-        <FieldSet className="flex flex-col gap-2">
-          <FieldLegend>Servers they can use</FieldLegend>
-          {servers?.map((server) => (
-            <Field key={server.id} orientation="horizontal">
-              <Checkbox
-                checked={limits.servers.includes(server.id)}
-                onCheckedChange={(on) =>
-                  set({
-                    servers: on
-                      ? [...limits.servers, server.id]
-                      : limits.servers.filter((id) => id !== server.id),
-                  })
-                }
-              />
-              <FieldLabel>{server.name}</FieldLabel>
-            </Field>
-          ))}
-          {servers && !servers.length && (
-            <p className="text-[13px] text-muted-foreground">
-              Connect a server first.
-            </p>
-          )}
-        </FieldSet>
-        <FieldGroup className="grid gap-4 sm:grid-cols-2">
-          <Field>
-            <FieldLabel>Memory for all their apps (MB)</FieldLabel>
-            <Input
-              type="number"
-              required
-              min={64}
-              value={limits.memory_mb}
-              onChange={(event) =>
-                set({ memory_mb: Number(event.target.value) })
-              }
-            />
-          </Field>
-          <Field>
-            <FieldLabel>Processor cores for all their apps</FieldLabel>
-            <Input
-              type="number"
-              required
-              min={0.1}
-              step={0.1}
-              value={limits.cpus}
-              onChange={(event) => set({ cpus: Number(event.target.value) })}
-            />
-          </Field>
-        </FieldGroup>
         <Field>
-          <FieldLabel>
-            Addresses they can use under your domains (optional)
-          </FieldLabel>
-          <Input
-            placeholder="sam.example.com"
-            autoComplete="off"
-            value={domains}
-            onChange={(event) => setDomains(event.target.value)}
-          />
-          <FieldDescription>
-            With sam.example.com they can use blog.sam.example.com, and nothing
-            else under example.com.
-          </FieldDescription>
-        </Field>
-        <Field orientation="horizontal">
-          <Switch
-            checked={limits.own_domains}
-            onCheckedChange={(own_domains) => set({ own_domains })}
-          />
-          <FieldLabel>They can use domains of their own</FieldLabel>
-        </Field>
-        <Field orientation="horizontal">
-          <Switch
-            checked={!!limits.ports}
-            onCheckedChange={(on) =>
-              set({ ports: on ? { from: 30000, to: 30020 } : null })
+          <FieldLabel>How much do you trust them?</FieldLabel>
+          <ToggleGroup
+            type="single"
+            spacing={2}
+            aria-label="How much do you trust them?"
+            className="grid w-full gap-3 sm:grid-cols-2"
+            value={limits.trusted ? 'trusted' : 'limits'}
+            onValueChange={(value) =>
+              value && set({ trusted: value === 'trusted' })
             }
-          />
-          <FieldLabel>They can open ports, for example for games</FieldLabel>
+          >
+            {(
+              [
+                [
+                  'limits',
+                  'Set limits',
+                  'You choose the servers, memory, addresses and ports.',
+                ],
+                [
+                  'trusted',
+                  'Trusted friend',
+                  'All servers, without limits. Nothing to fill in.',
+                ],
+              ] as const
+            ).map(([value, title, detail]) => (
+              <ToggleGroupItem
+                key={value}
+                value={value}
+                variant="outline"
+                className="h-auto flex-col items-start gap-1 rounded-lg px-4 py-3 text-left whitespace-normal data-[state=on]:border-primary"
+              >
+                <span className="font-semibold">{title}</span>
+                <span className="text-[13px] font-normal text-muted-foreground">
+                  {detail}
+                </span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </Field>
-        {limits.ports && (
-          <FieldGroup className="grid max-w-md gap-4 sm:grid-cols-2">
-            {(['from', 'to'] as const).map((side) => (
-              <Field key={side}>
-                <FieldLabel>
-                  {side === 'from' ? 'First port' : 'Last port'}
-                </FieldLabel>
+        {!limits.trusted && (
+          <>
+            <FieldSet className="flex flex-col gap-2">
+              <FieldLegend>Servers they can use</FieldLegend>
+              {servers?.map((server) => (
+                <Field key={server.id} orientation="horizontal">
+                  <Checkbox
+                    checked={limits.servers.includes(server.id)}
+                    onCheckedChange={(on) =>
+                      set({
+                        servers: on
+                          ? [...limits.servers, server.id]
+                          : limits.servers.filter((id) => id !== server.id),
+                      })
+                    }
+                  />
+                  <FieldLabel>{server.name}</FieldLabel>
+                </Field>
+              ))}
+              {servers && !servers.length && (
+                <p className="text-[13px] text-muted-foreground">
+                  Connect a server first.
+                </p>
+              )}
+            </FieldSet>
+            <FieldGroup className="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel>Memory for all their apps (MB)</FieldLabel>
                 <Input
                   type="number"
                   required
-                  min={1024}
-                  max={65535}
-                  value={limits.ports![side]}
+                  min={64}
+                  value={limits.memory_mb}
                   onChange={(event) =>
-                    set({
-                      ports: {
-                        ...limits.ports!,
-                        [side]: Number(event.target.value),
-                      },
-                    })
+                    set({ memory_mb: Number(event.target.value) })
                   }
                 />
               </Field>
-            ))}
-          </FieldGroup>
+              <Field>
+                <FieldLabel>Processor cores for all their apps</FieldLabel>
+                <Input
+                  type="number"
+                  required
+                  min={0.1}
+                  step={0.1}
+                  value={limits.cpus}
+                  onChange={(event) =>
+                    set({ cpus: Number(event.target.value) })
+                  }
+                />
+              </Field>
+            </FieldGroup>
+            <Field>
+              <FieldLabel>
+                Addresses they can use under your domains (optional)
+              </FieldLabel>
+              <Input
+                placeholder="sam.example.com"
+                autoComplete="off"
+                value={domains}
+                onChange={(event) => setDomains(event.target.value)}
+              />
+              <FieldDescription>
+                With sam.example.com they can use blog.sam.example.com, and
+                nothing else under example.com.
+              </FieldDescription>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                checked={limits.own_domains}
+                onCheckedChange={(own_domains) => set({ own_domains })}
+              />
+              <FieldLabel>They can use domains of their own</FieldLabel>
+            </Field>
+            <Field orientation="horizontal">
+              <Switch
+                checked={!!limits.ports}
+                onCheckedChange={(on) =>
+                  set({ ports: on ? { from: 30000, to: 30020 } : null })
+                }
+              />
+              <FieldLabel>
+                They can open ports, for example for games
+              </FieldLabel>
+            </Field>
+            {limits.ports && (
+              <FieldGroup className="grid max-w-md gap-4 sm:grid-cols-2">
+                {(['from', 'to'] as const).map((side) => (
+                  <Field key={side}>
+                    <FieldLabel>
+                      {side === 'from' ? 'First port' : 'Last port'}
+                    </FieldLabel>
+                    <Input
+                      type="number"
+                      required
+                      min={1024}
+                      max={65535}
+                      value={limits.ports![side]}
+                      onChange={(event) =>
+                        set({
+                          ports: {
+                            ...limits.ports!,
+                            [side]: Number(event.target.value),
+                          },
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+              </FieldGroup>
+            )}
+          </>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Card>
             <h2>They can</h2>
             <ul className="m-0 flex list-disc flex-col gap-1.5 pl-4 text-[13px] text-muted-foreground">
               <li>Host apps, sites and databases of their own</li>
-              <li>
-                Use up to {memory(limits.memory_mb)} of memory and {limits.cpus}{' '}
-                processor cores
-              </li>
-              {!!suffixes.length && (
+              {limits.trusted ? (
+                <>
+                  <li>Use all your servers, also ones you add later</li>
+                  <li>Use as much memory and processor as they need</li>
+                  <li>Use any address that is still free, and open ports</li>
+                </>
+              ) : (
+                <li>
+                  Use up to {memory(limits.memory_mb)} of memory and{' '}
+                  {limits.cpus} processor cores
+                </li>
+              )}
+              {!limits.trusted && !!suffixes.length && (
                 <li>Use addresses under {suffixes.join(' and ')}</li>
               )}
-              {limits.ports && (
+              {!limits.trusted && limits.ports && (
                 <li>
                   Open ports {limits.ports.from} to {limits.ports.to}
                 </li>
@@ -509,13 +567,13 @@ export function SpaceForm({
           </Card>
         </div>
         <p className="text-[13px] text-muted-foreground">
-          Disk space is not limited, so only invite people you trust to keep an
-          eye on it.
+          Disk space has no limit in either case. You can switch between the two
+          at any time; it applies from the next deployment on.
         </p>
       </FieldSet>
       <ErrorMessage message={error} />
       <Button variant="primary" className="self-start" disabled={!!busy}>
-        {busy ? 'Saving…' : space ? 'Save limits' : 'Create space'}
+        {busy ? 'Saving…' : space ? 'Save' : 'Create space'}
       </Button>
     </Form>
   )

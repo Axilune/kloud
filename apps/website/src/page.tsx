@@ -69,69 +69,75 @@ export function Page({
   return (
     <>
       <header className="border-b border-border px-4 pt-3 desk:px-8">
-        <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-            {!!crumbs.length && (
-              <nav
-                aria-label="Breadcrumb"
-                className="flex flex-wrap items-center gap-2 text-sm text-dim"
-              >
-                {crumbs.map((crumb) => (
-                  <span key={crumb.to} className="flex items-center gap-2">
-                    <Link
-                      to={crumb.to}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      {crumb.label}
-                    </Link>
-                    <span aria-hidden="true">/</span>
-                  </span>
-                ))}
-              </nav>
-            )}
-            <h1 className="break-words">{title}</h1>
-            {status}
+        <div className="mx-auto w-full max-w-(--content-width)">
+          <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+              {!!crumbs.length && (
+                <nav
+                  aria-label="Breadcrumb"
+                  className="flex flex-wrap items-center gap-2 text-sm text-dim"
+                >
+                  {crumbs.map((crumb) => (
+                    <span key={crumb.to} className="flex items-center gap-2">
+                      <Link
+                        to={crumb.to}
+                        className="text-muted-foreground hover:text-foreground"
+                      >
+                        {crumb.label}
+                      </Link>
+                      <span aria-hidden="true">/</span>
+                    </span>
+                  ))}
+                </nav>
+              )}
+              <h1 className="break-words">{title}</h1>
+              {status}
+            </div>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              <DeployChip />
+              {actions}
+            </div>
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <DeployChip />
-            {actions}
-          </div>
+          {tabs && tabs.length > 1 ? (
+            <nav
+              aria-label={`${title} sections`}
+              className="-mb-px flex [scrollbar-width:none] gap-5 overflow-x-auto pt-1.5"
+            >
+              {tabs.map((item) => (
+                <Link
+                  key={item.id}
+                  to="."
+                  search={
+                    ((old: object) => ({
+                      ...old,
+                      tab: item.id === tabs[0]!.id ? undefined : item.id,
+                    })) as never
+                  }
+                  aria-current={item.id === tab ? 'page' : undefined}
+                  className={cn(
+                    'flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap -outline-offset-2 pointer-coarse:h-11',
+                    item.id === tab
+                      ? 'border-primary font-semibold text-foreground'
+                      : 'border-transparent text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {item.label}
+                  {!!item.count && (
+                    <span className="text-dim">{item.count}</span>
+                  )}
+                </Link>
+              ))}
+            </nav>
+          ) : (
+            <div className="h-3" />
+          )}
         </div>
-        {tabs && tabs.length > 1 ? (
-          <nav
-            aria-label={`${title} sections`}
-            className="-mb-px flex [scrollbar-width:none] gap-5 overflow-x-auto pt-1.5"
-          >
-            {tabs.map((item) => (
-              <Link
-                key={item.id}
-                to="."
-                search={
-                  ((old: object) => ({
-                    ...old,
-                    tab: item.id === tabs[0]!.id ? undefined : item.id,
-                  })) as never
-                }
-                aria-current={item.id === tab ? 'page' : undefined}
-                className={cn(
-                  'flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap -outline-offset-2 pointer-coarse:h-11',
-                  item.id === tab
-                    ? 'border-primary font-semibold text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {item.label}
-                {!!item.count && <span className="text-dim">{item.count}</span>}
-              </Link>
-            ))}
-          </nav>
-        ) : (
-          <div className="h-3" />
-        )}
       </header>
-      <div className="flex min-w-0 flex-col gap-6 px-4 pt-6 pb-10 desk:px-8">
-        <ErrorMessage message={error} />
-        {children}
+      <div className="px-4 pt-6 pb-10 desk:px-8">
+        <div className="mx-auto flex w-full max-w-(--content-width) min-w-0 flex-col gap-6">
+          <ErrorMessage message={error} />
+          {children}
+        </div>
       </div>
     </>
   )
@@ -141,12 +147,15 @@ export function Section({
   title,
   description,
   action,
+  beside,
   children,
   className,
 }: {
   title?: string
   description?: ReactNode
   action?: ReactNode
+  /** A switch for the whole section, right next to its title. */
+  beside?: ReactNode
   children: ReactNode
   className?: string
 }) {
@@ -155,7 +164,12 @@ export function Section({
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="min-w-0">
-            {title && <h2>{title}</h2>}
+            {title && (
+              <div className="flex items-center gap-3">
+                <h2>{title}</h2>
+                {beside}
+              </div>
+            )}
             {description && (
               <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">
                 {description}

@@ -1,3 +1,4 @@
+import { SearchSelect } from '../components/ui/search-select'
 import { useEffect, useState } from 'react'
 import { ExternalLink, GitBranch, KeyRound, Lock } from 'lucide-react'
 import type { DeploymentConfig } from '@kloud/protocol'
@@ -13,7 +14,7 @@ import { api } from '../api'
 import { ErrorMessage } from '../components'
 import { CopyButton } from '../components/copy-button'
 import { StateIcon } from '../components/state-mark'
-import { Button, Input, NativeSelect } from '../components/ui/controls'
+import { Button, Input } from '../components/ui/controls'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { GitAddressConnect } from '../git-address-connect'
 import { GithubAppConnect } from '../github-app-connect'
@@ -392,7 +393,7 @@ export function MissingDockerfile({
       <div className="grid gap-3 sm:grid-cols-2">
         <Field>
           <FieldLabel>Made with</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={kind}
             onChange={(event) => {
               const next = event.target.value as DockerfileFramework
@@ -405,11 +406,11 @@ export function MissingDockerfile({
                 {label}
               </option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <Field>
           <FieldLabel>Package manager</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={tool}
             onChange={(event) => {
               const next = event.target.value as PackageManager
@@ -420,7 +421,7 @@ export function MissingDockerfile({
             {packageManagers.map((name) => (
               <option key={name}>{name}</option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
       </div>
       <div className="flex flex-wrap items-center gap-2">

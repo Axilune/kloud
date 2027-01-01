@@ -20,6 +20,7 @@ import {
 import type { ConnectorConfig } from './config.js'
 import type { PortsDesired, PortsStatus } from './ports-node.js'
 import { dockerHost, engine, runCommand } from './deployment-process.js'
+import { MeshKemAgreement } from './mesh-kem.js'
 
 /** Written by the connector and applied by the network container. */
 export interface MeshDesired {
@@ -348,6 +349,7 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
     services: {},
     ports: {},
   }
+  const agreement = await MeshKemAgreement.load(root, report.public_key)
   let written = '',
     logged = ''
   while (!signal.aborted) {
@@ -370,6 +372,10 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
       if (response.ok) {
         const state = meshStateSchema.parse(await response.json())
         report.error = null
+        // An API from before this feature refuses the extra field.
+        const peers = await agreement.apply(state.peers)
+        if (state.post_quantum) report.kem = agreement.report()
+        else delete report.kem
         if (!state.node) {
           if (await container()) await run(['rm', '--force', meshName])
           await publish([], '')
@@ -420,7 +426,7 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
             desired: state.desired,
             address: state.node.address,
             local: current.NetworkSettings.Networks[meshName].IPAddress,
-            peers: state.peers,
+            peers,
             forwards,
           } satisfies MeshDesired)
           if (desired !== written) {

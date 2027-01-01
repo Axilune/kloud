@@ -1,10 +1,11 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
 import { Download, Laptop, Plus, Trash2 } from 'lucide-react'
 import QRCode from 'qrcode'
 import { api } from './api'
 import { ErrorMessage } from './components'
 import { Badge } from './components/ui/badge'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
 import {
   Dialog,
@@ -21,6 +22,7 @@ export interface MeshDevice {
   address: string
   entry_connector: string
   seen: string | null
+  post_quantum: boolean
 }
 interface Server {
   id: string
@@ -114,6 +116,8 @@ export function DevicesCard({
                 <p className="text-sm text-muted-foreground">
                   {device.address} through{' '}
                   {members.find((m) => m.id === device.entry_connector)?.name}
+                  {!device.post_quantum &&
+                    '. Add it again to protect it against future quantum computers as well.'}
                 </p>
               </div>
             </div>
@@ -145,13 +149,13 @@ export function DevicesCard({
             </Field>
             <Field>
               <FieldLabel htmlFor="device-entry">Connects through</FieldLabel>
-              <NativeSelect id="device-entry" name="entry" required>
+              <SearchSelect id="device-entry" name="entry" required>
                 {open.map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.name}
                   </option>
                 ))}
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             <Button disabled={busy || adding}>
               <Plus data-icon="inline-start" />
@@ -211,13 +215,13 @@ export function DevicesCard({
                   <FieldLabel htmlFor="dashboard-server">
                     Kloud itself runs on
                   </FieldLabel>
-                  <NativeSelect id="dashboard-server" name="server" required>
+                  <SearchSelect id="dashboard-server" name="server" required>
                     {members.map((member) => (
                       <option key={member.id} value={member.id}>
                         {member.name}
                       </option>
                     ))}
-                  </NativeSelect>
+                  </SearchSelect>
                   <FieldDescription>
                     Gives the dashboard an address that only your servers and
                     devices can open.

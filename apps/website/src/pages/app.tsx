@@ -1,3 +1,4 @@
+import type { Domain } from '@kloud/protocol/platform'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Globe, RotateCw, Upload } from 'lucide-react'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -30,7 +31,6 @@ import {
   TableHeader,
   TableRow,
 } from '../components/ui/table'
-import { ComposeWatchFields } from '../compose-watch-fields'
 import { ContainerOperations } from '../container-operations'
 import { DeploySteps, shownSteps, type RunStep } from '../deploy-progress'
 import { DeploymentPolicyFields } from '../deployment-policy-fields'
@@ -68,6 +68,7 @@ interface Run {
 interface History {
   can_reveal: boolean
   needs_deployment: boolean
+  compose_targets?: Record<string, string>
   revisions: { id: string; created: string }[]
   runs: Run[]
 }
@@ -148,6 +149,9 @@ export function AppPage({
   const live = runs.find((run) => run.status === 'succeeded')
   const failed = !current && runs[0]?.status === 'failed' ? runs[0] : undefined
   const latest = history?.revisions[0]?.id
+  const { data: routes } = useLive<{ config: Domain }[]>(
+    tab === 'settings' && service.type ? `${base}/domains` : null,
+  )
   const openRun = runs.find((run) => run.id === shown)
   const address = app?.addresses.find((item) => item.url)
 
@@ -328,7 +332,12 @@ export function AppPage({
                   containers.length > 0 && [
                     'Inside the server',
                     <code key="name" className="text-[12.5px]">
-                      {containers.map((item) => item.data.name).join(', ')}
+                      {containers
+                        // Other apps keep using the name without the release.
+                        .map((item) =>
+                          item.data.name.replace(/-release-[0-9a-f-]{36}$/, ''),
+                        )
+                        .join(', ')}
                     </code>,
                   ],
                   !!home &&
@@ -462,6 +471,7 @@ export function AppPage({
           >
             <ServiceListeners
               compose={compose}
+              composeTargets={history?.compose_targets}
               project={project}
               service={slug}
               containers={containers}
@@ -570,15 +580,24 @@ export function AppPage({
                   onChange={(deployment) =>
                     draft.setConfig({ ...draft.config!, deployment })
                   }
+                  port={routes?.[0]?.config.port}
+                  obstacle={takeoverObstacle(
+                    draft.config,
+                    compose,
+                    !!routes?.length,
+                  )}
+                  services={
+                    compose
+                      ? composeServices(
+                          `kloud-${project}-${slug}-`,
+                          containers,
+                          history?.compose_targets ?? {},
+                          routes ?? [],
+                        )
+                      : undefined
+                  }
+                  fromGit={draft.config.source.type === 'github'}
                 />
-                {compose && draft.config.deployment && (
-                  <ComposeWatchFields
-                    value={draft.config.deployment}
-                    onChange={(deployment) =>
-                      draft.setConfig({ ...draft.config!, deployment })
-                    }
-                  />
-                )}
               </>
             )}
           </DraftForm>
@@ -618,6 +637,45 @@ export function AppPage({
   )
 }
 
+/** Two versions at once need somewhere else to send visitors, and no storage. */
+function takeoverObstacle(
+  config: PlatformConfig,
+  compose: boolean,
+  hasDomain: boolean,
+) {
+  if (!hasDomain)
+    return 'This needs a domain, because Kloud moves the visitors of it from the old version to the new one. Add one under Domains first.'
+  if (compose) return
+  if (config.runtime.ports.length)
+    return 'Not possible while the app opens a port of the server itself, because two versions cannot use the same one. Its domain works without it.'
+  if (config.runtime.volumes.some((volume) => !volume.readOnly))
+    return 'Not possible for an app with storage, because two versions writing at once could damage its files.'
+}
+/** Names of the Compose services, as far as their containers give them away. */
+function composeServices(
+  prefix: string,
+  containers: ContainerRow[],
+  targets: Record<string, string>,
+  routes: { config: Domain }[],
+) {
+  const released = new Map(
+    Object.entries(targets).map(([name, container]) => [container, name]),
+  )
+  const found = new Map<string, number | undefined>()
+  for (const { data } of containers) {
+    const name =
+      released.get(data.name) ??
+      (data.name.startsWith(prefix)
+        ? data.name.slice(prefix.length).replace(/-\d+$/, '')
+        : data.name)
+    found.set(
+      name,
+      routes.find((route) => route.config.container === data.name)?.config
+        .port ?? found.get(name),
+    )
+  }
+  return [...found].map(([name, port]) => ({ name, port }))
+}
 function describeSource({ source }: PlatformConfig) {
   if (source.type === 'image') return source.image
   if (source.type === 'compose') return 'Compose file'
@@ -871,6 +929,7 @@ function Runtime({
     <RuntimeFields
       key={latest ?? 'new'}
       sections={sections}
+      compact={sections.includes('resources')}
       revealUrl={revealUrl}
       onReveal={draft.reveal}
       value={config.runtime}

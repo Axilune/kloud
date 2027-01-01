@@ -78,6 +78,12 @@ export const deploymentPolicySchema = z
     allowDowntime: z.boolean().default(false),
     compatibilityReviewed: z.boolean().default(false),
     stopGraceSeconds: z.number().int().min(0).max(300).default(10),
+    // How long the old version may finish its requests after visitors moved.
+    drainSeconds: z.number().int().min(0).max(300).optional(),
+    // Instead of the signal that the image asks for, usually SIGTERM.
+    stopSignal: z
+      .enum(['SIGTERM', 'SIGINT', 'SIGQUIT', 'SIGHUP', 'SIGUSR1', 'SIGUSR2'])
+      .optional(),
     compose: z
       .object({
         services: z.record(
@@ -149,6 +155,8 @@ export const deploymentPolicySchema = z
           })
           .strict()
           .optional(),
+        // For an app without any check: it only has to keep running this long.
+        waitSeconds: z.number().int().min(1).max(300).optional(),
         timeoutSeconds: z.number().int().min(1).max(1800).default(120),
         intervalSeconds: z.number().int().min(1).max(60).default(2),
       })
@@ -166,6 +174,7 @@ export const deploymentPolicySchema = z
       policy.strategy === 'blue-green' &&
       !policy.readiness.dockerHealth &&
       !policy.readiness.http &&
+      !policy.readiness.waitSeconds &&
       !(
         Object.keys(policy.compose?.services ?? {}).length &&
         Object.values(policy.compose.services).every((service) => service.http)

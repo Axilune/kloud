@@ -25,8 +25,12 @@ import {
   guestOf,
 } from './guest.js'
 import type { RuntimeConfig } from '@kloud/protocol/platform'
-import { applyComposeRelease } from './compose-rollout.js'
-import { runBlueGreen, type RolloutContext } from './rollout.js'
+import {
+  applyComposeRelease,
+  keepUnchangedImages,
+  takeNames,
+} from './compose-rollout.js'
+import { runBlueGreen, stopQuery, type RolloutContext } from './rollout.js'
 
 export function replacementSpec(
   original: any,
@@ -232,10 +236,36 @@ export async function replaceContainer(
         await engine(socket, 'POST', `/containers/${id}/start`)
       },
       stop: async (id: string, seconds: number) => {
-        await engine(socket, 'POST', `/containers/${id}/stop?t=${seconds}`)
+        await engine(
+          socket,
+          'POST',
+          `/containers/${id}/stop?${stopQuery(rollout.policy, seconds)}`,
+        )
       },
       remove: async (id: string) => {
         await engine(socket, 'DELETE', `/containers/${id}?force=true`)
+      },
+      takeName: async (id: string) => {
+        const networks = Object.entries(
+          spec.NetworkingConfig?.EndpointsConfig ?? {},
+        ).filter(([network]) => !['bridge', 'host', 'none'].includes(network))
+        await takeNames(
+          socket,
+          id,
+          Object.fromEntries(
+            networks.map(([network, endpoint]) => [
+              network,
+              [
+                name,
+                ...((endpoint as any)?.Aliases ?? []).filter(
+                  (alias: string) =>
+                    alias !== name && !alias.startsWith(`${name}-release-`),
+                ),
+              ],
+            ]),
+          ),
+        )
+        return networks.length > 0
       },
     }
     return runBlueGreen(
@@ -330,7 +360,11 @@ export async function replaceContainer(
     created: string | undefined
   try {
     if (original.State.Running) {
-      await engine(socket, 'POST', `/containers/${original.Id}/stop?t=20`)
+      await engine(
+        socket,
+        'POST',
+        `/containers/${original.Id}/stop?${stopQuery(rollout.policy, rollout.policy.stopGraceSeconds)}`,
+      )
       stopped = true
     }
     await engine(
@@ -650,6 +684,8 @@ export async function deployArtifact(
     if (guest)
       for (const service of Object.values(resolved.services) as any[])
         await demandGuestImage(config, service.image)
+    await keepUnchangedImages(config.dockerSocket, resolved, project)
+    await writeFile(file, JSON.stringify(resolved), { mode: 0o600 })
     if (rollout.policy.compose)
       return await applyComposeRelease({
         model: resolved,

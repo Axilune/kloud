@@ -156,7 +156,7 @@ dashboard.get('/admin/users', async (c) =>
   c.json(
     (
       await pool.query(
-        `SELECT u.id,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.admin,u.capabilities,u.disabled, (${accountsEnabled() ? 'g' : 'u'}.password_hash IS NOT NULL) AS enrolled, COALESCE((SELECT json_agg(project_slug ORDER BY project_slug) FROM memberships WHERE user_id=u.id),'[]') AS projects FROM users u ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} ORDER BY username`,
+        `SELECT u.id,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.admin,u.capabilities,${accountsEnabled() ? 'u.disabled AND NOT u.invitation_pending AS disabled,u.invitation_pending AS invited' : 'u.disabled,(u.password_hash IS NULL) AS invited'}, (${accountsEnabled() ? 'g' : 'u'}.password_hash IS NOT NULL) AS enrolled, COALESCE((SELECT json_agg(project_slug ORDER BY project_slug) FROM memberships WHERE user_id=u.id),'[]') AS projects FROM users u ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} ORDER BY username`,
       )
     ).rows,
   ),
@@ -226,7 +226,8 @@ dashboard.put('/admin/users/:id', async (c) => {
   const id = uuid.parse(c.req.param('id'))
   const body = z
     .object({
-      disabled: z.boolean(),
+      // Left out for someone who still has to accept their invitation.
+      disabled: z.boolean().optional(),
       projects: z.array(slug).max(100).optional(),
       admin: z.boolean().optional(),
       capabilities: capabilitySchema.optional(),
@@ -244,7 +245,11 @@ dashboard.put('/admin/users/:id', async (c) => {
       )
     ).rows[0]
     if (!target) throw new HTTPException(404, { message: 'User not found' })
-    if (accountsEnabled() && target.invitation_pending && !body.disabled)
+    if (
+      accountsEnabled() &&
+      target.invitation_pending &&
+      body.disabled === false
+    )
       throw new HTTPException(409, {
         message:
           'Invitation must be accepted before enabling organization membership',
@@ -265,12 +270,28 @@ dashboard.put('/admin/users/:id', async (c) => {
     if (
       !(
         await db.query(
-          'UPDATE users SET disabled=$1,admin=COALESCE($3,admin),capabilities=COALESCE($4,capabilities) WHERE id=$2 RETURNING id',
-          [body.disabled, id, body.admin ?? null, body.capabilities ?? null],
+          'UPDATE users SET disabled=COALESCE($1,disabled),admin=COALESCE($3,admin),capabilities=COALESCE($4,capabilities) WHERE id=$2 RETURNING id',
+          [
+            body.disabled ?? null,
+            id,
+            body.admin ?? null,
+            body.capabilities ?? null,
+          ],
         )
       ).rowCount
     )
       throw new HTTPException(404, { message: 'User not found' })
+    // Accepting copies these from the invitation, so they change there too.
+    if (accountsEnabled() && target.invitation_pending)
+      await db.query(
+        `UPDATE ${accountTable('organization_invitations')} SET admin=COALESCE($3,admin),capabilities=COALESCE($4,capabilities) WHERE user_id=$1 AND organization=$2 AND accepted IS NULL`,
+        [
+          id,
+          currentOrganization()?.slug ?? 'default',
+          body.admin ?? null,
+          body.capabilities ?? null,
+        ],
+      )
     if (body.projects !== undefined) {
       await db.query(
         'DELETE FROM memberships WHERE user_id=$1 AND NOT(project_slug=ANY($2::text[]))',

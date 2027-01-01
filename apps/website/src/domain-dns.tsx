@@ -1,221 +1,146 @@
-import { Alert, AlertTitle, AlertDescription } from './components/ui/alert'
-import { Separator } from '@/components/ui/separator'
-import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
-import { Form } from '@/components/ui/form'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { api } from './api'
-import { usePolling, ErrorMessage } from './components'
-import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
+import { matchingZone } from './cloudflare-links'
+import { ErrorMessage, usePolling } from './components'
+import { CopyButton } from './components/copy-button'
+import { Button, Checkbox, Input } from './components/ui/controls'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from './components/ui/dialog'
+import { Field, FieldLabel } from './components/ui/field'
+import { Form } from './components/ui/form'
 import { effectiveAddresses, type ServerAddresses } from './server-addresses'
+import { useAction } from './use-action'
 
-export function DomainDns({
+export type DnsStatus = Record<string, { status: string; address: string }>
+
+/** The server moved, and the record Kloud made still leads to the old place. */
+export function dnsMoved(server?: ServerAddresses, status?: DnsStatus) {
+  const { ipv4, ipv6 } = effectiveAddresses(server)
+  return (
+    (!!status?.A?.address && !!ipv4 && status.A.address !== ipv4) ||
+    (!!status?.AAAA?.address && !!ipv6 && status.AAAA.address !== ipv6)
+  )
+}
+
+/** Shows the record a domain needs, and creates it where Kloud may. */
+export function DnsDialog({
   project,
-  service,
-  route,
+  path,
   hostname,
   server,
-  status,
+  onClose,
   onSaved,
 }: {
   project: string
-  service: string
-  route: string
+  path: string
   hostname: string
-  server?: ServerAddresses
-  status?: Record<string, { status: string; address: string }>
+  server?: ServerAddresses & { name?: string }
+  onClose: () => void
   onSaved: () => void
 }) {
-  const addresses = effectiveAddresses(server)
-  const [zone, setZone] = useState('')
-  const [ipv4, setIpv4] = useState(addresses.ipv4)
-  const [ipv6, setIpv6] = useState(addresses.ipv6)
-  const [useV6, setUseV6] = useState(false)
-  const [reviewed, setReviewed] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    setIpv4((value) => value || addresses.ipv4)
-    setIpv6((value) => value || addresses.ipv6)
-  }, [addresses.ipv4, addresses.ipv6])
+  const known = effectiveAddresses(server)
+  const [ipv4, setIpv4] = useState(known.ipv4),
+    [ipv6, setIpv6] = useState(known.ipv6),
+    [both, setBoth] = useState(false)
   const { data } = usePolling<{ zones: { id: string; name: string }[] }>(
     `/projects/${project}/dns`,
   )
-  const stale = (['ipv4', 'ipv6'] as const).some((f) => {
-    const detected = server?.public_addresses?.[f]
-    return (
-      !server?.dns_targets?.[f] &&
-      detected?.address &&
-      (detected.status !== 'ready' ||
-        !detected.last_success ||
-        Date.now() - Date.parse(detected.last_success) > 30 * 60 * 1000)
-    )
-  })
+  const zone = matchingZone(data?.zones ?? [], hostname)
+  const { busy, error, run } = useAction(onSaved)
   return (
-    <div className="flex min-w-0 flex-col gap-4 pt-4">
-      <Separator className="basis-full" />
-      <h3 className="font-medium">DNS records</h3>
-      <p className="text-xs text-muted-foreground">
-        Manual DNS: point A / AAAA records for {hostname} to this server.
-        HTTP-01 HTTPS requires public port 80. Detection does not prove inbound
-        connectivity.
-      </p>
-      <p className="text-xs text-muted-foreground">
-        Selected server suggests A {addresses.ipv4 || 'unknown'} · AAAA{' '}
-        {addresses.ipv6 || 'unavailable'}.
-      </p>
-      {((status?.A?.address &&
-        addresses.ipv4 &&
-        status.A.address !== addresses.ipv4) ||
-        (status?.AAAA?.address &&
-          addresses.ipv6 &&
-          status.AAAA.address !== addresses.ipv6)) && (
-        <Alert role="status">
-          <AlertTitle>DNS target has changed</AlertTitle>
-          <AlertDescription>
-            The server address differs from this domain's configured record.
-            Review it explicitly in Cloud DNS; existing records have not been
-            changed.
-          </AlertDescription>
-        </Alert>
-      )}
-      {Object.entries(status ?? {}).map(([type, value]) => (
-        <p key={type} className="text-xs">
-          {type}: {value.status} · {value.address} (record configuration;
-          propagation is separate)
-        </p>
-      ))}
-      <Form
-        className="flex flex-col gap-3"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          setBusy(true)
-          setError('')
-          try {
-            if (ipv4)
-              await api(
-                `/projects/${project}/services/${service}/domains/${route}/dns`,
-                'POST',
-                { zone, type: 'A', address: ipv4 },
-              )
-            if (useV6 && ipv6)
-              await api(
-                `/projects/${project}/services/${service}/domains/${route}/dns`,
-                'POST',
-                { zone, type: 'AAAA', address: ipv6 },
-              )
-            onSaved()
-          } catch (e) {
-            setError(e instanceof Error ? e.message : 'Unable to configure DNS')
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <FieldGroup className="grid gap-3 sm:grid-cols-2">
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogTitle>DNS record of {hostname}</DialogTitle>
+        <DialogDescription>
+          {zone
+            ? `Kloud can create this record in Cloudflare, in ${zone.name}. Records that already exist stay as they are.`
+            : 'Create this record where you manage the domain. It can take a few minutes until everyone sees it.'}
+        </DialogDescription>
+        <Form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void run('create', async () => {
+              for (const [type, address] of [
+                ['A', ipv4],
+                ['AAAA', both ? ipv6 : ''],
+              ] as const)
+                if (address)
+                  await api(`${path}/dns`, 'POST', {
+                    zone: zone!.id,
+                    type,
+                    address,
+                  })
+              onClose()
+            })
+          }}
+        >
           <Field>
-            <FieldLabel>A address</FieldLabel>
-            <Input
-              value={ipv4}
-              onChange={(e) => {
-                setIpv4(e.target.value)
-                setReviewed(false)
-              }}
-              placeholder="IPv4 unavailable; enter manually"
-            />
+            <FieldLabel htmlFor="dns-name">Name</FieldLabel>
+            <div className="flex gap-2">
+              <Input id="dns-name" readOnly value={hostname} />
+              <CopyButton text={hostname} label="Copy the name" />
+            </div>
           </Field>
           <Field>
-            <FieldLabel>AAAA address</FieldLabel>
-            <Input
-              value={ipv6}
-              onChange={(e) => {
-                setIpv6(e.target.value)
-                setReviewed(false)
-              }}
-              placeholder="Optional IPv6"
-            />
-          </Field>
-        </FieldGroup>
-        <Field orientation="horizontal" className="flex items-center gap-2">
-          <Checkbox
-            checked={useV6}
-            onCheckedChange={(v) => {
-              setUseV6(v === true)
-              setReviewed(false)
-            }}
-          />
-          <FieldLabel>Publish AAAA after verifying IPv6 ingress</FieldLabel>
-        </Field>
-        {stale && (
-          <p className="text-xs text-muted-foreground">
-            A detected address is stale or detection failed. Verify the target
-            before creating DNS.
-          </p>
-        )}
-        {!data?.zones.length ? (
-          <p className="text-xs text-muted-foreground">
-            No authorized DNS connection is available. Use the manual DNS
-            instructions above.
-          </p>
-        ) : (
-          <>
-            <Field>
-              <FieldLabel>Cloudflare zone</FieldLabel>
-              <NativeSelect
-                required
-                value={zone}
-                onChange={(e) => {
-                  setZone(e.target.value)
-                  setReviewed(false)
-                }}
-              >
-                <option value="">Select an authorized zone</option>
-                {data.zones.map((z) => (
-                  <option key={z.id} value={z.id}>
-                    {z.name}
-                  </option>
-                ))}
-              </NativeSelect>
-            </Field>
-            <Alert role="note">
-              <AlertTitle>Records to create</AlertTitle>
-              <AlertDescription className="break-all">
-                {ipv4 && (
-                  <p>
-                    A · {hostname} → {ipv4} · DNS only · automatic TTL
-                  </p>
-                )}
-                {useV6 && ipv6 && (
-                  <p>
-                    AAAA · {hostname} → {ipv6} · DNS only · automatic TTL
-                  </p>
-                )}
-                <p className="text-xs text-muted-foreground">
-                  Identical records are preserved. Conflicts require an explicit
-                  update in Cloud DNS.
-                </p>
-              </AlertDescription>
-            </Alert>
-            <Field orientation="horizontal" className="flex items-center gap-2">
-              <Checkbox
-                checked={reviewed}
-                onCheckedChange={(v) => setReviewed(v === true)}
+            <FieldLabel htmlFor="dns-v4">Type A, leads to</FieldLabel>
+            <div className="flex gap-2">
+              <Input
+                id="dns-v4"
+                value={ipv4}
+                placeholder="The public IPv4 address of the server"
+                onChange={(event) => setIpv4(event.target.value.trim())}
               />
-              <FieldLabel>
-                I reviewed the exact DNS records and verified the target
-                addresses
-              </FieldLabel>
-            </Field>
-            <Button
-              disabled={
-                busy || !reviewed || !zone || (!ipv4 && !(useV6 && ipv6))
-              }
-            >
-              Create DNS records
+              <CopyButton text={ipv4} label="Copy the address" />
+            </div>
+          </Field>
+          {known.ipv6 && (
+            <>
+              <Field orientation="horizontal">
+                <Checkbox
+                  id="dns-both"
+                  checked={both}
+                  onCheckedChange={(value) => setBoth(value === true)}
+                />
+                <FieldLabel htmlFor="dns-both">
+                  Also add IPv6 (only if visitors can reach it)
+                </FieldLabel>
+              </Field>
+              {both && (
+                <Field>
+                  <FieldLabel htmlFor="dns-v6">Type AAAA, leads to</FieldLabel>
+                  <div className="flex gap-2">
+                    <Input
+                      id="dns-v6"
+                      value={ipv6}
+                      onChange={(event) => setIpv6(event.target.value.trim())}
+                    />
+                    <CopyButton text={ipv6} label="Copy the IPv6 address" />
+                  </div>
+                </Field>
+              )}
+            </>
+          )}
+          <ErrorMessage message={error} />
+          <DialogFooter>
+            <Button type="button" onClick={onClose}>
+              Close
             </Button>
-          </>
-        )}
-        <ErrorMessage message={error} />
-      </Form>
-    </div>
+            {zone && (
+              <Button
+                variant="primary"
+                disabled={!!busy || (!ipv4 && !(both && ipv6))}
+              >
+                {busy ? 'Creating…' : 'Create in Cloudflare'}
+              </Button>
+            )}
+          </DialogFooter>
+        </Form>
+      </DialogContent>
+    </Dialog>
   )
 }

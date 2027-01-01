@@ -24,6 +24,7 @@ export function wireguardConfig(privateKey: string, peers: MeshPeer[]) {
       '',
       '[Peer]',
       `PublicKey = ${peer.public_key}`,
+      ...(peer.preshared_key ? [`PresharedKey = ${peer.preshared_key}`] : []),
       `AllowedIPs = ${peer.allowed_ips.map((ip) => `${ip}/32`).join(', ')}`,
       ...(peer.endpoint ? [`Endpoint = ${peer.endpoint}`] : []),
       ...(peer.keepalive ? ['PersistentKeepalive = 25'] : []),

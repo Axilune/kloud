@@ -1,9 +1,14 @@
+import type {
+  CertificateDetails,
+  UploadedCertificate,
+} from './certificate-dialog'
+import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import type { MeshSharedTarget, MeshTarget } from '@kloud/protocol/mesh'
 import type { Tunnel } from '@kloud/protocol/tunnels'
 import { matchingZone } from './cloudflare-links'
-import { Button, Checkbox, Input, NativeSelect } from './components/ui/controls'
+import { Button, Checkbox, Input } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -21,6 +26,8 @@ export interface TunnelRow extends Tunnel {
   reporting: boolean
   open: boolean
   certificate: 'ready' | 'pending' | 'error' | null
+  certificate_details: CertificateDetails | null
+  uploaded: UploadedCertificate | null
 }
 export interface MeshContainer {
   connector_id: string
@@ -164,7 +171,7 @@ export function TunnelForm({
         <FieldGroup className="grid gap-4 md:grid-cols-2">
           <Field>
             <FieldLabel htmlFor="tunnel-preset">What to open</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id="tunnel-preset"
               value={preset}
               onChange={(e) => {
@@ -182,7 +189,7 @@ export function TunnelForm({
                   {label}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel htmlFor="tunnel-name">Name</FieldLabel>
@@ -196,7 +203,7 @@ export function TunnelForm({
           </Field>
           <Field>
             <FieldLabel htmlFor="tunnel-server">It runs on</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id="tunnel-server"
               value={runsOn}
               onChange={(e) => setRunsOn(e.target.value)}
@@ -206,11 +213,11 @@ export function TunnelForm({
                   {member.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel htmlFor="tunnel-kind">How it runs there</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id="tunnel-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as MeshTarget['kind'])}
@@ -220,7 +227,7 @@ export function TunnelForm({
               <option value="address">
                 On another device in that server's network
               </option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {kind !== 'server' && (
             <Field>
@@ -228,7 +235,7 @@ export function TunnelForm({
                 {kind === 'container' ? 'Container' : 'Device address'}
               </FieldLabel>
               {kind === 'container' && available.length ? (
-                <NativeSelect
+                <SearchSelect
                   id="tunnel-host"
                   name="host"
                   required
@@ -240,7 +247,7 @@ export function TunnelForm({
                       {item.image ? ` (${item.image})` : ''}
                     </option>
                   ))}
-                </NativeSelect>
+                </SearchSelect>
               ) : (
                 <Input
                   key={kind}
@@ -270,7 +277,7 @@ export function TunnelForm({
           </Field>
           <Field>
             <FieldLabel htmlFor="tunnel-entry">Visitors connect to</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id="tunnel-entry"
               value={visitors}
               required
@@ -286,7 +293,7 @@ export function TunnelForm({
                   Cloudflare Tunnel (no open ports)
                 </option>
               )}
-            </NativeSelect>
+            </SearchSelect>
             {!visitors && (
               <FieldDescription>
                 Add this server to the network first. Cloudflare can only be

@@ -1,3 +1,4 @@
+import { SearchSelect } from './ui/search-select'
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import {
   containerSettingsSchema,
@@ -5,7 +6,7 @@ import {
 } from '@kloud/protocol/platform'
 import { api } from '../api'
 import { ErrorMessage } from '../components'
-import { Button, Input, NativeSelect } from './ui/controls'
+import { Button, Input } from './ui/controls'
 import { Field, FieldDescription, FieldLabel } from './ui/field'
 import { Form } from './ui/form'
 
@@ -118,7 +119,7 @@ export function ContainerConfiguration({ path }: { path: string }) {
           </Field>
           <Field>
             <FieldLabel htmlFor={id + '-restart'}>Restart policy</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={settings.restart_policy}
               disabled={busy}
               onChange={(event) =>
@@ -134,7 +135,7 @@ export function ContainerConfiguration({ path }: { path: string }) {
               <option value="always">Always</option>
               <option value="unless-stopped">Unless stopped</option>
               <option value="on-failure">On failure</option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {settings.restart_policy === 'on-failure' && (
             <Field>

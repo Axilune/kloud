@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useEffect, useState } from 'react'
 import type { DeploymentConfig } from '@kloud/protocol'
 import {
@@ -11,7 +12,7 @@ import {
 import { Bot, Copy, ExternalLink, GitCommitHorizontal } from 'lucide-react'
 import { api } from './api'
 import { ErrorMessage } from './components'
-import { Button, NativeSelect, Textarea } from './components/ui/controls'
+import { Button, Textarea } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -104,7 +105,7 @@ export function DockerfileHelper({
       <div className="grid gap-4 sm:grid-cols-2">
         <Field>
           <FieldLabel htmlFor="dockerfile-framework">App type</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             id="dockerfile-framework"
             value={kind}
             onChange={(e) => {
@@ -120,11 +121,11 @@ export function DockerfileHelper({
                 {label}
               </option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <Field>
           <FieldLabel htmlFor="dockerfile-manager">Package manager</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             id="dockerfile-manager"
             value={tool}
             onChange={(e) => {
@@ -138,7 +139,7 @@ export function DockerfileHelper({
             {packageManagers.map((name) => (
               <option key={name}>{name}</option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
       </div>
       <Field>

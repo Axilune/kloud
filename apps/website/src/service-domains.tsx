@@ -1,11 +1,21 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import type { Domain } from '@kloud/protocol/platform'
 import { api, type ContainerRow } from './api'
+import {
+  CertificateDialog,
+  describeCertificate,
+  type CertificateDetails,
+  type UploadedCertificate,
+} from './certificate-dialog'
 import { matchingZone } from './cloudflare-links'
 import { ErrorMessage, usePolling } from './components'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { StateMark, type State } from './components/state-mark'
+import { Card } from './components/ui/card'
+import { CollapsibleSection } from './components/ui/collapsible'
+import { useConfirmation } from './components/ui/confirmation-dialog'
+import { Button, Checkbox, Input } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -14,8 +24,43 @@ import {
   FieldSet,
 } from './components/ui/field'
 import { Form } from './components/ui/form'
-import { DomainDns } from './domain-dns'
+import { DnsDialog, dnsMoved, type DnsStatus } from './domain-dns'
+import { Nothing, Row, RowList, Section } from './page'
+import { effectiveAddresses } from './server-addresses'
 import type { Host } from './service-configuration'
+import { useAction } from './use-action'
+
+interface Route {
+  id: string
+  connector_id: string
+  certificate_state: 'ready' | 'pending' | 'error'
+  certificate: CertificateDetails | null
+  uploaded: UploadedCertificate | null
+  dns_status?: DnsStatus
+  cloudflare_tunnel?: string | null
+  open?: boolean
+  target_connector: string | null
+  config: Domain
+  desired: string | null
+  applied: string | null
+  error: string | null
+}
+function routeState(route: Route): { state: State; label: string } {
+  if (route.error) return { state: 'failed', label: 'Not working' }
+  const waiting = route.cloudflare_tunnel
+    ? !route.open
+    : !route.applied || route.applied !== route.desired
+  if (waiting) return { state: 'deploying', label: 'Being set up' }
+  if (
+    !route.cloudflare_tunnel &&
+    route.config.https &&
+    route.certificate_state !== 'ready'
+  )
+    return route.certificate_state === 'error'
+      ? { state: 'failed', label: 'No HTTPS yet' }
+      : { state: 'deploying', label: 'Getting a certificate' }
+  return { state: 'running', label: 'Works' }
+}
 
 export function ServiceDomains({
   project,
@@ -30,281 +75,333 @@ export function ServiceDomains({
   hosts: Host[]
   containers: ContainerRow[]
 }) {
-  const [refresh, setRefresh] = useState(0),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const changed = () => setRefresh((n) => n + 1)
+  const { busy, error, setError, run } = useAction(changed)
+  const { confirm, confirmationDialog } = useConfirmation()
   const path = `/projects/${project}/services/${slug}/domains`
-  const { data, error: loadError } = usePolling<
-    {
-      id: string
-      connector_id: string
-      certificates?: Record<string, string>
-      dns_status?: Record<string, { status: string; address: string }>
-      cloudflare_tunnel?: string | null
-      open?: boolean
-      target_connector: string | null
-      config: Domain
-      desired: string | null
-      applied: string | null
-      error: string | null
-    }[]
-  >(path, refresh)
+  const { data, error: loadError } = usePolling<Route[]>(path, refresh)
   const { data: dns } = usePolling<{ zones: { id: string; name: string }[] }>(
     canDeploy ? `/projects/${project}/dns` : null,
   )
-  const [through, setThrough] = useState('server')
+  const [open, setOpen] = useState<{
+    id: string
+    kind: 'dns' | 'certificate'
+  }>()
+  const [hostname, setHostname] = useState(''),
+    [through, setThrough] = useState('server'),
+    [record, setRecord] = useState(true)
   const cloudflare = through === 'cloudflare'
-  async function save(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    const form = new FormData(e.currentTarget)
-    const target = containers.find(
-      (c) => `${c.connector_id}:${c.container_id}` === form.get('target'),
-    )
-    try {
-      if (!target) throw new Error('Select a service container')
+  const name = hostname.trim().toLowerCase()
+  const zone = matchingZone(dns?.zones ?? [], name)
+  const shown = data?.find((route) => route.id === open?.id)
+  const keyOf = (item: ContainerRow) =>
+    `${item.connector_id}:${item.container_id}`
+  const hostOf = (id: string) => hosts.find((host) => host.id === id)
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const target = containers.find((item) => keyOf(item) === form.get('target'))
+    const done = await run('save', async () => {
+      if (!target) throw new Error('Deploy the app first.')
+      const config = {
+        hostname: name,
+        path: cloudflare ? '/' : form.get('path') || '/',
+        port: Number(form.get('port')),
+        container: target.data.name,
+        network: form.get('network') || undefined,
+        https: cloudflare || form.get('https') === 'true',
+        redirect: true,
+      }
       if (cloudflare) {
-        const hostname = String(form.get('hostname')).trim().toLowerCase()
-        const zone = matchingZone(dns?.zones ?? [], hostname)
         if (!zone)
           throw new Error(
-            'Use a name in one of the Cloudflare domains of this project',
+            'Use a name in one of the Cloudflare domains of this project.',
           )
         await api(path, 'POST', {
           connector_id: target.connector_id,
           cloudflare: { zone: zone.id },
-          config: {
-            hostname,
-            path: '/',
-            port: Number(form.get('port')),
-            container: target.data.name,
-            network: form.get('network') || undefined,
-            https: true,
-            redirect: true,
-          },
+          config,
         })
-        setRefresh((n) => n + 1)
         return
       }
       const entry = String(form.get('entry') || target.connector_id)
-      await api(path, 'POST', {
+      const { id } = await api<{ id: string }>(path, 'POST', {
         connector_id: entry,
         ...(entry === target.connector_id
           ? {}
           : { target_connector: target.connector_id }),
-        config: {
-          hostname: form.get('hostname'),
-          path: form.get('path'),
-          port: Number(form.get('port')),
-          container: target.data.name,
-          network: form.get('network') || undefined,
-          https: form.get('https') === 'true',
-          redirect: true,
-        },
+        config,
       })
-      setRefresh((n) => n + 1)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Unable to save route')
-    } finally {
-      setBusy(false)
-    }
+      const address = effectiveAddresses(hostOf(entry)).ipv4
+      if (zone && record && address)
+        await api(`${path}/${id}/dns`, 'POST', {
+          zone: zone.id,
+          type: 'A',
+          address,
+        }).catch((e: Error) => {
+          changed()
+          throw new Error(
+            `The domain was added, but its DNS record was not: ${e.message}`,
+          )
+        })
+    })
+    if (done) setHostname('')
   }
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-muted-foreground">
-        Visitors arrive at your server, which needs ports 80 and 443 open and a
-        DNS record that points to it. With a Cloudflare Tunnel they arrive at
-        Cloudflare instead, and the server needs no open port.
-      </p>
+    <>
+      {confirmationDialog}
       <ErrorMessage message={error || loadError} />
-      {data?.map((route) => (
-        <Card size="compact" key={route.id} className="flex flex-col gap-3">
-          <div>
-            <p>
-              {route.config.hostname}
-              {route.config.path}
-            </p>
-            {route.target_connector && (
-              <p className="text-xs text-muted-foreground">
-                Received by{' '}
-                {hosts.find((h) => h.id === route.connector_id)?.name},
-                forwarded to{' '}
-                {hosts.find((h) => h.id === route.target_connector)?.name} over
-                the private network
-              </p>
-            )}
-            <p className="text-xs text-muted-foreground">
-              Routing:{' '}
-              {route.error ||
-                ((
-                  route.cloudflare_tunnel
-                    ? route.open
-                    : route.applied && route.applied === route.desired
-                )
-                  ? 'Applied'
-                  : 'Pending reconciliation')}
-            </p>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Certificate:{' '}
-            {route.cloudflare_tunnel
-              ? 'provided by Cloudflare'
-              : route.config.https
-                ? (route.certificates?.[route.config.hostname] ?? 'pending')
-                : 'HTTPS disabled'}
-            {route.config.https &&
-            route.certificates?.[route.config.hostname] === 'ready' &&
-            route.applied === route.desired &&
-            !route.error
-              ? ' · HTTPS route applied'
-              : ''}
-          </p>
-          {canDeploy && !route.cloudflare_tunnel && (
-            <DomainDns
-              key={
-                route.id +
-                JSON.stringify(
-                  hosts.find((h) => h.id === route.connector_id)?.dns_targets,
-                )
-              }
-              project={project}
-              service={slug}
-              route={route.id}
-              hostname={route.config.hostname}
-              server={hosts.find((h) => h.id === route.connector_id)}
-              status={route.dns_status}
-              onSaved={() => setRefresh((n) => n + 1)}
-            />
-          )}
-          {canDeploy && (
-            <Button
-              disabled={busy}
-              aria-label={`Remove ${route.config.hostname}`}
-              onClick={() => {
-                setBusy(true)
-                void api(`${path}/${route.id}`, 'DELETE')
-                  .then(() => setRefresh((n) => n + 1))
-                  .catch((e) => setError(e.message))
-                  .finally(() => setBusy(false))
-              }}
-            >
-              <Trash2 data-icon="inline-start" />
-            </Button>
-          )}
-        </Card>
-      ))}
-      {canDeploy && (
-        <Form onSubmit={save}>
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2 className="font-semibold">Add domain</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <FieldSet disabled={busy} className="flex flex-col gap-4">
-                <Field>
-                  <FieldLabel>Visitors connect through</FieldLabel>
-                  <NativeSelect
-                    aria-label="Visitors connect through"
-                    value={through}
-                    onChange={(e) => setThrough(e.target.value)}
+      {data?.length ? (
+        <RowList>
+          {data.map((route) => {
+            const { config } = route
+            const server = hostOf(route.connector_id)
+            const status = routeState(route)
+            const own = canDeploy && !route.cloudflare_tunnel
+            return (
+              <Row
+                key={route.id}
+                title={
+                  <a
+                    href={`${config.https ? 'https' : 'http'}://${config.hostname}${config.path}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hover:underline"
                   >
-                    <option value="server">My server (ports 80 and 443)</option>
-                    <option value="cloudflare" disabled={!dns?.zones.length}>
-                      Cloudflare Tunnel (no open ports)
-                    </option>
-                  </NativeSelect>
-                  {dns && !dns.zones.length && (
-                    <FieldDescription>
-                      Connect a Cloudflare domain under Cloud DNS to use a
-                      tunnel.
-                    </FieldDescription>
-                  )}
-                </Field>
-                <Field>
-                  <FieldLabel>Hostname</FieldLabel>
-                  <Input
-                    name="hostname"
-                    required
-                    placeholder="app.example.com"
-                  />
-                </Field>
-                <FieldGroup className="grid gap-4 md:grid-cols-2">
-                  {!cloudflare && (
-                    <Field>
-                      <FieldLabel>Path</FieldLabel>
-                      <Input name="path" required defaultValue="/" />
-                    </Field>
-                  )}
+                    {config.hostname}
+                    {config.path !== '/' && config.path}
+                  </a>
+                }
+                detail={
+                  <>
+                    {route.cloudflare_tunnel
+                      ? 'Visitors arrive at Cloudflare, which also provides the certificate.'
+                      : config.https
+                        ? describeCertificate(
+                            route.certificate,
+                            route.uploaded,
+                          ) ||
+                          "Kloud gets a free certificate from Let's Encrypt."
+                        : 'Without HTTPS.'}
+                    {route.target_connector && (
+                      <span className="block">
+                        Visitors arrive at {server?.name}, which passes them to{' '}
+                        {hostOf(route.target_connector)?.name} over the private
+                        network.
+                      </span>
+                    )}
+                    {(route.error || route.certificate?.error) && (
+                      <span className="block text-status-danger">
+                        {route.error || route.certificate?.error}
+                      </span>
+                    )}
+                    {own && dnsMoved(server, route.dns_status) && (
+                      <span className="block text-status-warning">
+                        The address of the server changed. Update the DNS
+                        record.
+                      </span>
+                    )}
+                  </>
+                }
+              >
+                <StateMark state={status.state} label={status.label} />
+                {own && (
+                  <Button
+                    onClick={() => setOpen({ id: route.id, kind: 'dns' })}
+                  >
+                    DNS record
+                  </Button>
+                )}
+                {own && config.https && (
+                  <Button
+                    onClick={() =>
+                      setOpen({ id: route.id, kind: 'certificate' })
+                    }
+                  >
+                    Certificate
+                  </Button>
+                )}
+                {canDeploy && (
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    disabled={!!busy}
+                    aria-label={`Remove ${config.hostname}`}
+                    title="Remove"
+                    onClick={async () => {
+                      if (
+                        await confirm({
+                          title: `Remove ${config.hostname}?`,
+                          description: `Visitors no longer reach the app there. The app keeps running.${route.uploaded ? ' The certificate you uploaded is deleted too.' : ''}`,
+                          actionLabel: 'Remove domain',
+                          variant: 'destructive',
+                        })
+                      )
+                        void run('remove', () =>
+                          api(`${path}/${route.id}`, 'DELETE'),
+                        )
+                    }}
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </Button>
+                )}
+              </Row>
+            )
+          })}
+        </RowList>
+      ) : (
+        data && <Nothing title="No domain yet" />
+      )}
+      {shown && open?.kind === 'dns' && (
+        <DnsDialog
+          project={project}
+          path={`${path}/${shown.id}`}
+          hostname={shown.config.hostname}
+          server={hostOf(shown.connector_id)}
+          onClose={() => setOpen(undefined)}
+          onSaved={changed}
+        />
+      )}
+      {shown && open?.kind === 'certificate' && (
+        <CertificateDialog
+          path={`${path}/${shown.id}`}
+          hostname={shown.config.hostname}
+          uploaded={shown.uploaded}
+          onClose={() => setOpen(undefined)}
+          onSaved={changed}
+        />
+      )}
+      {canDeploy && (
+        <Section title="Add a domain">
+          <Card>
+            <Form onSubmit={save} onChange={() => error && setError('')}>
+              <FieldSet disabled={!!busy} className="flex flex-col gap-4">
+                <FieldGroup className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
                   <Field>
-                    <FieldLabel>Container port</FieldLabel>
+                    <FieldLabel>Domain</FieldLabel>
+                    <Input
+                      name="hostname"
+                      required
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="app.example.com"
+                      value={hostname}
+                      onChange={(event) => setHostname(event.target.value)}
+                    />
+                    <FieldDescription>
+                      {cloudflare
+                        ? 'Cloudflare passes visitors on, so the server needs no open port.'
+                        : 'HTTPS is set up for you. The server needs ports 80 and 443 open.'}
+                    </FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel>Port of the app</FieldLabel>
                     <Input
                       name="port"
                       type="number"
                       min={1}
                       max={65535}
                       required
-                      defaultValue={80}
+                      defaultValue={data?.[0]?.config.port ?? 80}
+                      key={data?.[0]?.config.port ?? 80}
                     />
                   </Field>
                 </FieldGroup>
-                <Field>
-                  <FieldLabel>Service container</FieldLabel>
-                  <NativeSelect name="target" required>
-                    <option value="">Select container</option>
-                    {containers.map((c) => (
-                      <option
-                        key={`${c.connector_id}:${c.container_id}`}
-                        value={`${c.connector_id}:${c.container_id}`}
-                      >
-                        {c.data.name} · {c.connector_name}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </Field>
-                {!cloudflare && hosts.filter((h) => h.mesh).length > 1 && (
-                  <Field>
-                    <FieldLabel>Visitors arrive at</FieldLabel>
-                    <NativeSelect name="entry" aria-label="Visitors arrive at">
-                      <option value="">The server running the container</option>
-                      {hosts
-                        .filter(
-                          (h) => h.mesh && h.capabilities.includes('proxy'),
-                        )
-                        .map((h) => (
-                          <option key={h.id} value={h.id}>
-                            {h.name}
-                          </option>
-                        ))}
-                    </NativeSelect>
+                {!cloudflare && zone && (
+                  <Field orientation="horizontal">
+                    <Checkbox
+                      id="domain-record"
+                      checked={record}
+                      onCheckedChange={(value) => setRecord(value === true)}
+                    />
+                    <FieldLabel htmlFor="domain-record">
+                      Create the DNS record in Cloudflare
+                    </FieldLabel>
                   </Field>
                 )}
-                <Field>
-                  <FieldLabel>Docker network (optional)</FieldLabel>
-                  <Input name="network" placeholder="Chosen automatically" />
-                </Field>
-                {!cloudflare && (
+                {!!dns?.zones.length && (
                   <Field>
-                    <FieldLabel>Protocol</FieldLabel>
-                    <NativeSelect name="https">
-                      <option value="true">
-                        HTTPS with automatic certificate
+                    <FieldLabel>Visitors connect through</FieldLabel>
+                    <SearchSelect
+                      value={through}
+                      onChange={(event) => setThrough(event.target.value)}
+                    >
+                      <option value="server">My server</option>
+                      <option value="cloudflare">
+                        A Cloudflare Tunnel, without open ports
                       </option>
-                      <option value="false">HTTP</option>
-                    </NativeSelect>
+                    </SearchSelect>
                   </Field>
                 )}
-                <Button disabled={busy}>
-                  <Plus data-icon="inline-start" />
-                  Save route
+                {containers.length > 1 && (
+                  <Field>
+                    <FieldLabel>Container</FieldLabel>
+                    <SearchSelect name="target" required>
+                      {containers.map((item) => (
+                        <option key={keyOf(item)} value={keyOf(item)}>
+                          {item.data.name} on {item.connector_name}
+                        </option>
+                      ))}
+                    </SearchSelect>
+                  </Field>
+                )}
+                {containers.length === 1 && (
+                  <input
+                    type="hidden"
+                    name="target"
+                    value={keyOf(containers[0]!)}
+                  />
+                )}
+                <CollapsibleSection title="More options">
+                  <div className="flex flex-col gap-4">
+                    {!cloudflare && (
+                      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                        <Field>
+                          <FieldLabel>Encryption</FieldLabel>
+                          <SearchSelect name="https">
+                            <option value="true">HTTPS</option>
+                            <option value="false">Plain HTTP</option>
+                          </SearchSelect>
+                        </Field>
+                        <Field>
+                          <FieldLabel>Only below this path</FieldLabel>
+                          <Input name="path" defaultValue="/" />
+                        </Field>
+                      </FieldGroup>
+                    )}
+                    {!cloudflare && hosts.filter((h) => h.mesh).length > 1 && (
+                      <Field>
+                        <FieldLabel>Visitors arrive at</FieldLabel>
+                        <SearchSelect name="entry">
+                          <option value="">The server that runs the app</option>
+                          {hosts
+                            .filter(
+                              (h) => h.mesh && h.capabilities.includes('proxy'),
+                            )
+                            .map((h) => (
+                              <option key={h.id} value={h.id}>
+                                {h.name}
+                              </option>
+                            ))}
+                        </SearchSelect>
+                      </Field>
+                    )}
+                    <Field>
+                      <FieldLabel>Docker network</FieldLabel>
+                      <Input name="network" placeholder="Chosen for you" />
+                    </Field>
+                  </div>
+                </CollapsibleSection>
+                <Button variant="primary" className="self-start">
+                  {busy === 'save' ? 'Adding…' : 'Add domain'}
                 </Button>
               </FieldSet>
-            </CardContent>
+            </Form>
           </Card>
-        </Form>
+        </Section>
       )}
-    </div>
+    </>
   )
 }

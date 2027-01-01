@@ -73,11 +73,11 @@ export function composeCandidateModel(
       spec.ipc === 'host'
     )
       throw new Error(
-        `Service ${service} cannot overlap host ports or namespaces`,
+        `The service ${service} opens a port of the server itself, so two versions cannot run at once. Its domain works without "ports". Change that, or turn off deploying without downtime for this app.`,
       )
     if ((spec.volumes ?? []).some((v: any) => !v.read_only))
       throw new Error(
-        `Service ${service} has writable volumes; resolve exclusive writers before blue/green`,
+        `The service ${service} writes to a volume, and two versions at once could damage its files. Change that, or turn off deploying without downtime for this app.`,
       )
     if (
       Object.keys(spec.depends_on ?? {}).some((dep) =>
@@ -85,7 +85,7 @@ export function composeCandidateModel(
       )
     )
       throw new Error(
-        `Service ${service} depends on another candidate; verify release-specific internal discovery before blue/green`,
+        `The service ${service} needs another service that is replaced at the same time. Change that, or turn off deploying without downtime for this app.`,
       )
     if (spec.deploy?.replicas && spec.deploy.replicas !== 1)
       throw new Error(
@@ -104,7 +104,8 @@ export function composeCandidateModel(
         `Service ${service} uses unsupported shared discovery links`,
       )
     spec.container_name = candidate
-    spec.hostname = candidate
+    // A host name may have 63 characters at most.
+    spec.hostname = service.slice(0, 63)
     spec.labels = { ...spec.labels, 'kloud.release': candidate }
     const networks = spec.networks ?? { default: null }
     spec.networks = {}

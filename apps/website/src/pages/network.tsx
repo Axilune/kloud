@@ -1,3 +1,5 @@
+import { CertificateDialog, describeCertificate } from '../certificate-dialog'
+import { SearchSelect } from '../components/ui/search-select'
 import { Link } from '@tanstack/react-router'
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -5,7 +7,7 @@ import { api, hasServer, type Project } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { StateMark } from '../components/state-mark'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
-import { Button, NativeSelect } from '../components/ui/controls'
+import { Button } from '../components/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -120,6 +122,8 @@ export function PublicAccessPage({
   ]
   const tab = activeTab(tabs, wanted)
   const discovery = useAction(() => setShowing(''))
+  const [certificate, setCertificate] = useState('')
+  const secured = tunnels.find((item) => item.id === certificate)
   return (
     <Page
       title="Public access"
@@ -137,6 +141,15 @@ export function PublicAccessPage({
     >
       {confirmationDialog}
       <ErrorMessage message={discovery.error || (adding ? '' : mesh.failed)} />
+      {secured?.entry.kind === 'domain' && (
+        <CertificateDialog
+          path={`/tunnels/${secured.id}`}
+          hostname={secured.entry.hostname}
+          uploaded={secured.uploaded}
+          onClose={() => setCertificate('')}
+          onSaved={mesh.refresh}
+        />
+      )}
       {tab === 'open' && (
         <>
           <p className="max-w-[72ch] text-[13px] text-muted-foreground">
@@ -211,12 +224,18 @@ export function PublicAccessPage({
                                 entry.https &&
                                 tunnel.certificate === 'error' && (
                                   <span className="block text-status-danger">
-                                    There is no HTTPS certificate yet. Check
-                                    that the domain points to{' '}
-                                    {nameOf(tunnel.entry_connector)}. Kloud
-                                    tries again every 15 minutes.
+                                    {tunnel.certificate_details?.error ??
+                                      `There is no HTTPS certificate yet. Check that the domain points to ${nameOf(tunnel.entry_connector)}.`}
                                   </span>
                                 )}
+                              {entry.kind === 'domain' && entry.https && (
+                                <span className="block">
+                                  {describeCertificate(
+                                    tunnel.certificate_details,
+                                    tunnel.uploaded,
+                                  )}
+                                </span>
+                              )}
                             </>
                           }
                         >
@@ -236,6 +255,11 @@ export function PublicAccessPage({
                                   : 'Starting'
                             }
                           />
+                          {entry.kind === 'domain' && entry.https && (
+                            <Button onClick={() => setCertificate(tunnel.id)}>
+                              Certificate
+                            </Button>
+                          )}
                           <Button
                             variant="destructive"
                             disabled={mesh.busy}
@@ -569,7 +593,7 @@ export function DomainsPage({
           {projects.length > 1 && (
             <Field className="max-w-sm">
               <FieldLabel>Domains of</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={project}
                 onChange={(event) => setChosen(event.target.value)}
               >
@@ -578,7 +602,7 @@ export function DomainsPage({
                     {item.name}
                   </option>
                 ))}
-              </NativeSelect>
+              </SearchSelect>
             </Field>
           )}
           <DnsPage

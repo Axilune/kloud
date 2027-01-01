@@ -232,8 +232,15 @@ export async function forwardingWorker(
               throw new Error(
                 'Target does not match the configured Compose service',
               )
-            const address =
-              target.NetworkSettings.Networks?.[rule.network]?.IPAddress
+            const address = (
+              rule.network
+                ? target.NetworkSettings.Networks?.[rule.network]
+                : (
+                    Object.values(target.NetworkSettings.Networks ?? {}) as {
+                      IPAddress?: string
+                    }[]
+                  ).find((item) => item.IPAddress)
+            )?.IPAddress
             if (!address || !net.isIP(address))
               throw new Error(
                 'Target is not attached to the configured Docker network',

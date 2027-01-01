@@ -13,6 +13,12 @@ Someone with permission to manage projects creates a space with `POST /spaces` a
 
 A deployment that does not fit is refused with the amount that is left. Memory and CPU count for every app and database, with 512 MB and 1 CPU when nothing is chosen.
 
+## Trusted friends
+
+Choose **Trusted friend** instead of limits for someone who may use as much as they need. Their space has no limits for memory, CPU, ports or domains, and covers every server that supports spaces, including ones you connect later. You can change this at any time under **People**.
+
+It is still a separate space: they do not see your projects, and the rules below still apply to their containers.
+
 ## What containers in a space cannot do
 
 The server enforces these rules when it starts a container, whoever wrote the settings:

@@ -8,6 +8,7 @@ import {
 } from 'react'
 import { useParams } from '@tanstack/react-router'
 import type { State } from './components/state-mark'
+import { useAppearance } from './appearance'
 import { api, hasServer, type ContainerRow, type User } from './api'
 import { useLive } from './components'
 
@@ -17,6 +18,8 @@ export interface AppRow {
   project: string
   slug: string
   name: string
+  /** Groups the apps of one project. */
+  tag: string | null
   kind: string
   state: State
   deployment: string | null
@@ -105,6 +108,7 @@ export function WorkspaceProvider({
     member ? '/attention' : null,
     turn,
   )
+  useAppearance(member, turn)
   const { projectSlug } = useParams({ strict: false })
   const choose = (space: string) => {
     setWanted(space)

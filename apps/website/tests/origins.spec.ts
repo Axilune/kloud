@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
+import { accountSchema, addAccount, removeAccount } from './fixtures/account'
 import { createRequire } from 'node:module'
-import { randomUUID, scryptSync } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 const require = createRequire(
   new URL('../../api/package.json', import.meta.url),
 )
@@ -13,12 +14,8 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
   const db = new Pool({ connectionString: process.env.E2E_DATABASE_URL })
   const id = randomUUID(),
     username = 'origins-' + id,
-    password = 'a secure multi origin test password',
-    salt = 'origin-test-salt'
-  await db.query(
-    'INSERT INTO users(id,username,password_hash) VALUES($1,$2,$3)',
-    [id, username, salt + ':' + scryptSync(password, salt, 64).toString('hex')],
-  )
+    password = 'a secure multi origin test password'
+  await addAccount(db, id, username, password)
   const domain = 'https://kloud.example.test'
   // Browser sees HTTPS; the local upstream receives plain HTTP, just like a tunnel.
   await context.route(domain + '/**', async (route) => {
@@ -37,12 +34,12 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
   }
   const recover = async (code: string) => {
     await page
-      .getByRole('button', { name: 'Recovery code', exact: true })
+      .getByRole('radio', { name: 'Recovery code', exact: true })
       .click()
     await page.getByLabel('Recovery code', { exact: true }).fill(code)
     await page.getByRole('button', { name: 'Verify code', exact: true }).click()
     await expect(
-      page.getByRole('heading', { name: 'Account security', exact: true }),
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
   }
   try {
@@ -60,12 +57,12 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
     })
     await login('http://localhost:5174')
     await expect(
-      page.getByRole('heading', { name: 'Account security', exact: true }),
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
     expect(
       (await context.cookies()).find((c) => c.name === 'session')?.secure,
     ).toBe(false)
-    await page.getByLabel('Current password').fill(password)
+    await page.getByLabel('Current password', { exact: true }).fill(password)
     await page
       .getByRole('button', { name: 'Confirm identity', exact: true })
       .click()
@@ -78,7 +75,7 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
     await context.clearCookies()
     await login(domain)
     await expect(
-      page.getByRole('button', { name: 'Passkey', exact: true }),
+      page.getByRole('radio', { name: 'Passkey', exact: true }),
     ).toBeDisabled()
     await recover(recovery[0]!)
     expect(
@@ -86,7 +83,7 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
         (c) => c.name === 'session' && c.domain === 'kloud.example.test',
       )?.secure,
     ).toBe(true)
-    await page.getByLabel('Current password').fill(password)
+    await page.getByLabel('Current password', { exact: true }).fill(password)
     await page
       .getByRole('button', { name: 'Confirm identity', exact: true })
       .click()
@@ -98,7 +95,7 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
     ).toBeVisible()
     const credentials = (
       await db.query(
-        'SELECT rp_id FROM passkeys WHERE user_id=$1 ORDER BY rp_id',
+        `SELECT rp_id FROM ${await accountSchema(db)}.passkeys WHERE user_id=$1 ORDER BY rp_id`,
         [id],
       )
     ).rows
@@ -108,14 +105,14 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
     ])
     await context.clearCookies()
     await login(domain)
-    await page.getByRole('button', { name: 'Passkey', exact: true }).click()
+    await page.getByRole('radio', { name: 'Passkey', exact: true }).click()
     await expect(
-      page.getByRole('heading', { name: 'Account security', exact: true }),
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
     await context.clearCookies()
     await login('http://127.0.0.1:5174')
     await expect(
-      page.getByRole('button', { name: 'Passkey', exact: true }),
+      page.getByRole('radio', { name: 'Passkey', exact: true }),
     ).toBeDisabled()
     await recover(recovery[2]!)
     await expect(
@@ -132,7 +129,7 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
       )?.secure,
     ).toBe(false)
   } finally {
-    await db.query('DELETE FROM users WHERE id=$1', [id])
+    await removeAccount(db, id)
     await db.end()
   }
 })

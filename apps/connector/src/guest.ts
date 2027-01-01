@@ -159,17 +159,21 @@ export function guestRuntime(
       ...volume,
       source: `kloud-${project}_${volume.source}`,
     })),
-    memoryMb: guest.memory_mb,
-    cpus: guest.cpus,
+    memoryMb: guest.memory_mb ?? undefined,
+    cpus: guest.cpus ?? undefined,
   }
 }
 
 export function guestHost(guest: Guest, network: string) {
   return {
     NetworkMode: network,
-    Memory: guest.memory_mb * megabyte,
-    MemorySwap: guest.memory_mb * megabyte,
-    NanoCpus: Math.round(guest.cpus * 1e9),
+    ...(guest.memory_mb === null
+      ? {}
+      : {
+          Memory: guest.memory_mb * megabyte,
+          MemorySwap: guest.memory_mb * megabyte,
+        }),
+    ...(guest.cpus === null ? {} : { NanoCpus: Math.round(guest.cpus * 1e9) }),
     PidsLimit: processes,
     CapDrop: dropped,
     SecurityOpt: ['no-new-privileges'],
@@ -287,7 +291,7 @@ export function guestCompose(
     model.volumes[key] = { name }
   }
   const services = Object.entries(model.services ?? {}) as [string, any][]
-  if (services.length > 20)
+  if (guest.memory_mb !== null && services.length > 20)
     throw new Error('A shared space can run 20 services in one app')
   let asked = 0
   const memory = new Map<string, number>()
@@ -344,7 +348,7 @@ export function guestCompose(
     if (service.networks === undefined && !Object.keys(model.networks).length)
       throw new Error(`${where} has no network`)
   }
-  const total = guest.memory_mb * megabyte
+  const total = guest.memory_mb === null ? Infinity : guest.memory_mb * megabyte
   const rest = services.length - memory.size
   const share = rest ? Math.floor((total - asked) / rest) : 0
   if (asked > total || (rest && share < 16 * megabyte))
@@ -355,15 +359,17 @@ export function guestCompose(
     const cpus = Math.min(
       Number(service.deploy?.resources?.limits?.cpus ?? service.cpus) ||
         Infinity,
-      guest.cpus / services.length,
+      guest.cpus === null ? Infinity : guest.cpus / services.length,
     )
     const bytes = memory.get(name) ?? share
     delete service.deploy
+    delete service.cpus
     delete service.container_name
     Object.assign(service, {
-      mem_limit: String(bytes),
-      memswap_limit: String(bytes),
-      cpus,
+      ...(Number.isFinite(bytes)
+        ? { mem_limit: String(bytes), memswap_limit: String(bytes) }
+        : {}),
+      ...(Number.isFinite(cpus) ? { cpus } : {}),
       pids_limit: processes,
       cap_drop: [...new Set([...(service.cap_drop ?? []), ...dropped])],
       security_opt: ['no-new-privileges:true'],

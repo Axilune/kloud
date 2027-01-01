@@ -52,6 +52,8 @@ export interface RolloutDriver {
   start: (id: string) => Promise<void>
   stop: (id: string, seconds: number) => Promise<void>
   remove: (id: string) => Promise<void>
+  /** Lets other apps find it under the name of the app. */
+  takeName?: (id: string) => Promise<boolean>
 }
 export class UncertainRolloutError extends Error {
   readonly uncertain = true
@@ -67,7 +69,7 @@ export function assertOverlap(spec: any, reviewed: boolean) {
     spec.HostConfig?.PublishAllPorts
   )
     throw new Error(
-      'Blue/green cannot overlap fixed host ports; use managed HTTP routing or explicitly allow downtime',
+      'This app opens a port of the server itself, so two versions cannot run at once. Change that, or turn off deploying without downtime for this app.',
     )
   if (
     ['host', 'none'].includes(host.NetworkMode) ||
@@ -80,7 +82,7 @@ export function assertOverlap(spec: any, reviewed: boolean) {
     Object.keys(spec.Volumes ?? {}).length
   )
     throw new Error(
-      'Blue/green cannot overlap writable volumes; resolve exclusive writers or explicitly allow downtime',
+      'This app writes to storage, and two versions at once could damage its files. Change that, or turn off deploying without downtime for this app.',
     )
   if (
     Object.values(spec.NetworkingConfig?.EndpointsConfig ?? {}).some(
@@ -102,6 +104,32 @@ export function candidateSpec(spec: any, candidate: string) {
   }
   return next
 }
+/** Whether it ran long enough without stopping. */
+export function waited(
+  state: { StartedAt?: string },
+  readiness: DeploymentPolicy['readiness'],
+  now = Date.now(),
+) {
+  return (
+    !readiness.waitSeconds ||
+    now - Date.parse(state.StartedAt ?? '') >= readiness.waitSeconds * 1000
+  )
+}
+/** NGINX sends nothing new to the old version, which finishes what it has. */
+export async function drain(
+  policy: DeploymentPolicy,
+  signal: AbortSignal,
+  log: (text: string) => void,
+) {
+  const seconds = policy.drainSeconds ?? 5
+  if (!seconds) return
+  log(
+    `Visitors use the new version. The old one stops in ${seconds} seconds.\n`,
+  )
+  await delay(seconds * 1000, undefined, { signal })
+}
+export const stopQuery = (policy: DeploymentPolicy, seconds: number) =>
+  `t=${seconds}${policy.stopSignal ? `&signal=${policy.stopSignal}` : ''}`
 export async function waitReadiness(
   driver: RolloutDriver,
   candidate: string,
@@ -111,17 +139,17 @@ export async function waitReadiness(
   heartbeat?: () => Promise<unknown>,
 ) {
   const readiness = context.policy.readiness
-  if (!readiness.dockerHealth && !readiness.http)
-    throw new Error(
-      'Blue/green requires Docker health checks and/or an HTTP probe',
-    )
+  if (!readiness.dockerHealth && !readiness.http && !readiness.waitSeconds)
+    throw new Error('Choose how Kloud can tell that the new version is ready')
   const deadline = Date.now() + readiness.timeoutSeconds * 1000
   while (Date.now() <= deadline) {
     signal.throwIfAborted()
     if (heartbeat) await heartbeat()
     const state = (await driver.inspect(candidate)).State
     if (!state.Running)
-      throw new Error('Candidate stopped before becoming ready')
+      throw new Error(
+        'The new version stopped before it was ready, so the old one keeps running',
+      )
     const dockerReady =
       !readiness.dockerHealth || state.Health?.Status === 'healthy'
     const httpReady =
@@ -139,7 +167,13 @@ export async function waitReadiness(
           ),
         ]),
       ))
-    if (dockerReady && httpReady && Date.now() <= deadline) return
+    if (
+      dockerReady &&
+      httpReady &&
+      waited(state, readiness) &&
+      Date.now() <= deadline
+    )
+      return
     log(
       `Readiness pending: Docker=${dockerReady ? 'ready' : 'not ready'}, HTTP=${httpReady ? 'ready' : 'not ready'}.\n`,
     )
@@ -153,7 +187,7 @@ export async function waitReadiness(
     )
   }
   throw new Error(
-    'Candidate readiness timed out; previous release remains active',
+    'The new version was not ready in time, so the old one keeps running',
   )
 }
 export async function runBlueGreen(
@@ -176,7 +210,7 @@ export async function runBlueGreen(
     (!spec.Healthcheck || spec.Healthcheck.Test?.[0] === 'NONE')
   )
     throw new Error(
-      'Configure a Docker health check or HTTP readiness probe before blue/green deployment',
+      'The image has no health check of its own. Choose another way to tell that the new version is ready.',
     )
   await context.progress('prepared', candidate, previous)
   let created: string | undefined,
@@ -188,6 +222,12 @@ export async function runBlueGreen(
     await waitReadiness(driver, created, context, signal, log, () =>
       context.progress('started', candidate, previous),
     )
+    // Only now, so that nobody calls it too early. It has to be ready again
+    // after that, because its networks were connected anew.
+    if (await driver.takeName?.(created))
+      await waitReadiness(driver, created, context, signal, log, () =>
+        context.progress('started', candidate, previous),
+      )
     await context.progress('ready', candidate, previous)
     switching = true
     const switchDeadline =
@@ -202,6 +242,7 @@ export async function runBlueGreen(
     }
     await context.progress('serving', candidate, previous)
     if (original) {
+      await drain(context.policy, signal, log)
       await driver.stop(original.Id, context.policy.stopGraceSeconds)
       await driver.remove(original.Id)
     }

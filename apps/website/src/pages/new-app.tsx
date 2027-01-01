@@ -1,3 +1,4 @@
+import { SearchSelect } from '../components/ui/search-select'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   ArrowRightToLine,
@@ -18,13 +19,7 @@ import {
 import { api, hasServer } from '../api'
 import { matchingZone } from '../cloudflare-links'
 import { bytes, ErrorMessage, useLive } from '../components'
-import {
-  Button,
-  Checkbox,
-  Input,
-  NativeSelect,
-  Textarea,
-} from '../components/ui/controls'
+import { Button, Checkbox, Input, Textarea } from '../components/ui/controls'
 import { CollapsibleSection } from '../components/ui/collapsible'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
@@ -548,7 +543,7 @@ function NewForm({
               {found.branches.length > 1 && (
                 <Field className="max-w-sm">
                   <FieldLabel>Branch</FieldLabel>
-                  <NativeSelect
+                  <SearchSelect
                     value={source.branch}
                     onChange={(event) =>
                       setSource({ ...source, branch: event.target.value })
@@ -557,7 +552,7 @@ function NewForm({
                     {found.branches.map((branch) => (
                       <option key={branch}>{branch}</option>
                     ))}
-                  </NativeSelect>
+                  </SearchSelect>
                 </Field>
               )}
               {options.length > 1 && (
@@ -687,7 +682,7 @@ function NewForm({
         </Field>
         <Field>
           <FieldLabel>Project</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={target}
             disabled={!!made}
             onChange={(event) => setProject(event.target.value)}
@@ -698,11 +693,11 @@ function NewForm({
                 {item.name}
               </option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <Field>
           <FieldLabel>Server</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={host?.id ?? ''}
             onChange={(event) => setServer(event.target.value)}
           >
@@ -713,7 +708,7 @@ function NewForm({
                 {item.away ? ' (offline)' : ''}
               </option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         {canAddress && (
           <Field>

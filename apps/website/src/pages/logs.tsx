@@ -1,8 +1,9 @@
+import { SearchSelect } from '../components/ui/search-select'
 import { useEffect, useRef, useState } from 'react'
 import { organizationApiPath, type ContainerRow } from '../api'
 import { ErrorMessage } from '../components'
 import { CopyButton } from '../components/copy-button'
-import { Button, Input, NativeSelect } from '../components/ui/controls'
+import { Button, Input } from '../components/ui/controls'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Nothing } from '../page'
 
@@ -79,7 +80,7 @@ export function AppLogs({
         {containers.length > 1 && (
           <Field className="w-auto max-w-full">
             <FieldLabel>Showing</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={key(current)}
               onChange={(event) => setChosen(event.target.value)}
             >
@@ -88,7 +89,7 @@ export function AppLogs({
                   {item.data.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
         )}
         <Input

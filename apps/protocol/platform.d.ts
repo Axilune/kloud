@@ -21,6 +21,9 @@ export interface DeploymentPolicy {
   allowDowntime: boolean
   compatibilityReviewed: boolean
   stopGraceSeconds: number
+  drainSeconds?: number
+  stopSignal?:
+    'SIGTERM' | 'SIGINT' | 'SIGQUIT' | 'SIGHUP' | 'SIGUSR1' | 'SIGUSR2'
   compose?: {
     services: Record<
       string,
@@ -35,6 +38,7 @@ export interface DeploymentPolicy {
   readiness: {
     dockerHealth: boolean
     http?: { port: number; path: string; timeoutSeconds: number }
+    waitSeconds?: number
     timeoutSeconds: number
     intervalSeconds: number
   }

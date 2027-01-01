@@ -73,7 +73,11 @@ export const listenerSchema = z
       .string()
       .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)
       .optional(),
-    network: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+    // Without one, the connector uses a network that the container has.
+    network: z
+      .string()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/)
+      .optional(),
     target_port: z.number().int().min(1).max(65535),
     sources: z
       .array(

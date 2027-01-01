@@ -92,7 +92,7 @@ export async function listApps(user: User) {
   const [services, containers, domains, listeners, samples, databases] =
     await Promise.all([
       rows(
-        `SELECT s.project_slug AS project,s.slug,s.name,s.type,revision.encrypted_config,revision.server,
+        `SELECT s.project_slug AS project,s.slug,s.name,s.type,s.tag,revision.encrypted_config,revision.server,
           COALESCE(run.status,build.status) AS deployment,COALESCE(run.created,build.created) AS deployed
          FROM services s
          LEFT JOIN LATERAL (SELECT v.encrypted_config,c.name AS server FROM service_revisions v JOIN connectors c ON c.id=v.connector_id
@@ -124,7 +124,7 @@ export async function listApps(user: User) {
         [slugs],
       ),
       rows(
-        `SELECT r.id,r.project,r.slug,r.name,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
+        `SELECT r.id,r.project,r.slug,r.name,r.tag,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
          WHERE r.project=ANY($1) AND ($2::boolean OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=r.project AND m.role='admin')
            OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$3 AND g.project=r.project AND (g.resource IS NULL OR g.resource=r.id)))
          ORDER BY r.name`,
@@ -157,6 +157,7 @@ export async function listApps(user: User) {
         project: row.project,
         slug: row.slug,
         name: row.name,
+        tag: row.tag as string | null,
         kind,
         state: appState(row.deployment, mine),
         deployment: row.deployment,
@@ -226,6 +227,7 @@ export async function listApps(user: User) {
         project: row.project,
         slug: row.slug,
         name: row.name,
+        tag: row.tag as string | null,
         kind: 'PostgreSQL',
         state: states[row.state] ?? 'failed',
         deployment: null,

@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { Link } from '@tanstack/react-router'
 import {
   Table,
@@ -30,7 +31,7 @@ import {
   type User,
 } from './api'
 import { usePolling, ErrorMessage, Notice, bytes } from './components'
-import { Button, Checkbox, NativeSelect } from './components/ui/controls'
+import { Button, Checkbox } from './components/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -541,7 +542,7 @@ function Pm2LogViewer({
       <FieldGroup className="flex flex-wrap items-end gap-3 flex-row">
         <Field>
           <FieldLabel>Stream</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             aria-label="Log stream"
             value={channel}
             onChange={(e) => setChannel(e.target.value)}
@@ -549,11 +550,11 @@ function Pm2LogViewer({
             <option value="combined">Combined live</option>
             <option value="stdout">stdout file</option>
             <option value="stderr">stderr file</option>
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <Field>
           <FieldLabel>Worker</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             aria-label="Log worker"
             value={worker}
             onChange={(e) => setWorker(e.target.value)}
@@ -564,7 +565,7 @@ function Pm2LogViewer({
                 #{w.id}
               </option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <Button onClick={() => setPaused((v) => !v)}>
           {paused ? (
@@ -678,7 +679,7 @@ export function Pm2Inventory({ projects }: { projects: Project[] }) {
         >
           <Field data-disabled={busy}>
             <FieldLabel>Project</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               name="project"
               aria-label={`Project for ${app.name} (${app.namespace})`}
               defaultValue={app.project_slug ?? ''}
@@ -690,7 +691,7 @@ export function Pm2Inventory({ projects }: { projects: Project[] }) {
                   {p.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <div className="inventory-card-actions">
             <Button type="submit" disabled={busy}>

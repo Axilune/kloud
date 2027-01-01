@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { Badge } from './components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -40,7 +41,7 @@ import {
   type Project,
 } from './api'
 import { usePolling, ErrorMessage } from './components'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import {
   CheckboxTree,
   CheckboxTreeCheckboxState,
@@ -141,14 +142,14 @@ export function ProjectAccessPage({
             >
               <Field>
                 <FieldLabel>Default matching mode</FieldLabel>
-                <NativeSelect
+                <SearchSelect
                   aria-label="Default matching mode"
                   name="grant_mode"
                   defaultValue={data.grant_mode}
                 >
                   <option value="id">Container IDs</option>
                   <option value="name">Exact container names</option>
-                </NativeSelect>
+                </SearchSelect>
               </Field>
               <Button>Save default</Button>
               <p className="text-muted-foreground text-sm">
@@ -486,14 +487,14 @@ function MemberEditor({
           )}
           <Field>
             <FieldLabel>Project role</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               aria-label="Project role"
               value={role}
               onChange={(e) => setRole(e.target.value as typeof role)}
             >
               <option value="member">Project Member</option>
               <option value="admin">Project Administrator</option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
         </FieldGroup>
         {role === 'admin' && (
@@ -566,7 +567,7 @@ function MemberEditor({
         <FieldGroup className="flex flex-wrap gap-4 items-end flex-row">
           <Field>
             <FieldLabel>Grant target</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               aria-label="Grant target"
               value={kind}
               onChange={(e) => setKind(e.target.value as Grant['kind'])}
@@ -574,12 +575,12 @@ function MemberEditor({
               <option value="all">All containers in this project</option>
               <option value="id">Container ID</option>
               <option value="name">Exact container name</option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {kind !== 'all' && (
             <Field>
               <FieldLabel>Container</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 aria-label="Container"
                 value={selected}
                 onChange={(e) => setSelected(e.target.value)}
@@ -593,7 +594,7 @@ function MemberEditor({
                     {c.data.name} ({c.connector_name})
                   </option>
                 ))}
-              </NativeSelect>
+              </SearchSelect>
             </Field>
           )}
           <Button

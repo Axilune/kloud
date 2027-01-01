@@ -270,6 +270,14 @@ export function ServerPage({
                     'Not known',
                 ],
                 ['Last seen', server.seen ? ago(server.seen) : 'Never'],
+                !!server.seen && [
+                  'Link to Kloud',
+                  server.capabilities.includes('link-pq')
+                    ? 'Encrypted, also against future quantum computers'
+                    : server.capabilities.includes('link-tls')
+                      ? 'Encrypted, without post-quantum protection'
+                      : 'Not encrypted, or an older connector',
+                ],
                 [
                   'Other containers on it',
                   server.discovery ? 'Shown' : 'Hidden',

@@ -1,3 +1,6 @@
+import { migrateAppearance } from './appearance.js'
+import { migrateTags } from './tags.js'
+import { migrateCertificates } from './certificates.js'
 import { migrateDatabasePublic } from './database-public.js'
 import { migrateApps } from './apps.js'
 import { migrateSpaces } from './spaces.js'
@@ -341,6 +344,9 @@ export async function migrateDatabase(db: PoolClient) {
     await db.query(
       "ALTER TABLE service_runs ADD COLUMN steps jsonb NOT NULL DEFAULT '[]'; INSERT INTO migrations(version) VALUES(43)",
     )
+  await migrateCertificates(db)
+  await migrateAppearance(db)
+  await migrateTags(db)
 }
 export async function migrate() {
   await transaction(migrateDatabase)

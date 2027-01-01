@@ -2,20 +2,7 @@ import { defineConfig } from '@playwright/test'
 // These suites intercept every API request; no database or API server is needed.
 export default defineConfig({
   testDir: './tests',
-  testMatch: [
-    'enroll-login.spec.ts',
-    'github-app-errors.spec.ts',
-    'git-connections-admin.spec.ts',
-    'github-app.spec.ts',
-    'service-create.spec.ts',
-    'static-and-git-setup.spec.ts',
-    'git-address-and-mesh.spec.ts',
-    'cloudflare-connect.spec.ts',
-    'connector-workspace.spec.ts',
-    'project-picker.spec.ts',
-    'layout.spec.ts',
-    'shadcn.spec.ts',
-  ],
+  testMatch: ['enroll-login.spec.ts', 'shadcn.spec.ts', 'workspace.spec.ts'],
   outputDir: '.cache/connector-workspace-e2e',
   workers: 1,
   timeout: 30000,

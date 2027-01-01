@@ -9,9 +9,74 @@ import {
   stopGraceSeconds,
 } from './compose-plan.js'
 import { engine, runCommand, dockerHost } from './deployment-process.js'
-import { UncertainRolloutError, type RolloutContext } from './rollout.js'
+import {
+  drain,
+  stopQuery,
+  UncertainRolloutError,
+  waited,
+  type RolloutContext,
+} from './rollout.js'
 import type { ConnectorConfig } from './config.js'
 export class SkippedDeployment extends Error {}
+/**
+ * Every deployment names its images anew, and Compose recreates a container
+ * whose image has another name. So a service that runs the same image already,
+ * such as a database, keeps the name it was started with.
+ */
+export async function keepUnchangedImages(
+  socket: string,
+  model: any,
+  project: string,
+) {
+  for (const [name, service] of Object.entries(model.services) as [
+    string,
+    any,
+  ][]) {
+    const container = service.container_name ?? `${project}-${name}-1`
+    const running = await engine(
+      socket,
+      'GET',
+      `/containers/${encodeURIComponent(container)}/json`,
+    ).catch(() => null)
+    const used = running?.Config?.Image as string | undefined
+    if (
+      !used ||
+      used === service.image ||
+      used.startsWith('sha256:') ||
+      running.Config.Labels?.['com.docker.compose.project'] !== project
+    )
+      continue
+    const [now, before] = await Promise.all(
+      [service.image, used].map((image) =>
+        engine(
+          socket,
+          'GET',
+          `/images/${encodeURIComponent(image)}/json`,
+        ).catch(() => null),
+      ),
+    )
+    if (now && now.Id === running.Image && before?.Id === now.Id)
+      service.image = used
+  }
+}
+/**
+ * Other services call a replaced service by its name. The new container only
+ * takes that name once it is ready, and before it gets any visitors.
+ */
+export async function takeNames(
+  socket: string,
+  container: string,
+  networks: Record<string, string[]>,
+) {
+  for (const [network, aliases] of Object.entries(networks)) {
+    const path = `/networks/${encodeURIComponent(network)}`
+    await engine(socket, 'POST', `${path}/disconnect`, { Container: container })
+    await engine(socket, 'POST', `${path}/connect`, {
+      Container: container,
+      EndpointConfig: { Aliases: aliases },
+    })
+  }
+}
 export async function applyComposeRelease(options: {
   model: any
   file: string
@@ -38,14 +103,10 @@ export async function applyComposeRelease(options: {
   } = options
   const rules = context.policy.compose?.services
   if (!rules || !Object.keys(rules).length)
-    throw new Error(
-      'Select the replaceable Compose services and review their watch paths before enabling selective releases',
-    )
+    throw new Error('Choose at least one service to replace without downtime')
   const bluegreen = context.policy.strategy === 'blue-green'
   if (bluegreen && !context.policy.compatibilityReviewed)
-    throw new Error(
-      'Review Compose candidate isolation and schema compatibility before blue/green',
-    )
+    throw new Error('Confirm in the settings that two versions may run at once')
   const current = job.compose_state ?? {}
   let changes: Record<string, string[] | null> = {}
   try {
@@ -219,7 +280,7 @@ export async function applyComposeRelease(options: {
       await context.progress('dependency-restart', identity, previousIdentity)
       dependenciesInFlight = true
       log(
-        `Required dependency configuration restarts: ${dependencies.join(', ')}. These may interrupt the app.\n`,
+        `Checking the services that are not replaced this way: ${dependencies.join(', ')}. One restarts only if its settings changed.\n`,
       )
       await run([
         ...prefix,
@@ -305,7 +366,7 @@ export async function applyComposeRelease(options: {
             await engine(
               connector.dockerSocket,
               'POST',
-              `/containers/${previous.Id}/stop?t=${target.stopGraceSeconds ?? context.policy.stopGraceSeconds}`,
+              `/containers/${previous.Id}/stop?${stopQuery(context.policy, target.stopGraceSeconds ?? context.policy.stopGraceSeconds)}`,
             )
         }
       const redeploy = Object.keys(targets).filter(
@@ -331,6 +392,7 @@ export async function applyComposeRelease(options: {
         )
     await context.progress('started', identity, previousIdentity)
     const deadline = Date.now() + context.policy.readiness.timeoutSeconds * 1000
+    let named = !bluegreen
     while (true) {
       signal.throwIfAborted()
       await context.progress('started', identity, previousIdentity)
@@ -338,7 +400,9 @@ export async function applyComposeRelease(options: {
       for (const [name, target] of Object.entries(targets)) {
         const runtime = await inspect(target.candidate)
         if (!runtime?.State.Running)
-          throw new Error(`Compose candidate ${name} stopped before readiness`)
+          throw new Error(
+            `The new version of ${name} stopped before it was ready, so the old one keeps running`,
+          )
         if (
           target.action === 'redeploy' &&
           runtime.Config.Labels?.['kloud.run'] !== job.id
@@ -350,6 +414,7 @@ export async function applyComposeRelease(options: {
           runtime.State.Health?.Status !== 'healthy'
         )
           ready = false
+        if (!waited(runtime.State, context.policy.readiness)) ready = false
         if (
           http &&
           !(await context.httpProbe(
@@ -362,13 +427,42 @@ export async function applyComposeRelease(options: {
           ))
         )
           ready = false
-        if (!context.policy.readiness.dockerHealth && !http)
+        if (
+          !context.policy.readiness.dockerHealth &&
+          !context.policy.readiness.waitSeconds &&
+          !http
+        )
           throw new Error(`Configure at least one readiness check for ${name}`)
       }
-      if (ready && Date.now() <= deadline) break
+      if (ready && Date.now() <= deadline) {
+        if (named) break
+        named = true
+        const callers = Object.keys(model.services).length > 1
+        for (const [name, target] of Object.entries(targets))
+          if (callers && target.action === 'redeploy')
+            await takeNames(
+              connector.dockerSocket,
+              target.candidate,
+              Object.fromEntries(
+                Object.entries(
+                  model.services[name].networks ?? { default: null },
+                ).map(([network, endpoint]) => [
+                  model.networks[network].name,
+                  [
+                    target.candidate.slice(0, 63),
+                    name,
+                    ...((endpoint as any)?.aliases ?? []),
+                  ],
+                ]),
+              ),
+            )
+        // It has to be ready with its new names as well.
+        if (callers) continue
+        break
+      }
       if (Date.now() > deadline)
         throw new Error(
-          'Compose rollout-unit readiness timed out; previous web/API releases were preserved',
+          'The new version was not ready in time, so the old one keeps running',
         )
       await delay(context.policy.readiness.intervalSeconds * 1000, undefined, {
         signal,
@@ -386,6 +480,8 @@ export async function applyComposeRelease(options: {
       await delay(1000, undefined, { signal })
     }
     await context.progress('serving', identity, previousIdentity)
+    if (bluegreen && Object.values(targets).some((target) => target.previous))
+      await drain(context.policy, signal, log)
     for (const target of Object.values(targets))
       if (
         target.action === 'redeploy' &&
@@ -397,7 +493,7 @@ export async function applyComposeRelease(options: {
           await engine(
             connector.dockerSocket,
             'POST',
-            `/containers/${previous.Id}/stop?t=${target.stopGraceSeconds ?? context.policy.stopGraceSeconds}`,
+            `/containers/${previous.Id}/stop?${stopQuery(context.policy, target.stopGraceSeconds ?? context.policy.stopGraceSeconds)}`,
           )
           await engine(
             connector.dockerSocket,
@@ -532,6 +628,7 @@ export async function reconcileComposeRelease(
         runtime.State.Health?.Status !== 'healthy'
       )
         ready = false
+      if (!waited(runtime.State, context.policy.readiness)) ready = false
       if (
         http &&
         !(await context.httpProbe(
@@ -569,6 +666,7 @@ export async function reconcileComposeRelease(
       await delay(1000, undefined, { signal })
     }
     await context.progress('serving', progress.candidate, progress.previous)
+    await drain(context.policy, signal, log)
     for (const [name, target] of Object.entries(details.targets))
       if (
         target.action === 'redeploy' &&
@@ -580,7 +678,7 @@ export async function reconcileComposeRelease(
           await engine(
             connector.dockerSocket,
             'POST',
-            `/containers/${previous.Id}/stop?t=${target.stopGraceSeconds ?? context.policy.stopGraceSeconds}`,
+            `/containers/${previous.Id}/stop?${stopQuery(context.policy, target.stopGraceSeconds ?? context.policy.stopGraceSeconds)}`,
           )
           await engine(
             connector.dockerSocket,

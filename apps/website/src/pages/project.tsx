@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
-import type { FormEvent } from 'react'
+import { Plus, Tag } from 'lucide-react'
+import { useState, type FormEvent } from 'react'
 import { api, hasServer, type Project } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { StateMark } from '../components/state-mark'
@@ -15,7 +15,8 @@ import { activeTab, Nothing, Page, Row, RowList, Section } from '../page'
 import { Pm2Page } from '../pm2'
 import { ProjectAccessPage } from '../project-access'
 import { useAction } from '../use-action'
-import { ago, appHref, useWorkspace } from '../workspace'
+import { TagDialog } from '../tag-dialog'
+import { ago, appHref, useWorkspace, type AppRow } from '../workspace'
 
 export function ProjectPage({
   slug,
@@ -33,6 +34,11 @@ export function ProjectPage({
   const project = list?.projects.find((item) => item.slug === slug)
   const apps = list?.apps.filter((item) => item.project === slug) ?? []
   const manage = !!project?.can_manage
+  const [tagging, setTagging] = useState<AppRow>()
+  const tagsUsed = [
+    ...new Set(apps.flatMap((item) => (item.tag ? [item.tag] : []))),
+  ].sort((a, b) => a.localeCompare(b))
+  const groups = [...tagsUsed, ...(apps.some((item) => !item.tag) ? [''] : [])]
   const own = hasServer(user, 'projects.manage')
   const { data: databases } = useLive<List>(
     manage && wanted === 'access' ? `/projects/${slug}/databases` : null,
@@ -75,33 +81,60 @@ export function ProjectPage({
       tab={tab}
     >
       {confirmationDialog}
+      {tagging && (
+        <TagDialog
+          app={tagging}
+          used={tagsUsed}
+          onClose={() => setTagging(undefined)}
+          onSaved={refresh}
+        />
+      )}
       <ErrorMessage message={action.error} />
       {tab === 'apps' &&
         list &&
         (apps.length ? (
-          <RowList>
-            {apps.map((app) => (
-              <Row
-                key={`${app.type}/${app.slug}`}
-                title={
-                  <Link to={appHref(app)} className="hover:underline">
-                    {app.name}
-                  </Link>
-                }
-                detail={[
-                  app.addresses.map((item) => item.label).join(', ') ||
-                    'Private',
-                  app.kind,
-                  app.servers.join(', '),
-                  app.deployed && `deployed ${ago(app.deployed)}`,
-                ]
-                  .filter(Boolean)
-                  .join(', ')}
-              >
-                <StateMark state={app.state} />
-              </Row>
-            ))}
-          </RowList>
+          groups.map((group) => (
+            <Section
+              key={group}
+              title={tagsUsed.length ? group || 'No tag' : undefined}
+            >
+              <RowList>
+                {apps
+                  .filter((app) => (app.tag ?? '') === group)
+                  .map((app) => (
+                    <Row
+                      key={`${app.type}/${app.slug}`}
+                      title={
+                        <Link to={appHref(app)} className="hover:underline">
+                          {app.name}
+                        </Link>
+                      }
+                      detail={[
+                        app.addresses.map((item) => item.label).join(', ') ||
+                          'Private',
+                        app.kind,
+                        app.servers.join(', '),
+                        app.deployed && `deployed ${ago(app.deployed)}`,
+                      ]
+                        .filter(Boolean)
+                        .join(', ')}
+                    >
+                      <StateMark state={app.state} />
+                      {(app.can_deploy || manage) && (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Tag ${app.name}`}
+                          onClick={() => setTagging(app)}
+                        >
+                          <Tag aria-hidden="true" />
+                        </Button>
+                      )}
+                    </Row>
+                  ))}
+              </RowList>
+            </Section>
+          ))
         ) : (
           <Nothing title="No apps in this project yet">
             {project?.can_create && (
@@ -147,7 +180,9 @@ export function ProjectPage({
                 defaultValue={project.name}
               />
             </Field>
-            <Button disabled={!!action.busy}>Rename</Button>
+            <Button className="flex-none" disabled={!!action.busy}>
+              Rename
+            </Button>
           </Form>
           <Section
             title="Delete this project"

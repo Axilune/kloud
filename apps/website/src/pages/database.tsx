@@ -461,12 +461,7 @@ function Connect({
         title="From your other apps"
         description="For apps on the same server that use the network of this database."
       >
-        {credentials && (
-          <Secret
-            value={connectionString(credentials)}
-            password={credentials.password}
-          />
-        )}
+        {credentials && <Secret value={connectionString(credentials)} />}
         {credentials?.network && (
           <p className="text-[13px] text-muted-foreground">
             Add the network <code>{credentials.network}</code> under Settings of
@@ -476,7 +471,7 @@ function Connect({
       </Section>
       <Section
         title="From the internet"
-        action={
+        beside={
           access && (
             <Switch
               aria-label="Open to the internet"
@@ -511,7 +506,6 @@ function Connect({
                   { ...credentials, public: open },
                   'internet',
                 )}
-                password={credentials.password}
               />
             )}
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">
@@ -559,24 +553,30 @@ function Connect({
     </>
   )
 }
-function Secret({ value, password }: { value: string; password: string }) {
+/** All of it stays hidden, also its length, in case someone shares a screen. */
+function Secret({ value }: { value: string }) {
   const [shown, setShown] = useState(false),
     [error, setError] = useState('')
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5">
         <code className="min-w-0 flex-1 text-[13px] break-all">
-          {shown
-            ? value
-            : value.replace(encodeURIComponent(password), '\u2022'.repeat(8))}
+          {shown ? (
+            value
+          ) : (
+            <>
+              <span aria-hidden="true">{'\u2022'.repeat(24)}</span>
+              <span className="sr-only">Hidden connection address</span>
+            </>
+          )}
         </code>
         <Button variant="ghost" onClick={() => setShown(!shown)}>
-          {shown ? 'Hide password' : 'Show password'}
+          {shown ? 'Hide' : 'Show'}
         </Button>
         <CopyButton
           variant="secondary"
           text={value}
-          label="Copy connection string"
+          label="Copy connection address"
           onError={setError}
         >
           Copy

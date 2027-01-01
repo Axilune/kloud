@@ -11,6 +11,8 @@ import { attention } from './attention.js'
 import { databasePublic } from './database-public.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
+import { appearance } from './appearance.js'
+import { tags } from './tags.js'
 import { gitLink } from './git-link.js'
 import { githubAppSetup } from './github-app-setup.js'
 import { gitAdmin } from './git-admin.js'
@@ -63,7 +65,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -133,6 +135,8 @@ app.route('/', spaces)
 app.route('/', recovery)
 app.route('/', gitConnections)
 app.route('/', gitLink)
+app.route('/', appearance)
+app.route('/', tags)
 app.route('/', gitAdmin)
 app.route('/', registryConnections)
 app.route('/', pm2)

@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { CollapsibleSection } from './components/ui/collapsible'
 import { Separator } from '@/components/ui/separator'
@@ -11,7 +12,7 @@ import type {
 } from '@kloud/protocol/dockerfiles'
 import { api, hasServer, type User } from './api'
 import { ErrorMessage } from './components'
-import { Button, Input, NativeSelect, Textarea } from './components/ui/controls'
+import { Button, Input, Textarea } from './components/ui/controls'
 import { Card } from './components/ui/card'
 import { GithubAppConnect } from './github-app-connect'
 import { GitAddressConnect } from './git-address-connect'
@@ -214,7 +215,7 @@ export function RepositoryOnboarding({
       <CardContent>
         <Field>
           <FieldLabel>Setup method</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={mode}
             onChange={(e) => {
               setMode(e.target.value as typeof mode)
@@ -235,7 +236,7 @@ export function RepositoryOnboarding({
             <option value="selfhost">Forgejo / Gitea access token</option>
             <option value="address">SSH key or repository address</option>
             <option value="legacy">Existing manual GitHub configuration</option>
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         <ErrorMessage message={error} />
         {mode === 'legacy' ? (
@@ -297,7 +298,7 @@ export function RepositoryOnboarding({
               <FieldLabel>
                 {mode === 'app' ? 'Installation / account' : 'Saved connection'}
               </FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={connection}
                 onChange={(e) => {
                   setConnection(e.target.value)
@@ -322,7 +323,7 @@ export function RepositoryOnboarding({
                       : ' · shared across authorized teams'}
                   </option>
                 ))}
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             {!available.length && (
               <p className="text-xs text-muted-foreground">
@@ -397,13 +398,13 @@ export function RepositoryOnboarding({
                 {mode === 'selfhost' && (
                   <Field>
                     <FieldLabel>Provider</FieldLabel>
-                    <NativeSelect
+                    <SearchSelect
                       value={provider}
                       onChange={(e) => setProvider(e.target.value)}
                     >
                       <option value="forgejo">Forgejo</option>
                       <option value="gitea">Gitea</option>
-                    </NativeSelect>
+                    </SearchSelect>
                   </Field>
                 )}
                 {mode === 'selfhost' && (
@@ -436,12 +437,12 @@ export function RepositoryOnboarding({
                 </Field>
                 <Field>
                   <FieldLabel>Ownership</FieldLabel>
-                  <NativeSelect data-git-new="scope">
+                  <SearchSelect data-git-new="scope">
                     <option value="personal">Personal</option>
                     {!!user && hasServer(user, 'git.manage') && (
                       <option value="shared">Shared</option>
                     )}
-                  </NativeSelect>
+                  </SearchSelect>
                 </Field>
                 <Button
                   type="button"
@@ -519,7 +520,7 @@ export function RepositoryOnboarding({
                 </Button>
                 <Field>
                   <FieldLabel>Repository</FieldLabel>
-                  <NativeSelect
+                  <SearchSelect
                     value={
                       value.connection_id === connection
                         ? (value.repository_id ?? '')
@@ -548,7 +549,7 @@ export function RepositoryOnboarding({
                           {value.repository}
                         </option>
                       )}
-                  </NativeSelect>
+                  </SearchSelect>
                 </Field>
                 {nextPage && (
                   <Button
@@ -621,7 +622,7 @@ export function RepositoryOnboarding({
             {!!branches.length && (
               <Field>
                 <FieldLabel>Branch</FieldLabel>
-                <NativeSelect
+                <SearchSelect
                   value={value.branch}
                   onChange={(e) => {
                     const next = { ...value, branch: e.target.value }
@@ -633,7 +634,7 @@ export function RepositoryOnboarding({
                   {branches.map((branch) => (
                     <option key={branch.name}>{branch.name}</option>
                   ))}
-                </NativeSelect>
+                </SearchSelect>
               </Field>
             )}
             {branchPage && (

@@ -209,6 +209,10 @@ export function attachConnectors(server: Server) {
                     'mesh-v1',
                     'cloudflare-v1',
                     'restricted-v1',
+                    'certificates-v1',
+                    'mesh-pq-v1',
+                    'link-tls',
+                    'link-pq',
                     'database-public-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may

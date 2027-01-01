@@ -1,9 +1,11 @@
+import { SearchSelect } from '../components/ui/search-select'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { api, hasServer, type Project } from '../api'
+import { AppearanceSettings } from '../appearance'
 import { ErrorMessage, useLive } from '../components'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
-import { Button, NativeSelect } from '../components/ui/controls'
+import { Button } from '../components/ui/controls'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Inventory } from '../container-inventory'
 import { DnsProviders } from '../dns'
@@ -52,10 +54,11 @@ export function SettingsPage() {
           </Row>
         )}
       </RowList>
+      <AppearanceSettings user={user} onSaved={refresh} />
       {row &&
         (data!.can_manage ? (
           <>
-            <Section title={`Limits of ${spaceName}`}>
+            <Section title={`What ${spaceName} can use`}>
               <SpaceForm
                 key={row.id}
                 space={row}
@@ -65,8 +68,8 @@ export function SettingsPage() {
                 }}
               />
               <p className="text-[13px] text-muted-foreground">
-                Lower limits apply from the next deployment on. What already
-                runs is not stopped.
+                Changes apply from the next deployment on. What already runs is
+                not stopped.
               </p>
             </Section>
             <Section
@@ -154,7 +157,7 @@ export function IntegrationsPage({ tab: wanted }: { tab?: string }) {
             {managed.length + (shared ? 1 : 0) > 1 ? (
               <Field className="max-w-sm">
                 <FieldLabel>Accounts for</FieldLabel>
-                <NativeSelect
+                <SearchSelect
                   value={scope}
                   onChange={(event) => setChosen(event.target.value)}
                 >
@@ -164,7 +167,7 @@ export function IntegrationsPage({ tab: wanted }: { tab?: string }) {
                       {item.name}
                     </option>
                   ))}
-                </NativeSelect>
+                </SearchSelect>
               </Field>
             ) : (
               <span />

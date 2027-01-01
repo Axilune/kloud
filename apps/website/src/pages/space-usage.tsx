@@ -53,6 +53,15 @@ export function UsageBar({
 }
 export function SpaceUsage({ space }: { space: SpaceRow }) {
   const { used, limits } = space
+  if (limits.trusted)
+    return (
+      <p className="rounded-xl border border-border bg-card px-[18px] py-4 text-[13px] text-muted-foreground">
+        Trusted, without limits. Runs on{' '}
+        {space.servers.map((item) => item.name).join(' and ') ||
+          'every server you connect'}
+        .
+      </p>
+    )
   return (
     <div className="grid gap-x-8 gap-y-4 rounded-xl border border-border bg-card px-[18px] py-4 sm:grid-cols-2">
       <UsageBar

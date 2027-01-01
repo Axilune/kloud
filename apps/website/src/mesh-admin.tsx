@@ -1,8 +1,9 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { type MeshSharedTarget, type MeshTarget } from '@kloud/protocol/mesh'
 import { Badge } from './components/ui/badge'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -26,6 +27,7 @@ export interface MeshServer {
   error: string | null
   reporting: boolean
   connected: string[]
+  post_quantum: boolean
 }
 export interface MeshService {
   id: string
@@ -84,6 +86,13 @@ export function MeshServerRow({
         </p>
         <Badge variant="outline">{state}</Badge>
       </div>
+      {!!node.connected.length && (
+        <p className="text-[13px] text-muted-foreground">
+          {node.post_quantum
+            ? 'Protected against future quantum computers as well.'
+            : 'Encrypted. Post-quantum protection starts once every connected server runs the newest connector.'}
+        </p>
+      )}
       {node.error && <p className="text-sm text-destructive">{node.error}</p>}
       <Field>
         <FieldLabel htmlFor={`mesh-${node.id}`}>
@@ -168,17 +177,17 @@ export function ShareService({
           </Field>
           <Field>
             <FieldLabel htmlFor="mesh-server">Runs on</FieldLabel>
-            <NativeSelect id="mesh-server" name="server" required>
+            <SearchSelect id="mesh-server" name="server" required>
               {members.map((node) => (
                 <option key={node.id} value={node.id}>
                   {node.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel htmlFor="mesh-kind">Type</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               id="mesh-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as MeshTarget['kind'])}
@@ -186,7 +195,7 @@ export function ShareService({
               <option value="address">Device on that server's network</option>
               <option value="container">Docker container</option>
               <option value="server">Program directly on that server</option>
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {kind !== 'server' && (
             <Field>

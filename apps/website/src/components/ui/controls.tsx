@@ -113,27 +113,6 @@ export function Textarea({
     />
   )
 }
-// NativeSelect is a shadcn/ui component; native platform selection preserves
-// keyboard and mobile behavior for these short project lists.
-export function NativeSelect({
-  className,
-  ref,
-  ...props
-}: ComponentProps<'select'>) {
-  const field = useFieldControl<HTMLSelectElement>(props)
-  useImperativeHandle(ref, () => field.ref.current!)
-  return (
-    <select
-      data-slot="native-select"
-      className={cn(
-        'ui-native-select h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base text-foreground md:text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 [&>option]:bg-popover [&>option]:text-popover-foreground',
-        className,
-      )}
-      {...props}
-      {...field}
-    />
-  )
-}
 export function Checkbox({
   className,
   checked,

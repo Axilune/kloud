@@ -1,9 +1,10 @@
+import { SearchSelect } from './components/ui/search-select'
 import { Container } from 'lucide-react'
 import { useState } from 'react'
 import type { ContainerRow, Project } from './api'
 import { ErrorMessage, Notice, usePolling } from './components'
 import { InventoryCard } from './components/inventory-card'
-import { Button, Input, NativeSelect } from './components/ui/controls'
+import { Button, Input } from './components/ui/controls'
 import { Field, FieldLabel } from './components/ui/field'
 import { StatusBadge } from './components/ui/status-badge'
 
@@ -86,7 +87,7 @@ function Assignment({
                 Project<span className="sr-only"> for {row.data.name}</span>
               </span>
             </FieldLabel>
-            <NativeSelect
+            <SearchSelect
               required
               value={project}
               onChange={(e) => setProject(e.target.value)}
@@ -97,7 +98,7 @@ function Assignment({
                   {p.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel>

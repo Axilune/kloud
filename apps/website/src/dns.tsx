@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { Empty, EmptyHeader, EmptyDescription } from './components/ui/empty'
 import { Separator } from '@/components/ui/separator'
@@ -38,7 +39,7 @@ import {
   TunnelPermissionNote,
 } from './cloudflare-links'
 import { ErrorMessage, usePolling } from './components'
-import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
+import { Button, Input, Checkbox } from './components/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -152,7 +153,7 @@ export function DnsRuleEditor({
       <FieldGroup className="grid min-w-0 gap-4 sm:grid-cols-2 sm:items-end">
         <Field>
           <FieldLabel>Scope</FieldLabel>
-          <NativeSelect
+          <SearchSelect
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as DnsRule['kind'])
@@ -167,12 +168,12 @@ export function DnsRuleEditor({
               <option value="subtree">Name and descendants</option>
             )}
             <option value="record">Existing record</option>
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         {kind === 'record' ? (
           <Field>
             <FieldLabel>Record</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={target}
               onChange={(e) => setTarget(e.target.value)}
             >
@@ -182,7 +183,7 @@ export function DnsRuleEditor({
                   {r.name} · {r.type} · {r.content ?? r.id}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
         ) : (
           kind !== 'zone' && (
@@ -527,7 +528,7 @@ function ProviderZones({
       <ErrorMessage message={error} />
       <Field>
         <FieldLabel>Discovered zone</FieldLabel>
-        <NativeSelect
+        <SearchSelect
           value={zone}
           onChange={(e) => {
             setZone(e.target.value)
@@ -540,7 +541,7 @@ function ProviderZones({
               {z.name}
             </option>
           ))}
-        </NativeSelect>
+        </SearchSelect>
       </Field>
       {data?.length === 0 && (
         <p>Discover zones to begin. Discovery grants no project access.</p>
@@ -611,7 +612,7 @@ function ProviderZones({
           )}
           <Field>
             <FieldLabel>Project</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={target}
               onChange={(e) => {
                 setTarget(e.target.value)
@@ -624,7 +625,7 @@ function ProviderZones({
                   {p.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Button
             disabled={!target || disabled}
@@ -723,7 +724,7 @@ export function DnsPage({
         <FieldGroup className="grid min-w-0 gap-4 sm:grid-cols-2 sm:items-end">
           <Field>
             <FieldLabel>Domain</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={zone}
               onChange={(e) => {
                 setEdit(null)
@@ -736,7 +737,7 @@ export function DnsPage({
                   {z.name} · {z.provider_name} ({z.origin})
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Button onClick={() => setRevision((n) => n + 1)}>Refresh</Button>
         </FieldGroup>
@@ -836,12 +837,12 @@ function DnsRecords({
         </Field>
         <Field>
           <FieldLabel>Type</FieldLabel>
-          <NativeSelect value={type} onChange={(e) => setType(e.target.value)}>
+          <SearchSelect value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">All types</option>
             {dnsTypes.map((t) => (
               <option key={t}>{t}</option>
             ))}
-          </NativeSelect>
+          </SearchSelect>
         </Field>
         {!!data?.creation_scopes.length && (
           <Button onClick={() => setEdit('new')}>
@@ -1030,14 +1031,14 @@ export function DnsRecordEditor({
         <FieldGroup className="flex flex-wrap gap-3 flex-row">
           <Field>
             <FieldLabel>Record type</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={type}
               onChange={(e) => setType(e.target.value)}
             >
               {permittedTypes.map((t) => (
                 <option key={t}>{t}</option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           <Field>
             <FieldLabel>DNS name</FieldLabel>
@@ -1193,7 +1194,7 @@ export function DnsMemberGrants({
           </ul>
           <Field>
             <FieldLabel>Domain</FieldLabel>
-            <NativeSelect
+            <SearchSelect
               value={zone}
               onChange={(e) => setZone(e.target.value)}
             >
@@ -1203,7 +1204,7 @@ export function DnsMemberGrants({
                   {z.name}
                 </option>
               ))}
-            </NativeSelect>
+            </SearchSelect>
           </Field>
           {current && (
             <>

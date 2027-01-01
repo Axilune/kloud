@@ -6,6 +6,12 @@ import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import type { MeshPublish } from '@kloud/protocol/mesh'
 import { tunnelSchema, type Tunnel } from '@kloud/protocol/tunnels'
+import {
+  certificateBody,
+  removeCertificate,
+  saveCertificate,
+  sweepCertificates,
+} from './certificates.js'
 import { requireUser, type Env } from './auth.js'
 import {
   publishThroughCloudflare,
@@ -133,6 +139,7 @@ tunnels.post('/tunnels', async (c) => {
       body.connector_id,
     )
     if (entry.kind === 'domain') {
+      await sweepCertificates(db)
       const proxy = await db.query(
         "SELECT 1 FROM connectors WHERE id=$1 AND 'proxy'=ANY(capabilities)",
         [body.entry_connector],
@@ -180,7 +187,47 @@ tunnels.delete('/tunnels/:id', async (c) => {
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'connectors.manage')
     await db.query('DELETE FROM tunnels WHERE id=$1', [id])
+    await sweepCertificates(db)
   })
   await sweepCloudflare()
+  return c.json({ removed: true })
+})
+
+async function domainTunnel(db: Database, id: string) {
+  const row = (
+    await db.query(
+      "SELECT entry_connector,entry FROM tunnels WHERE id=$1 AND entry->>'kind'='domain' FOR UPDATE",
+      [z.string().uuid().parse(id)],
+    )
+  ).rows[0]
+  if (!row) throw new HTTPException(404)
+  if (!row.entry.https)
+    throw new HTTPException(409, {
+      message: 'Turn on HTTPS for this domain first',
+    })
+  return row as { entry_connector: string; entry: { hostname: string } }
+}
+tunnels.put('/tunnels/:id/certificate', async (c) => {
+  const body = certificateBody.parse(await c.req.json())
+  return c.json(
+    await permissionTransaction(c.get('user'), async (db, actor) => {
+      demandServer(actor, 'connectors.manage')
+      const row = await domainTunnel(db, c.req.param('id'))
+      return saveCertificate(
+        db,
+        actor.id,
+        row.entry_connector,
+        row.entry.hostname,
+        body,
+      )
+    }),
+  )
+})
+tunnels.delete('/tunnels/:id/certificate', async (c) => {
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    demandServer(actor, 'connectors.manage')
+    const row = await domainTunnel(db, c.req.param('id'))
+    await removeCertificate(db, row.entry.hostname)
+  })
   return c.json({ removed: true })
 })

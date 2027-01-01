@@ -1,3 +1,4 @@
+import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
 import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { FieldGroup, FieldSet, Field, FieldLabel } from '@/components/ui/field'
@@ -7,7 +8,7 @@ import { Download, RotateCcw } from 'lucide-react'
 import { api, organizationApiPath } from './api'
 import { ErrorMessage } from './components'
 import { Card } from './components/ui/card'
-import { Button, Input, NativeSelect, Checkbox } from './components/ui/controls'
+import { Button, Input, Checkbox } from './components/ui/controls'
 
 export interface Resource {
   id: string
@@ -148,14 +149,14 @@ export function DatabaseHost({
   return (
     <Field>
       <FieldLabel>Database host</FieldLabel>
-      <NativeSelect name="connector" required defaultValue={defaultValue ?? ''}>
+      <SearchSelect name="connector" required defaultValue={defaultValue ?? ''}>
         <option value="">Select PostgreSQL-enabled host</option>
         {hosts.map((h) => (
           <option key={h.id} value={h.id}>
             {h.name}
           </option>
         ))}
-      </NativeSelect>
+      </SearchSelect>
     </Field>
   )
 }
@@ -219,13 +220,13 @@ export function BackupDestination({
             <DatabaseHost hosts={hosts} />
             <Field>
               <FieldLabel>Storage</FieldLabel>
-              <NativeSelect
+              <SearchSelect
                 value={kind}
                 onChange={(e) => setKind(e.target.value)}
               >
                 <option value="disk">Host disk</option>
                 <option value="s3">S3-compatible storage</option>
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             {kind === 'disk' ? (
               <Field>
@@ -333,12 +334,12 @@ export function BackupPolicy({
             </Field>
             <Field>
               <FieldLabel>Schedule preset</FieldLabel>
-              <NativeSelect onChange={(e) => setCron(e.target.value)}>
+              <SearchSelect onChange={(e) => setCron(e.target.value)}>
                 <option value="0 2 * * *">Daily at 02:00</option>
                 <option value="0 2 * * 0">Weekly Sunday at 02:00</option>
                 <option value="0 2 1 * *">Monthly on day 1 at 02:00</option>
                 <option value={cron}>Custom cron below</option>
-              </NativeSelect>
+              </SearchSelect>
             </Field>
             <Field>
               <FieldLabel>Cron</FieldLabel>
