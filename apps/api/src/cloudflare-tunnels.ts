@@ -19,6 +19,7 @@ import { publishingZone } from './dns.js'
 import { nextRoutePort, targetLocation } from './mesh.js'
 import { permissionTransaction } from './permissions.js'
 import { digest } from './security.js'
+import { startedAs } from './runtime-names.js'
 
 type Database = Pick<PoolClient, 'query'>
 
@@ -80,7 +81,7 @@ export async function migrateCloudflareTunnels(db: Database) {
 async function forwards(db: Database, connector: string): Promise<MeshServe[]> {
   const services = (
     await db.query(
-      'SELECT id,mesh_port,project,service,config FROM service_domains WHERE connector_id=$1 AND cloudflare_tunnel IS NOT NULL ORDER BY id',
+      `SELECT id,mesh_port,${startedAs},config FROM service_domains d WHERE connector_id=$1 AND cloudflare_tunnel IS NOT NULL ORDER BY id`,
       [connector],
     )
   ).rows.map((route) => ({

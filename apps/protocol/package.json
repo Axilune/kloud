@@ -67,6 +67,10 @@
     "./s3": {
       "types": "./s3.d.ts",
       "default": "./s3.js"
+    },
+    "./move": {
+      "types": "./move.d.ts",
+      "default": "./move.js"
     }
   },
   "dependencies": {

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { unseal } from './platform-secrets.js'
 import { pool, transaction } from './db.js'
+import { containerName, routeName } from './runtime-names.js'
 import { meshApplied } from './mesh.js'
 import { cloudflareApplied } from './cloudflare-tunnels.js'
 const stages = [
@@ -243,7 +244,7 @@ export function registerRolloutRoutes(
               c.get('connector'),
               desired,
               domains,
-              `${row.project}/${row.service}`,
+              await routeName(db, row.project, row.service),
             )
           : !!(
               await db.query(
@@ -295,7 +296,7 @@ export function registerRolloutRoutes(
             message: 'Compose targets must match configured selected services',
           })
       }
-      const expected = `kloud-${run.project}-${run.service}`
+      const expected = await containerName(db, run.project, run.service)
       if (
         body.candidate !== expected &&
         body.candidate !== `${expected}-release-${id}`

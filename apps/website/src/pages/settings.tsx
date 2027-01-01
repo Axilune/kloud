@@ -16,6 +16,7 @@ import { Pm2Inventory } from '../pm2'
 import { canManageKloud } from '../shell'
 import { useAction } from '../use-action'
 import { ownSpace, useWorkspace } from '../workspace'
+import { GitExceptions } from './git-exceptions'
 import { Accounts, SpaceCards, SpaceForm, type SpaceList } from './people'
 import { SpaceUsage } from './space-usage'
 
@@ -137,7 +138,10 @@ export function IntegrationsPage({ tab: wanted }: { tab?: string }) {
     <Page title="Integrations" tabs={tabs} tab={tab}>
       {tab === 'git' &&
         (own && hasServer(user, 'git.manage') ? (
-          <GitConnectionsAdmin user={user} />
+          <>
+            <GitConnectionsAdmin user={user} />
+            <GitExceptions />
+          </>
         ) : (
           <Nothing title="Connect GitHub or Forgejo while you add an app">
             <p className="max-w-[60ch] text-[13px] text-muted-foreground">

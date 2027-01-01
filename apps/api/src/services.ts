@@ -8,6 +8,7 @@ import type { Env } from './auth.js'
 import { pool } from './db.js'
 import { permissionTransaction } from './permissions.js'
 import { serviceAccess, demandService } from './service-permissions.js'
+import { startedNames } from './runtime-names.js'
 
 export const serviceBody = z
   .object({
@@ -122,12 +123,14 @@ async function removeContainers(project: string, service: string) {
      WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked`,
     [project, service],
   )
+  const names = await startedNames(pool, project, service)
   for (const { id } of servers.rows)
     await connectorRpc(id, {
       kind: 'runtime',
       action: 'remove-app',
-      project,
-      application: service,
+      project: names.project,
+      application: names.service,
+      network: project,
     })
 }
 services.delete(`${base}/:service`, async (c) => {

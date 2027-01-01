@@ -9,6 +9,7 @@ import {
 import type { ConnectorConfig } from './config.js'
 import { openTerminal } from './terminal.js'
 import { removeApp } from './guest.js'
+import { moveApp } from './move.js'
 
 export function runtimeOperations(config: ConnectorConfig) {
   const sessions = new Map<
@@ -41,8 +42,14 @@ export function runtimeOperations(config: ConnectorConfig) {
           typeof raw.application !== 'string'
         )
           throw new Error('Invalid app')
-        return removeApp(config, raw.project, raw.application)
+        return removeApp(
+          config,
+          raw.project,
+          raw.application,
+          typeof raw.network === 'string' ? raw.network : undefined,
+        )
       }
+      if (String(raw.action).startsWith('move-')) return moveApp(config, raw)
       const request = runtimeRequestSchema.parse({
         action: raw.action,
         session: raw.session,

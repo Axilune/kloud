@@ -13,6 +13,7 @@ import {
 import type { ConnectorConfig } from './config.js'
 import { engine, dockerHost, runCommand } from './deployment-process.js'
 import { platformPost } from './platform.js'
+import { nextRound, routeNetwork } from './handover.js'
 
 export function renderNginx(
   routes: {
@@ -333,10 +334,7 @@ export async function proxyWorker(
           const attached = target.NetworkSettings.Networks ?? {}
           const network = remote
             ? meshName
-            : (domain.network ??
-              Object.keys(attached)
-                .sort()
-                .find((key) => attached[key].IPAddress))
+            : routeNetwork(target, domain.network)
           const address = network && attached[network]?.IPAddress
           if (!address)
             throw new RouteError(
@@ -526,6 +524,6 @@ export async function proxyWorker(
           ? e.message.slice(0, 500)
           : 'Proxy reconciliation failed'
     }
-    await delay(5000, undefined, { signal }).catch(() => {})
+    await nextRound('proxy', 5000, signal)
   }
 }

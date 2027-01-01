@@ -22,6 +22,7 @@ import {
   demandSelfContained,
   guestCompose,
   guestComposeNetworks,
+  networkOf,
   guestOf,
 } from './guest.js'
 import type { RuntimeConfig } from '@kloud/protocol/platform'
@@ -660,7 +661,12 @@ export async function deployArtifact(
       const limited = guestCompose(
         resolved,
         guest,
-        { project: job.project, service: job.application, compose: project },
+        {
+          project: job.project,
+          network: networkOf(rollout.job),
+          service: job.application,
+          compose: project,
+        },
         (image) =>
           image.startsWith(`kloud/${job.deployment_id}:`) ||
           image.startsWith(
@@ -668,7 +674,7 @@ export async function deployArtifact(
           ),
       )
       resolved = limited.model
-      await guestComposeNetworks(config, signal, job.project, limited.networks)
+      await guestComposeNetworks(config, signal, rollout.job, limited.networks)
     }
     await writeFile(file, JSON.stringify(resolved), { mode: 0o600 })
     for (const service of Object.values(resolved.services) as any[]) {

@@ -28,6 +28,7 @@ import {
   runWithOrganization,
   type OrganizationContext,
 } from './organization-context.js'
+import { finishMoves } from './moves.js'
 
 const slugSchema = z
   .string()
@@ -350,7 +351,10 @@ export async function cleanOrganizationExpirations() {
       ),
     )
   for (const organization of rows)
-    await runWithOrganization(organization, sweepCloudflare)
+    await runWithOrganization(organization, async () => {
+      await sweepCloudflare()
+      await finishMoves()
+    })
   if (accountsEnabled())
     await withAccounts(() =>
       pool.query(

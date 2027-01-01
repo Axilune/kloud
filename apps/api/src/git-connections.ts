@@ -67,7 +67,30 @@ const branchName = branchSchema
 const path = '/projects/:project/git-connections'
 export const gitConnections = new Hono<Env>()
 gitConnections.use('/projects/:project/git-connections*', requireUser)
-async function connection(db: Database, project: string, id: string) {
+/** One app that may keep using a connection of a project it came from. */
+export async function exceptionFor(
+  db: Database,
+  project: string,
+  service: string,
+  id: string,
+) {
+  return (
+    await db.query<{
+      repository_id: string
+      repository: string
+      once: boolean
+    }>(
+      'SELECT repository_id,repository,once FROM git_connection_apps WHERE connection=$1 AND project=$2 AND service=$3 AND used IS NULL',
+      [id, project, service],
+    )
+  ).rows[0]
+}
+async function connection(
+  db: Database,
+  project: string,
+  id: string,
+  service?: string,
+) {
   const row = (
     await db.query<GitConnection>(
       `SELECT c.*, ((c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$2 AND p.space IS NOT NULL)) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$2)) AS project_access FROM git_connections c WHERE c.id=$1 AND NOT c.revoked`,
@@ -79,12 +102,16 @@ async function connection(db: Database, project: string, id: string) {
       message: 'Git connection is missing or revoked.',
     })
   providerOrigin(row.provider, row.origin)
+  const exception =
+    service === undefined
+      ? undefined
+      : await exceptionFor(db, project, service, id)
   if (
     row.owner &&
     !(
       await db.query(
-        'SELECT 1 FROM users u WHERE u.id=$1 AND NOT u.disabled AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$2))',
-        [row.owner, project],
+        'SELECT 1 FROM users u WHERE u.id=$1 AND NOT u.disabled AND ($3::boolean OR u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$2))',
+        [row.owner, project, !!exception],
       )
     ).rowCount
   )
@@ -92,7 +119,7 @@ async function connection(db: Database, project: string, id: string) {
       message:
         'The personal connection owner is disabled or no longer a project member. Select another authorized connection.',
     })
-  return row
+  return { ...row, exception }
 }
 export async function usable(
   db: Database,
@@ -102,7 +129,7 @@ export async function usable(
   id: string,
 ) {
   await demandService(user, project, 'deploy', service, db)
-  const row = await connection(db, project, id)
+  const row = await connection(db, project, id, service)
   const broad =
     row.owner === user.id ||
     row.project_access ||
@@ -113,6 +140,7 @@ export async function usable(
       [id, project, service],
     )
   ).rows
+  if (row.exception) bindings.push(row.exception)
   if (!broad && !bindings.length)
     throw new HTTPException(403, {
       message: 'This connection has not been delegated to this app.',
@@ -253,8 +281,9 @@ export async function resolveGitSource(
       })
     return undefined
   }
-  const row = await connection(db, project, config.connection_id)
+  const row = await connection(db, project, config.connection_id, service)
   if (
+    row.exception?.repository_id !== config.repository_id &&
     !(
       await db.query(
         'SELECT 1 FROM git_repository_bindings WHERE connection=$1 AND project=$2 AND service=$3 AND repository_id=$4',
@@ -298,6 +327,7 @@ export async function latestCommit(
   db: Database,
   project: string,
   config: DeploymentConfig,
+  service: string,
 ) {
   if (isPublicSource(config)) {
     await demandPublicOrigin(db, project, config.provider_url!)
@@ -309,7 +339,7 @@ export async function latestCommit(
     )
   }
   if (!config.connection_id) return null
-  const row = await connection(db, project, config.connection_id)
+  const row = await connection(db, project, config.connection_id, service)
   const token = await accessToken(row, unseal(row.encrypted_credentials))
   return branchCommit(row, token, config.repository, config.branch)
 }
@@ -321,13 +351,15 @@ export async function visibleConnections(
   project: string,
   service: string,
 ) {
+  const kept =
+    'EXISTS(SELECT 1 FROM git_connection_apps k WHERE k.connection=c.id AND k.project=$1 AND k.service=$4 AND k.used IS NULL)'
   return (
     await db.query(
       `SELECT c.id,c.name,c.provider,c.origin,c.owner,c.identity,c.created,
       CASE WHEN c.owner=$2 THEN ARRAY(SELECT g.project FROM git_connection_projects g WHERE g.connection=c.id ORDER BY g.project) END AS shared_projects
       FROM git_connections c
-    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR (c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$1 AND p.space IS NOT NULL)))) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4))
-    AND (c.owner IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled AND (u.admin OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$1)))) ORDER BY c.name,c.id`,
+    WHERE NOT c.revoked AND (c.owner=$2 OR (c.owner IS NULL AND ($3 OR (c.all_projects AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.slug=$1 AND p.space IS NOT NULL)))) OR EXISTS(SELECT 1 FROM git_connection_projects g WHERE g.connection=c.id AND g.project=$1) OR EXISTS(SELECT 1 FROM git_repository_bindings b WHERE b.connection=c.id AND b.project=$1 AND b.service=$4) OR ${kept})
+    AND (c.owner IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=c.owner AND NOT u.disabled AND (u.admin OR ${kept} OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=$1)))) ORDER BY c.name,c.id`,
       [project, user.id, hasServer(user, 'git.manage'), service],
     )
   ).rows

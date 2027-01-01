@@ -193,7 +193,7 @@ export async function syncPublicDatabases(
   return {
     databases: (
       await db.query(
-        'SELECT p.resource AS id,r.engine,r.project,p.port,p.sources,p.generation FROM database_public p JOIN database_resources r ON r.id=p.resource WHERE r.connector_id=$1 ORDER BY p.resource',
+        'SELECT p.resource AS id,r.engine,COALESCE(r.runtime_project,r.project) AS project,r.project AS network,p.port,p.sources,p.generation FROM database_public p JOIN database_resources r ON r.id=p.resource WHERE r.connector_id=$1 ORDER BY p.resource',
         [connector],
       )
     ).rows,

@@ -187,13 +187,15 @@ test('a single image gets its own network, volumes and limits', () => {
     restart: 'always' as const,
   }
   assert.throws(() =>
-    guestRuntime({ ...base, networks: ['kloud-db-shop'] }, guest, 'bot-1'),
+    guestRuntime({ ...base, networks: ['kloud-db-shop'] }, guest, {
+      project: 'bot-1',
+    }),
   )
   assert.throws(() =>
     guestRuntime(
       { ...base, ports: [{ host: 443, container: 443, protocol: 'tcp' }] },
       guest,
-      'bot-1',
+      { project: 'bot-1' },
     ),
   )
   const runtime = guestRuntime(
@@ -202,7 +204,7 @@ test('a single image gets its own network, volumes and limits', () => {
       volumes: [{ source: 'kloud-postgres-1', target: '/x', readOnly: false }],
     },
     guest,
-    'bot-1',
+    { project: 'bot-1' },
   )
   const { HostConfig } = applyRuntime(
     { HostConfig: { Privileged: false } },

@@ -38,6 +38,7 @@ import {
 import { demandService, serviceAccess } from './service-permissions.js'
 import { permissionTransaction, projectAccess } from './permissions.js'
 import { inventoryQuery } from './dashboard.js'
+import { containerName, jobNames } from './runtime-names.js'
 import { connectorRpc } from './connector-rpc.js'
 import { seal, unseal, redact } from './platform-secrets.js'
 import { digest, token } from './security.js'
@@ -147,6 +148,11 @@ platform.get(`${base}/configuration`, async (c) => {
   return c.json({
     // Which container now runs each Compose service that was replaced.
     compose_targets: release?.targets ?? {},
+    container: await containerName(
+      pool,
+      c.req.param('project'),
+      c.req.param('service'),
+    ),
     revisions: rows,
     runs: runs.map(({ encrypted_config, ...run }) => ({
       ...run,
@@ -396,7 +402,11 @@ platform.put(`${base}/configuration`, async (c) => {
         ...body.config.source.config,
         managed: true,
         connector_id: body.config.connector_id,
-        container_name: `kloud-${c.req.param('project')}-${c.req.param('service')}`,
+        container_name: await containerName(
+          db,
+          c.req.param('project'),
+          c.req.param('service'),
+        ),
       }
       await db.query(
         'INSERT INTO deployments(id,project,application,connector_id,config,webhook_secret,service_revision) VALUES($1,$2,$3,$4,$5,$6,NULL) ON CONFLICT(project,application) DO NOTHING',
@@ -695,7 +705,11 @@ platform.post(`${base}/deploy`, async (c) => {
         ),
         managed: true,
         connector_id: config.connector_id,
-        container_name: `kloud-${c.req.param('project')}-${c.req.param('service')}`,
+        container_name: await containerName(
+          db,
+          c.req.param('project'),
+          c.req.param('service'),
+        ),
       }
       await db.query(
         'UPDATE deployments SET connector_id=$1,config=$2,service_revision=$3,configured_by=$6 WHERE project=$4 AND application=$5',
@@ -717,7 +731,12 @@ platform.post(`${base}/deploy`, async (c) => {
     const commit =
       body.commit ??
       (config.source.type === 'github' && !body.rollback
-        ? await latestCommit(db, c.req.param('project'), config.source.config)
+        ? await latestCommit(
+            db,
+            c.req.param('project'),
+            config.source.config,
+            c.req.param('service'),
+          )
         : null)
     if (config.source.type === 'github' && !commit && !body.rollback)
       throw new HTTPException(400, {
@@ -750,6 +769,11 @@ platform.post(`${base}/deploy`, async (c) => {
   return c.json({ id }, 202)
 })
 
+/** The names a server finds on the container itself. */
+const labelsOf = (row: any) => ({
+  project: row.data.project ?? row.project,
+  application: row.data.application ?? row.application,
+})
 export async function containerPermission(
   user: User,
   project: string,
@@ -820,8 +844,7 @@ platform.get(
             action: 'logs',
             container,
             owner: user.id,
-            project: row.project,
-            application: row.application,
+            ...labelsOf(row),
           })
           const current = await currentUser(c)
           if (!current) throw new HTTPException(401)
@@ -929,8 +952,7 @@ platform.post(
       kind: 'runtime',
       ...body,
       container,
-      project: row.project,
-      application: row.application,
+      ...labelsOf(row),
       owner: actor.id,
     })
     // Recheck grants after waiting for a host, before returning logs or terminal output.
@@ -973,7 +995,7 @@ platform.get(`${base}/domains`, async (c) => {
           -- The server also knows the names of other people, so only this one.
           COALESCE(s.certificates->>(d.config->>'hostname'),'pending') AS certificate_state,s.certificate_details->(d.config->>'hostname') AS certificate,
           (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,
-          CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (d.project||'/'||d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
+          CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (SELECT COALESCE(a.runtime_project,a.project_slug)||'/'||COALESCE(a.runtime_service,a.slug) FROM services a WHERE a.project_slug=d.project AND a.slug=d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],
       )
@@ -1023,7 +1045,7 @@ platform.post(`${base}/domains`, async (c) => {
     // older ones would hold up every other domain until it exists.
     const upcoming = await db.query(
       `SELECT 1 FROM services s, connectors c WHERE s.project_slug=$1 AND s.slug=$2 AND s.type='application'
-       AND $4=('kloud-'||s.project_slug||'-'||s.slug) AND c.id=$3 AND 'restricted-v1'=ANY(c.capabilities)
+       AND $4=('kloud-'||COALESCE(s.runtime_project,s.project_slug)||'-'||COALESCE(s.runtime_service,s.slug)) AND c.id=$3 AND 'restricted-v1'=ANY(c.capabilities)
        AND NOT EXISTS(SELECT 1 FROM (${inventoryQuery}) i WHERE i.project=$1 AND i.application=$2)`,
       [project, service, connector, body.config.container],
     )
@@ -1322,6 +1344,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
         interrupted
       return {
         ...rest,
+        ...(await jobNames(db, interrupted.project, interrupted.service)),
         config: unseal(encrypted_config),
         reconcile: { candidate, previous, stage, details },
         serving: previous,
@@ -1350,7 +1373,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       return null
     const row = (
       await db.query(
-        "SELECT r.*,v.project,v.service,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision LEFT JOIN service_release_state state ON state.project=v.project AND state.service=v.service WHERE r.connector_id=$1 AND r.status='queued' AND NOT COALESCE(state.paused,false) AND NOT EXISTS (SELECT 1 FROM deployment_pauses p JOIN deployments d ON d.id=p.deployment WHERE d.project=v.project AND d.application=v.service) AND NOT EXISTS (SELECT 1 FROM service_runs older JOIN service_revisions ov ON ov.id=older.revision WHERE ov.project=v.project AND ov.service=v.service AND older.status IN ('queued','running') AND older.receipt_order<r.receipt_order) AND NOT EXISTS (SELECT 1 FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id WHERE d.project=v.project AND d.application=v.service AND b.status IN ('queued','running') AND b.receipt_order<r.receipt_order) ORDER BY r.receipt_order LIMIT 1 FOR UPDATE OF r,v",
+        "SELECT r.*,v.project,v.service,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision LEFT JOIN service_release_state state ON state.project=v.project AND state.service=v.service WHERE r.connector_id=$1 AND r.status='queued' AND NOT COALESCE(state.paused,false) AND NOT EXISTS (SELECT 1 FROM app_moves m WHERE m.project=v.project AND m.service=v.service) AND NOT EXISTS (SELECT 1 FROM deployment_pauses p JOIN deployments d ON d.id=p.deployment WHERE d.project=v.project AND d.application=v.service) AND NOT EXISTS (SELECT 1 FROM service_runs older JOIN service_revisions ov ON ov.id=older.revision WHERE ov.project=v.project AND ov.service=v.service AND older.status IN ('queued','running') AND older.receipt_order<r.receipt_order) AND NOT EXISTS (SELECT 1 FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id WHERE d.project=v.project AND d.application=v.service AND b.status IN ('queued','running') AND b.receipt_order<r.receipt_order) ORDER BY r.receipt_order LIMIT 1 FOR UPDATE OF r,v",
         [connector],
       )
     ).rows[0]
@@ -1425,6 +1448,11 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       )
       return null
     }
+    if (source_auth && desired.source.type === 'github')
+      await db.query(
+        'UPDATE git_connection_apps SET used=now() WHERE once AND used IS NULL AND connection=$1 AND project=$2 AND service=$3',
+        [desired.source.config.connection_id, row.project, row.service],
+      )
     await db.query(
       'UPDATE service_runs SET encrypted_dispatch_secrets=$2 WHERE id=$1',
       [row.id, seal(dispatchSecrets(desired, source_auth))],
@@ -1437,6 +1465,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
     ).rows[0]
     return {
       ...rest,
+      ...(await jobNames(db, row.project, row.service)),
       config: desired,
       source_auth,
       site,

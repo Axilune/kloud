@@ -19,6 +19,7 @@ import {
 } from './cloudflare-tunnels.js'
 import { reserveRoutePort } from './mesh.js'
 import { demandServer, permissionTransaction } from './permissions.js'
+import { startedAs } from './runtime-names.js'
 
 type Database = Pick<PoolClient, 'query'>
 
@@ -63,7 +64,7 @@ export async function tunnelPorts(
 export async function proxyRoutes(db: Database, connector: string) {
   const services = (
     await db.query(
-      'SELECT project,service,config,mesh_port FROM service_domains WHERE connector_id=$1 AND cloudflare_tunnel IS NULL ORDER BY id',
+      `SELECT ${startedAs},config,mesh_port FROM service_domains d WHERE connector_id=$1 AND cloudflare_tunnel IS NULL ORDER BY id`,
       [connector],
     )
   ).rows.map(({ mesh_port, ...route }) =>

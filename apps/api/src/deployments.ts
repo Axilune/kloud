@@ -18,6 +18,7 @@ import { token, digest, publicOrigin } from './security.js'
 import { seal, unseal } from './platform-secrets.js'
 import { resolveGitSource, validateGitSource } from './git-connections.js'
 import { demandService } from './service-permissions.js'
+import { containerName, startedNames } from './runtime-names.js'
 function deliveryKey(deployment: string, delivery: string) {
   const hash = createHash('sha256')
     .update(`${deployment}:${delivery}`)
@@ -259,7 +260,12 @@ deploymentHooks.post('/connectors/deployments/claim', async (c) => {
               ]),
             ],
           )
-        return { ...row, source_auth }
+        const { project, service } = await startedNames(
+          db,
+          row.project,
+          row.application,
+        )
+        return { ...row, project, application: service, source_auth }
       } catch {
         await db.query(
           "UPDATE deployment_builds SET status='failed',finished=now(),log='Source connection authorization is no longer available; select an authorized connection before deploying again' WHERE id=$1",
@@ -456,7 +462,11 @@ deployments.put(base, async (c) => {
         config.managed &&
         (!service ||
           config.container_name !==
-            `kloud-${c.req.param('project')}-${c.req.param('application')}`)
+            (await containerName(
+              db,
+              c.req.param('project'),
+              c.req.param('application'),
+            )))
       )
         throw new HTTPException(400, {
           message:

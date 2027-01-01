@@ -23,6 +23,7 @@ import { activeTab, Facts, Nothing, Page, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, operateApp, useWorkspace } from '../workspace'
 import { connectionString, type Credentials } from './database-connect'
+import { MoveApp } from './move-app'
 
 const jobNames: Record<string, string> = {
   create: 'Create',
@@ -184,6 +185,14 @@ export function DatabasePage({
             />
           </Card>
         </div>
+      )}
+      {resource && tab === 'overview' && home?.can_manage && (
+        <MoveApp
+          base={path}
+          name={resource.name}
+          project={project}
+          kind="database"
+        />
       )}
       {resource && tab === 'connect' && (
         <Connect path={path} manage={!!may.manage} onChanged={refresh} />

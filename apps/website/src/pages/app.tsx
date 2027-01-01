@@ -51,6 +51,7 @@ import { SiteFiles } from '../site-files'
 import { useAction } from '../use-action'
 import { ago, duration, operateApp, useWorkspace } from '../workspace'
 import { AppLogs } from './logs'
+import { MoveApp } from './move-app'
 
 interface Run {
   id: string
@@ -69,6 +70,8 @@ interface History {
   can_reveal: boolean
   needs_deployment: boolean
   compose_targets?: Record<string, string>
+  /** What the server calls it, which stays when the app moves. */
+  container?: string
   revisions: { id: string; created: string }[]
   runs: Run[]
 }
@@ -471,6 +474,7 @@ export function AppPage({
           >
             <ServiceListeners
               compose={compose}
+              container={history?.container}
               composeTargets={history?.compose_targets}
               project={project}
               service={slug}
@@ -589,7 +593,7 @@ export function AppPage({
                   services={
                     compose
                       ? composeServices(
-                          `kloud-${project}-${slug}-`,
+                          `${history?.container ?? ''}-`,
                           containers,
                           history?.compose_targets ?? {},
                           routes ?? [],
@@ -606,6 +610,9 @@ export function AppPage({
             config.source.config.connection_id && (
               <GitWebhook project={project} slug={slug} />
             )}
+          {home?.can_manage && (
+            <MoveApp base={base} name={name} project={project} kind="app" />
+          )}
           {home?.can_manage && (
             <DeleteApp base={base} name={name} onDeleted={refreshApps} />
           )}

@@ -19,7 +19,7 @@ import type { ConnectorConfig } from './config.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
 import { keepKloudBackup, type KloudBackupJob } from './kloud-backup.js'
 import { publicDatabases } from './database-public.js'
-import { guard, guestHost, guestNetwork, guestOf } from './guest.js'
+import { guard, guestHost, guestNetwork, guestOf, networkOf } from './guest.js'
 import {
   databaseContainer,
   databaseEngines,
@@ -51,6 +51,8 @@ type Job = {
   id: string
   resource: string
   project: string
+  /** Where its private network is now, when that is another project. */
+  network?: string
   slug: string
   /** Missing from a Kloud that only knows PostgreSQL. */
   engine?: string
@@ -106,7 +108,7 @@ function identifiers(job: Job) {
     driver: drivers[engineName],
     container: databaseContainer(engineName, job.resource),
     volume: databaseContainer(engineName, job.resource),
-    network: `kloud-db-${job.project}`,
+    network: `kloud-db-${networkOf(job)}`,
   }
 }
 function docker(
@@ -276,7 +278,7 @@ async function provision(
   }
   const guest = guestOf(job)
   if (guest) {
-    await guestNetwork(config, signal, network, job.project, {
+    await guestNetwork(config, signal, network, networkOf(job), {
       'kloud.database-network': 'true',
     })
     await guard(config, signal)

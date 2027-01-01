@@ -9,6 +9,7 @@ import {
 } from '@kloud/protocol/forwarding'
 import { engine } from './deployment-process.js'
 import type { ConnectorConfig } from './config.js'
+import { nextRound, routeNetwork } from './handover.js'
 
 export async function startListener(
   config: Pick<
@@ -232,15 +233,9 @@ export async function forwardingWorker(
               throw new Error(
                 'Target does not match the configured Compose service',
               )
-            const address = (
-              rule.network
-                ? target.NetworkSettings.Networks?.[rule.network]
-                : (
-                    Object.values(target.NetworkSettings.Networks ?? {}) as {
-                      IPAddress?: string
-                    }[]
-                  ).find((item) => item.IPAddress)
-            )?.IPAddress
+            const network = routeNetwork(target, rule.network)
+            const address =
+              network && target.NetworkSettings.Networks[network].IPAddress
             if (!address || !net.isIP(address))
               throw new Error(
                 'Target is not attached to the configured Docker network',
@@ -283,7 +278,7 @@ export async function forwardingWorker(
         closeAll()
         report = []
       }
-      await delay(5000, undefined, { signal }).catch(() => {})
+      await nextRound('forwarding', 5000, signal)
     }
   } finally {
     closeAll()

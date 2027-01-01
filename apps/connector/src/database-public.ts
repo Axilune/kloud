@@ -49,7 +49,7 @@ export async function openDatabases(
       const port = databaseEngines[kind]?.port
       if (!port) throw new Error('Update the connector on this server first')
       if (!image) throw new Error('This needs the packaged connector image')
-      const network = `kloud-db-${item.project}`
+      const network = `kloud-db-${item.network ?? item.project}`
       const database = await find(`/containers/${target}/json`)
       if (
         !database ||

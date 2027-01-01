@@ -31,9 +31,12 @@ import {
   guestCompose,
   guestComposeNetworks,
   guestHost,
+  guestNetworkName,
   guestNetworks,
   guestOf,
   guestRuntime,
+  keptVolumes,
+  networkOf,
   isolatedCompose,
 } from './guest.js'
 import {
@@ -42,6 +45,12 @@ import {
   deployArtifact,
 } from './deployments.js'
 
+/** What a container got for being in a space, once its app has left it. */
+function withoutSpace(host: any = {}) {
+  if (!host.NetworkMode?.startsWith(guestNetworkName(''))) return host
+  const { PidsLimit, CapDrop, SecurityOpt, LogConfig, ...rest } = host
+  return { ...rest, NetworkMode: 'bridge' }
+}
 export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
   const ports = Object.fromEntries(
     runtime.ports.map((p) => [
@@ -69,7 +78,7 @@ export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
         }
       : {}),
     HostConfig: {
-      ...spec.HostConfig,
+      ...withoutSpace(spec.HostConfig),
       PortBindings: ports,
       RestartPolicy: { Name: runtime.restart },
       Mounts: [
@@ -87,6 +96,8 @@ export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
       ],
       Binds: [],
       Memory: runtime.memoryMb ? runtime.memoryMb * 1024 * 1024 : 0,
+      // Docker works this out from the memory.
+      MemorySwap: 0,
       NanoCpus: runtime.cpus ? runtime.cpus * 1e9 : 0,
       ...(guest ? guestHost(guest, runtime.networks[0]!) : {}),
     },
@@ -135,10 +146,10 @@ export async function executeServiceRun(
       (desired.source.type === 'github' &&
         desired.source.config.kind === 'compose')
     if (!compose) {
-      desired.runtime = guestRuntime(desired.runtime, guest, job.project)
-      await guestNetworks(config, signal, job.project, desired.runtime)
+      desired.runtime = guestRuntime(desired.runtime, guest, job)
+      await guestNetworks(config, signal, networkOf(job), desired.runtime)
     }
-  }
+  } else desired.runtime = keptVolumes(desired.runtime, job)
   log('Preparing saved service revision.\n')
   if (desired.source.type === 'github' || desired.source.type === 'static') {
     const upload = desired.source.type === 'static' ? desired.source : undefined
@@ -383,11 +394,12 @@ export async function executeServiceRun(
     if (guest) {
       const limited = guestCompose(parsed, guest, {
         project: job.project,
+        network: networkOf(job),
         service: job.service,
         compose: project,
       })
       parsed = limited.model
-      await guestComposeNetworks(config, signal, job.project, limited.networks)
+      await guestComposeNetworks(config, signal, job, limited.networks)
     }
     for (const [name, service] of Object.entries(parsed.services) as [
       string,

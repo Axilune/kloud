@@ -222,7 +222,7 @@ try {
                 ? ['mesh-v1', 'mesh-pq-v1']
                 : []),
               ...(config.dockerEnabled && newCapabilities
-                ? ['cloudflare-v1']
+                ? ['cloudflare-v1', 'move-v1']
                 : []),
               ...(databasesEnabled
                 ? [

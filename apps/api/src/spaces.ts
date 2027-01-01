@@ -80,7 +80,14 @@ export async function memberSpaces(db: Database, user: User) {
 export async function createProject(
   db: PoolClient,
   actor: User,
-  input: { slug: string; name: string; space?: string; standalone?: boolean },
+  input: {
+    slug: string
+    name: string
+    space?: string
+    standalone?: boolean
+    /** The name that was made for it a moment ago. */
+    exact?: string
+  },
 ) {
   let project = input.slug
   if (input.space) {
@@ -88,15 +95,21 @@ export async function createProject(
       !(await memberSpaces(db, actor)).some((space) => space.id === input.space)
     )
       throw notFound()
-    project = `${input.slug.slice(0, 40).replace(/-+$/, '')}-${randomBytes(5).toString('hex')}`
+    project =
+      input.exact ??
+      `${input.slug.slice(0, 40).replace(/-+$/, '')}-${randomBytes(5).toString('hex')}`
   } else {
     demandServer(actor, 'projects.create')
     // A project may already use the name, so later ones get a number.
     const used = new Set(
-      (await db.query('SELECT slug FROM projects')).rows.map(
-        (row) => row.slug as string,
-      ),
+      (
+        await db.query(
+          // Containers of an app that moved still use the name of its old one.
+          'SELECT slug FROM projects UNION SELECT runtime_project FROM services WHERE runtime_project IS NOT NULL UNION SELECT runtime_project FROM database_resources WHERE runtime_project IS NOT NULL',
+        )
+      ).rows.map((row) => row.slug as string),
     )
+    if (input.exact && !used.has(input.exact)) project = input.exact
     for (let n = 2; used.has(project); n++) {
       if (n > 999)
         throw new HTTPException(409, { message: 'Choose another name.' })

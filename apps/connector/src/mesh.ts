@@ -21,6 +21,7 @@ import type { ConnectorConfig } from './config.js'
 import type { PortsDesired, PortsStatus } from './ports-node.js'
 import { dockerHost, engine, runCommand } from './deployment-process.js'
 import { MeshKemAgreement } from './mesh-kem.js'
+import { nextRound, routeNetwork } from './handover.js'
 
 /** Written by the connector and applied by the network container. */
 export interface MeshDesired {
@@ -171,11 +172,7 @@ export async function locate(
   if (target.HostConfig.NetworkMode === 'host' && !item.service)
     return { host: gateway(current, docker.name), joined: false }
   const networks = target.NetworkSettings.Networks ?? {}
-  const network =
-    item.network ??
-    Object.keys(networks)
-      .sort()
-      .find((key) => networks[key].IPAddress)
+  const network = routeNetwork(target, item.network)
   const host = network && networks[network]?.IPAddress
   if (!network || !host)
     throw new Error(`Container ${name} is not on the selected network`)
@@ -457,6 +454,6 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
     if (report.error && report.error !== logged)
       console.error('Private network:', report.error)
     logged = report.error ?? ''
-    await delay(3000, undefined, { signal }).catch(() => {})
+    await nextRound('mesh', 3000, signal)
   }
 }

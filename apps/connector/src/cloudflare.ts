@@ -15,6 +15,7 @@ import type {
   CloudflareNodeStatus,
 } from './cloudflare-node.js'
 import { dockerTools, locate } from './mesh.js'
+import { nextRound } from './handover.js'
 
 const nodeName = 'kloud-cloudflare'
 const label = 'kloud.cloudflare'
@@ -234,7 +235,7 @@ export async function cloudflareWorker(
     if (report.error && report.error !== logged)
       console.error('Cloudflare Tunnel:', report.error)
     logged = report.error ?? ''
-    await delay(3000, undefined, { signal }).catch(() => {})
+    await nextRound('cloudflare', 3000, signal)
   }
 }
 const empty = (): CloudflareReport => ({

@@ -10,6 +10,7 @@ import { demandService } from './service-permissions.js'
 import { inventoryQuery } from './dashboard.js'
 import { digest } from './security.js'
 import { demandPortAllowed, demandServerAllowed } from './space-limits.js'
+import { startedAs } from './runtime-names.js'
 const uuid = z.string().uuid()
 const base = '/projects/:project/services/:service/listeners'
 const actorAuthorized = `EXISTS(SELECT 1 FROM users u WHERE u.id=l.actor AND NOT u.disabled AND (u.admin OR 'projects.manage'=ANY(u.capabilities) OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.project_slug=l.project AND (m.role='admin' OR EXISTS(SELECT 1 FROM service_grants g WHERE g.user_id=u.id AND g.project_slug=l.project AND g.capability='deploy' AND (g.service IS NULL OR g.service=l.service))))))`
@@ -204,7 +205,7 @@ forwardingWorker.post('/connectors/forwarding/sync', async (c) => {
   )
   const listeners = (
     await pool.query(
-      `SELECT l.*,CASE WHEN l.config ? 'compose_service' THEN COALESCE(s.compose_state->'targets'->>(l.config->>'compose_service'),l.config->>'container') ELSE COALESCE(s.serving,l.config->>'container') END AS target FROM service_listeners l LEFT JOIN service_release_state s ON s.project=l.project AND s.service=l.service AND s.connector_id=l.connector_id WHERE l.connector_id=$1 AND (l.config->>'enabled')::boolean AND ${actorAuthorized} ORDER BY l.created,l.id`,
+      `SELECT l.*,${startedAs.replaceAll('d.', 'l.')},CASE WHEN l.config ? 'compose_service' THEN COALESCE(s.compose_state->'targets'->>(l.config->>'compose_service'),l.config->>'container') ELSE COALESCE(s.serving,l.config->>'container') END AS target FROM service_listeners l LEFT JOIN service_release_state s ON s.project=l.project AND s.service=l.service AND s.connector_id=l.connector_id WHERE l.connector_id=$1 AND (l.config->>'enabled')::boolean AND ${actorAuthorized} ORDER BY l.created,l.id`,
       [connector],
     )
   ).rows

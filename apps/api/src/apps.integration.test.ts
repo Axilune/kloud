@@ -231,7 +231,9 @@ test(
         ['See the log'],
         'a reader cannot deploy',
       )
-      const again = (await request('admin', '/attention')).body[0].fixes[0]
+      const again = (await request('admin', '/attention')).body.find(
+        (item: any) => item.app,
+      ).fixes[0]
       assert.deepEqual(again.request.body, { revision })
 
       // Broken containers of others stay with the people who may see them.

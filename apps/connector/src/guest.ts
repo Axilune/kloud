@@ -21,6 +21,23 @@ const reserved = (label: string) => /^(kloud|com\.docker)\./i.test(label)
 export function guestOf(job: any): Guest | undefined {
   return job?.guest === undefined ? undefined : guestSchema.parse(job.guest)
 }
+/**
+ * The project whose private networks a job uses. Its `project` is the name
+ * that the containers started with, which stays when an app moves.
+ */
+export const networkOf = (job: any): string => job.network ?? job.project
+/** Volumes that an app brought along under another name. */
+export function keptVolumes(runtime: RuntimeConfig, job: any): RuntimeConfig {
+  const names: Record<string, string> = job.storage ?? {}
+  return {
+    ...runtime,
+    volumes: runtime.volumes.map((volume) =>
+      Object.hasOwn(names, volume.source)
+        ? { ...volume, source: names[volume.source]! }
+        : volume,
+    ),
+  }
+}
 export const guestNetworkName = (project: string) => `kloud-guest-${project}`
 const databaseNetwork = (project: string) => `kloud-db-${project}`
 
@@ -144,20 +161,24 @@ export async function demandGuestImage(config: ConnectorConfig, image: string) {
 export function guestRuntime(
   runtime: RuntimeConfig,
   guest: Guest,
-  project: string,
+  job: { project: string; network?: string; storage?: Record<string, string> },
 ): RuntimeConfig {
+  const { project } = job
+  const names = job.storage ?? {}
   for (const port of runtime.ports) demandPort(guest, port.host)
   const other = runtime.networks.find(
-    (name) => name !== databaseNetwork(project),
+    (name) => name !== databaseNetwork(networkOf(job)),
   )
   if (other) throw new Error(`This space cannot join the network ${other}`)
   return {
     ...runtime,
-    networks: [guestNetworkName(project), ...runtime.networks],
+    networks: [guestNetworkName(networkOf(job)), ...runtime.networks],
     // Volume names are shared by the whole server.
     volumes: runtime.volumes.map((volume) => ({
       ...volume,
-      source: `kloud-${project}_${volume.source}`,
+      source: Object.hasOwn(names, volume.source)
+        ? names[volume.source]!
+        : `kloud-${project}_${volume.source}`,
     })),
     memoryMb: guest.memory_mb ?? undefined,
     cpus: guest.cpus ?? undefined,
@@ -239,7 +260,12 @@ const only = (value: any, keys: string[], where: string) => {
 export function guestCompose(
   source: any,
   guest: Guest,
-  owner: { project: string; service: string; compose: string },
+  owner: {
+    project: string
+    network?: string
+    service: string
+    compose: string
+  },
   // Images that Kloud just built. Any other image comes from a registry, so
   // nobody can name a private image that happens to be on this server.
   built: (image: string) => boolean = () => false,
@@ -255,7 +281,7 @@ export function guestCompose(
   for (const [key, raw] of Object.entries(model.networks) as [string, any][]) {
     const network = raw ?? {}
     if (network.external) {
-      if (network.name !== databaseNetwork(owner.project))
+      if (network.name !== databaseNetwork(networkOf(owner)))
         throw new Error(`This space cannot join the network ${network.name}`)
       networks.push({ name: network.name, internal: false })
       model.networks[key] = { name: network.name, external: true }
@@ -392,11 +418,19 @@ export function guestCompose(
 export async function guestComposeNetworks(
   config: ConnectorConfig,
   signal: AbortSignal,
-  project: string,
+  job: { project: string; network?: string },
   networks: { name: string; internal: boolean }[],
 ) {
+  const shared = networkOf(job)
   for (const { name, internal } of networks)
-    await guestNetwork(config, signal, name, project, {}, internal)
+    await guestNetwork(
+      config,
+      signal,
+      name,
+      name === databaseNetwork(shared) ? shared : job.project,
+      {},
+      internal,
+    )
   await guard(config, signal)
 }
 
@@ -491,6 +525,8 @@ export async function removeApp(
   config: ConnectorConfig,
   project: string,
   application: string,
+  /** The project it belongs to now, which names its network. */
+  network = project,
 ) {
   const filters = encodeURIComponent(
     JSON.stringify({
@@ -503,6 +539,7 @@ export async function removeApp(
     `/containers/json?all=true&filters=${filters}`,
   )
   let removed = 0
+  const composed = new Set<string>()
   for (const container of found) {
     if (
       container.Labels?.['kloud.internal'] === 'true' ||
@@ -515,6 +552,48 @@ export async function removeApp(
       `/containers/${container.Id}?force=true`,
     )
     removed++
+    const compose = container.Labels?.['com.docker.compose.project']
+    if (compose) composed.add(compose)
   }
+  await dropGuestNetwork(config, network)
+  if (composed.size)
+    for (const { Name } of await engine(
+      config.dockerSocket,
+      'GET',
+      '/networks',
+    ))
+      // Names of apps have no underscore, so this cannot be of another one.
+      if (composed.has(Name.split('_')[0])) await dropNetwork(config, Name)
   return { removed }
+}
+
+/** Removes the network of a project in a space once no app uses it. */
+export async function dropGuestNetwork(
+  config: ConnectorConfig,
+  project: string,
+) {
+  await dropNetwork(config, guestNetworkName(project))
+}
+async function dropNetwork(config: ConnectorConfig, name: string) {
+  const call = (method: string, path: string, body?: unknown) =>
+    engine(config.dockerSocket, method, path, body)
+  try {
+    const found = await call('GET', `/networks/${encodeURIComponent(name)}`)
+    const filters = encodeURIComponent(JSON.stringify({ network: [found.Id] }))
+    const users = await call(
+      'GET',
+      `/containers/json?all=true&filters=${filters}`,
+    )
+    // Only the proxy and the like, which join again when they need to.
+    if (users.some((item: any) => item.Labels?.['kloud.internal'] !== 'true'))
+      return
+    for (const item of users)
+      await call('POST', `/networks/${encodeURIComponent(name)}/disconnect`, {
+        Container: item.Id,
+        Force: true,
+      })
+    await call('DELETE', `/networks/${encodeURIComponent(name)}`)
+  } catch {
+    // It is in use again, or gone already. An empty network does no harm.
+  }
 }

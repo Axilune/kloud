@@ -28,6 +28,7 @@ import { publicAccess, syncPublicDatabases } from './database-public.js'
 import { storageEndpointAllowed } from '@kloud/protocol/mesh'
 import { copyFor, copyPart, finishCopy } from './kloud-backup.js'
 import { nextBackupRun } from './recovery-schedule.js'
+import { keptPlace } from './runtime-names.js'
 import {
   databaseContainer,
   databaseEngineNames,
@@ -194,7 +195,7 @@ async function resource(
   await reserve(db, project, `database:${id}`, memoryOf(engine))
   return id
 }
-const memoryOf = (engine: DatabaseEngine) => ({
+export const memoryOf = (engine: DatabaseEngine) => ({
   memory_mb: databaseEngines[engine].memory_mb,
 })
 /** The backup folder of a server, as a place that this project can use. */
@@ -241,8 +242,8 @@ async function places(
     })
   const found = (
     await db.query(
-      'SELECT id,kind FROM backup_destinations WHERE id=ANY($1::uuid[]) AND project=$2 AND connector_id=$3',
-      [list.map((item) => item.destination), project, connector],
+      `SELECT id,kind FROM backup_destinations d WHERE id=ANY($1::uuid[]) AND connector_id=$3 AND (project=$2 OR ${keptPlace('$4')})`,
+      [list.map((item) => item.destination), project, connector, id],
     )
   ).rows
   if (
@@ -1022,7 +1023,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
     }
     const row = (
       await db.query(
-        "SELECT j.*,r.project,r.slug,r.engine,r.version,r.encrypted_credentials FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.connector_id=$1 AND j.state='queued' AND (j.kind='reconcile' OR NOT EXISTS(SELECT 1 FROM database_jobs uncertain WHERE uncertain.connector_id=j.connector_id AND uncertain.state='unknown')) ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j",
+        "SELECT j.*,r.project,r.runtime_project,r.slug,r.engine,r.version,r.encrypted_credentials FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.connector_id=$1 AND j.state='queued' AND NOT EXISTS(SELECT 1 FROM app_moves m WHERE m.resource=j.resource) AND (j.kind='reconcile' OR NOT EXISTS(SELECT 1 FROM database_jobs uncertain WHERE uncertain.connector_id=j.connector_id AND uncertain.state='unknown')) ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j",
         [c.get('connector')],
       )
     ).rows[0]
@@ -1103,8 +1104,8 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
           plan.destinations.map(async (d: any) => {
             const dest = (
               await db.query(
-                'SELECT encrypted_config FROM backup_destinations WHERE id=$1 AND project=$2 AND connector_id=$3',
-                [d.destination, row.project, row.connector_id],
+                `SELECT encrypted_config FROM backup_destinations d WHERE id=$1 AND connector_id=$3 AND (project=$2 OR ${keptPlace('$4')})`,
+                [d.destination, row.project, row.connector_id, row.resource],
               )
             ).rows[0]
             if (!dest) throw new Error('Destination unavailable')
@@ -1181,7 +1182,8 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
     return {
       id: row.id,
       resource: row.resource,
-      project: row.project,
+      project: row.runtime_project ?? row.project,
+      network: row.project,
       slug: row.slug,
       engine: row.engine,
       version: row.version,

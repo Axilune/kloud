@@ -39,6 +39,7 @@ import {
 } from './permissions.js'
 import { seal, unseal } from './platform-secrets.js'
 import { digest, setPrivateOrigins } from './security.js'
+import { startedAs } from './runtime-names.js'
 
 type Database = Pick<PoolClient, 'query'>
 const uuid = z.string().uuid()
@@ -194,7 +195,7 @@ async function served(db: Database, connector: string): Promise<MeshServe[]> {
   ).rows as { id: string; port: number; target: MeshSharedTarget }[]
   const routes = (
     await db.query(
-      'SELECT id,mesh_port,project,service,config FROM service_domains WHERE target_connector=$1 ORDER BY id',
+      `SELECT id,mesh_port,${startedAs},config FROM service_domains d WHERE target_connector=$1 ORDER BY id`,
       [connector],
     )
   ).rows

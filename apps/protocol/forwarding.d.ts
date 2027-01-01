@@ -20,6 +20,8 @@ export interface PublicDatabase {
   id: string
   engine?: string
   project: string
+  /** The project whose private network it is in now. */
+  network?: string
   port: number
   sources: string[]
   generation: string

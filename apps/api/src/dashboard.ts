@@ -62,10 +62,13 @@ export const inventoryQuery = `SELECT c.id AS connector_id,c.name AS connector_n
   (c.docker_seen IS NULL OR c.docker_seen < now()-interval '20 seconds' OR c.revoked) AS stale,
   i.container_id,i.data,
   COALESCE(p.slug, a.project_slug) AS project,
-  CASE WHEN p.slug IS NOT NULL THEN i.data->>'application' ELSE a.application END AS application,
+  CASE WHEN p.slug IS NOT NULL THEN COALESCE(s.slug,i.data->>'application') ELSE a.application END AS application,
   CASE WHEN p.slug IS NOT NULL THEN 'label' WHEN a.project_slug IS NOT NULL THEN 'manual' ELSE NULL END AS assignment
   FROM inventory i JOIN connectors c ON c.id=i.connector_id
-  LEFT JOIN projects p ON p.slug=i.data->>'project' AND i.data->>'application' IS NOT NULL
+  -- An app or database that moved keeps the labels of where it started.
+  LEFT JOIN services s ON COALESCE(s.runtime_project,s.project_slug)=i.data->>'project' AND COALESCE(s.runtime_service,s.slug)=i.data->>'application'
+  LEFT JOIN database_resources r ON r.connector_id=i.connector_id AND i.data->>'name'='kloud-'||r.engine||'-'||r.id
+  LEFT JOIN projects p ON p.slug=COALESCE(s.project_slug,r.project,i.data->>'project') AND i.data->>'application' IS NOT NULL
   LEFT JOIN assignments a ON a.connector_id=i.connector_id AND a.container_id=i.container_id`
 
 dashboard.get('/projects', async (c) => {

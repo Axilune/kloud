@@ -34,6 +34,7 @@ export function ServiceListeners({
   canDeploy,
   compose = false,
   composeTargets = {},
+  container,
 }: {
   project: string
   service: string
@@ -41,8 +42,9 @@ export function ServiceListeners({
   canDeploy: boolean
   compose?: boolean
   composeTargets?: Record<string, string>
+  container?: string
 }) {
-  const prefix = `kloud-${project}-${service}-`
+  const prefix = `${container ?? `kloud-${project}-${service}`}-`
   const { confirm: confirmAction, confirmationDialog } = useConfirmation()
   const base = `/projects/${project}/services/${service}/listeners`
   const [refresh, setRefresh] = useState(0),
