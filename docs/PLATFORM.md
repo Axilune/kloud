@@ -20,7 +20,7 @@ it makes saved revisions unusable. Existing DNS encryption uses its separate key
 - `DEPLOYMENTS_ENABLED=true`: Git, image, and Compose deployment workers.
 - `RUNTIME_ENABLED=true`: inspection, logs, start/stop/restart, and shell sessions.
 - `PROXY_ENABLED=true`: managed per-host NGINX and certificate reconciliation.
-- `DATABASES_ENABLED=true`: opt-in private PostgreSQL/recovery worker; see [recovery setup](POSTGRESQL_RECOVERY.md).
+- `DATABASES_ENABLED=true`: databases and their backups; see [databases](DATABASES.md).
 - `FORWARDING_ENABLED=true`: opt-in host-local listeners; requires approved binds and reviewed host networking ([network setup](PRIVATE_CONNECTIVITY.md)).
 
 Outside that Compose file all default to disabled. Updated connectors advertise capabilities over their existing
@@ -166,6 +166,12 @@ and impersonates a server during a connection.
 
 Inside a project, give each app or database a tag such as `Services` or `Databases`. The
 project lists everything with the same tag together. Tags do not affect deployments.
+
+## Metrics
+
+**Metrics** shows memory, processor, disk and network of every server, and which apps use the
+most. Kloud keeps a value per minute for a day and averages of 15 minutes for longer. People
+in a space only see the apps of that space.
 
 ## Validation
 

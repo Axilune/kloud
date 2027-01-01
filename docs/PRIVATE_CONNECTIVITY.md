@@ -35,7 +35,7 @@ dials out, so nothing is opened on the home router.
   address of the `kloud-mesh` container under **Known proxies**, so it sees who connects.
 - **Ports** from 1024 up are opened by a `kloud-ports` container on the public server's
   own network. Allow the port in its firewall. Adding a port does not interrupt others.
-  A port that is already in use is reported on the page. PostgreSQL cannot be published.
+  A port that is already in use is reported on the page. Databases are opened in their own **Connect** tab.
 - The service sees all visitors of a port under one address, so an IP ban would affect
   everyone. **PROXY protocol** passes on the real address over TCP, for services that
   support it, such as Paper or Velocity. Vanilla Minecraft does not.

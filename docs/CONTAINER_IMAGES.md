@@ -132,7 +132,7 @@ networking use `HOST_SSH_HOST=host.docker.internal`; with host networking use
 Host networking is required for dynamic forwarding and does not configure host
 firewall rules. Choose an unused `HEALTH_PORT` when using host networking; it
 binds on loopback. See [PM2](PM2.md), [host terminal](HOST_TERMINAL.md),
-[deployments](DEPLOYMENTS.md), [recovery](POSTGRESQL_RECOVERY.md), and
+[deployments](DEPLOYMENTS.md), [databases](DATABASES.md), and
 [network setup](PRIVATE_CONNECTIVITY.md) for capability-specific host requirements.
 Application deployment helper images must match the connector's build protocol.
 

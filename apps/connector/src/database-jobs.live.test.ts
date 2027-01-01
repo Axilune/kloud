@@ -272,9 +272,9 @@ test(
           },
           config,
           signal,
-          async () => bytes,
+          { ...unused, archive: async () => bytes },
         ),
-        /failed/,
+        /pg_restore: error/,
       )
       assert.equal(
         docker(

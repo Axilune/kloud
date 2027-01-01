@@ -121,8 +121,9 @@ async function removeContainers(project: string, service: string) {
   const servers = await pool.query(
     `SELECT DISTINCT r.connector_id AS id FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id
      WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked
-     UNION SELECT v.connector_id FROM service_revisions v JOIN connectors c ON c.id=v.connector_id JOIN server_moves m ON m.project=v.project AND m.service=v.service
-     WHERE v.project=$1 AND v.service=$2 AND NOT c.revoked`,
+     -- And where a copy stayed after a move.
+     UNION SELECT c.id FROM server_moves m JOIN connectors c ON c.id IN (m.from_connector,m.to_connector)
+     WHERE m.project=$1 AND m.service=$2 AND m.state='done' AND NOT c.revoked`,
     [project, service],
   )
   const names = await startedNames(pool, project, service)

@@ -1,0 +1,60 @@
+# Databases and their backups
+
+Kloud runs PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Redis, Valkey and KeyDB. Choose
+**New app / Database**. The server needs a connector with `DATABASES_ENABLED=true`, which
+`compose.connector.yaml` has by default. Versions are fixed in
+`apps/protocol/databases.js`.
+
+Each database gets its own container, volume and generated password. It opens no port. Apps
+of the same project on the same server reach it in the network `kloud-db-<project>`; the
+**Connect** tab shows the address, which stays hidden until you ask for it.
+
+## Open to the internet
+
+**Connect** can open a port, for everyone or for certain addresses. The password is the only
+protection and the connection is not encrypted, so use it for test data. For anything else,
+use the [private network](PRIVATE_CONNECTIVITY.md).
+
+## Backups
+
+Under **Backups** of a database you can:
+
+- back up now or on a schedule, completely or only some tables or collections
+- keep copies on the disk of the server, in an S3 storage, or both
+- download a backup and upload it to another database, up to 2 GB through the dashboard
+- restore into this database, another one, or a new one
+
+ClickHouse, PostgreSQL, MySQL, MariaDB and MongoDB can back up chosen parts. Redis, Valkey and
+KeyDB are always backed up and restored as a whole. Before a restore replaces something,
+Kloud shows what it replaces and makes a backup that undoes it.
+
+A backup can go into the same kind of database of the same or a newer version. Redis,
+Valkey and KeyDB also accept each other's backups when the file format allows; Kloud says
+so before it starts.
+
+Every backup has a checksum that is compared before a restore. Retention never removes more
+than the number of backups you want to keep, so a full place refuses new backups instead. A
+backup on a disk stays on that server when its [database moves](MOVING.md). You can still
+download it there.
+
+Schedules use five cron fields and a time zone. Missed times become one backup. When a server
+disappears during a job, its outcome is unknown and later jobs wait until someone checks it.
+
+## Places
+
+Disk backups live below `BACKUP_DISK_ROOT` of the connector, and temporary files below
+`BACKUP_STAGING_ROOT`. S3 storages need HTTPS, and PUT, GET, HEAD and DELETE in the chosen
+prefix. Test a storage before you rely on it.
+
+## Permissions
+
+Project administrators manage databases. Others get `read`, `manage`, `backup`, `restore`,
+`destinations` or `reveal` for one database or all of a project. Access to an app gives no
+access to its database.
+
+Kloud never deletes a database or its volume, also not with its app. Remove them on the server.
+
+## Tests
+
+`RUN_POSTGRES_DOCKER=1 pnpm --filter @kloud/connector exec tsx --test src/database-jobs.live.test.ts`
+creates throwaway databases in Docker and removes them afterwards.

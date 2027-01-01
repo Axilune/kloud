@@ -72,6 +72,12 @@ const config = {
   },
 }
 
+const moves = {
+  current: null,
+  copies: [],
+  back: null,
+  servers: [{ id: home, name: 'Home' }],
+}
 export interface Call {
   method: string
   path: string
@@ -164,6 +170,8 @@ export async function workspace(
     },
     'GET /projects/shop/hosts': [host(cloud, 'Cloud'), host(home, 'Home')],
     [`GET ${shop}/domains`]: [],
+    [`GET ${shop}/server-move`]: moves,
+    [`GET ${store}/server-move`]: moves,
     [`GET ${shop}/configuration`]: {
       compose_targets: {},
       revisions: [{ id: revision, created: now }],

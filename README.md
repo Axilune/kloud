@@ -34,14 +34,15 @@ See [implementation status and remaining release gates](docs/FEATURE_IMPLEMENTAT
 - [Repository connections, PAT/App onboarding, Dockerfile suggestions and private credentials](docs/REPOSITORIES.md)
 - [Readiness-gated rollouts, FIFO queues and selective Compose deployment](docs/ROLLOUTS.md)
 - [Normal and developer variable editors](docs/VARIABLES.md)
-- [Managed PostgreSQL, custom archive import, backup and restore-to-new](docs/POSTGRESQL_RECOVERY.md)
+- [Databases, backups and restores](docs/DATABASES.md)
+- [Back up Kloud itself and bring it back](docs/KLOUD_BACKUP.md)
+- [Move apps between projects, spaces and servers](docs/MOVING.md)
 - [Private connectivity and optional TCP/UDP listeners](docs/PRIVATE_CONNECTIVITY.md)
 - [Reversible platform cutover](docs/CUTOVER.md)
 
 These workflows have explicit compatibility and acceptance requirements. Read the
-linked support limits before production use. Public PostgreSQL forwarding remains
-blocked pending verified native TLS and certificate renewal. VPN installation and
-production cutover are separate execution tasks.
+linked support limits before production use. VPN installation and production cutover
+are separate execution tasks.
 
 ## Getting started
 

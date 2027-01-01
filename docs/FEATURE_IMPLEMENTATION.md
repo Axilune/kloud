@@ -28,7 +28,7 @@ cutover or retirement of the existing platform has been performed.
   using downtime. Selected Compose services are release-specific; shared dependency
   restarts are explicit and may interrupt the app.
 - PostgreSQL support is pinned to the version documented in
-  [POSTGRESQL_RECOVERY.md](POSTGRESQL_RECOVERY.md). Import limits, staging quotas and
+  [DATABASES.md](DATABASES.md). Import limits, staging quotas and
   archive/client/extension checks are enforced. A logical backup is not PITR.
 - Source/provider/registry credentials are never a substitute for app deployment
   permission. Supplied Dockerfiles remain trusted code and can deliberately reveal

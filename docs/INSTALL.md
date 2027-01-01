@@ -38,6 +38,9 @@ Forgejo webhooks also need `PUBLIC_ORIGIN` to be reachable from outside.
 | `GIT_PROVIDER_ORIGINS` | Forgejo, Gitea or private Git server addresses you trust, comma-separated |
 | `SMTP_*`               | Email delivery, see [account security](AUTHENTICATION.md)                 |
 
+Before you rely on it, set up [a daily backup of Kloud](KLOUD_BACKUP.md) and keep its recovery
+code somewhere else.
+
 Upgrade with `docker compose -f compose.dashboard.yaml pull` followed by `up -d`.
 Run only one copy of the API.
 
@@ -71,7 +74,7 @@ In **Administration / Connectors**, create a connector. The dashboard shows comm
 paste on the new server. They download `compose.connector.yaml` from your dashboard,
 write a `.env` with `API_URL` and `CONNECTOR_TOKEN`, and start it.
 
-Deployments, container controls, managed PostgreSQL and the HTTP proxy are on by
+Deployments, container controls, databases and the HTTP proxy are on by
 default. The proxy takes ports 80 and 443 only after the first domain is added to that
 server. Set `DEPLOYMENTS_ENABLED`, `RUNTIME_ENABLED`, `DATABASES_ENABLED` or
 `PROXY_ENABLED` to `false` in `.env` to turn one off.

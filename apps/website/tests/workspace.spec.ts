@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { cloud, password, workspace } from './fixtures/workspace'
+import { cloud, home, password, workspace } from './fixtures/workspace'
 
 const data =
   '/projects/shop/databases/40000000-0000-4000-8000-000000000001?tab=connect'
@@ -200,6 +200,82 @@ test('a pasted link that cannot be read explains how to connect it', async ({
   await expect(page.locator('main')).toContainText(
     'This repository is private, or it does not exist.',
   )
+})
+
+const serverMove = '/projects/shop/services/web/server-move'
+test('moving to another server says what happens before it starts', async ({
+  page,
+}) => {
+  const plan = {
+    problems: [],
+    changes: ['Nothing changes in DNS.'],
+    pause: 'storage',
+    size: 1048576,
+    from: 'Cloud',
+    to: 'Home',
+  }
+  const { calls } = await workspace(page, {
+    answers: { [`POST ${serverMove}`]: plan },
+  })
+  await page.goto(settings)
+  await page.getByRole('button', { name: 'Choose server' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('It is away for a short time')
+  await expect(dialog).toContainText('Nothing changes in DNS.')
+  expect(calls.some((call) => call.body.confirm)).toBe(false)
+  await dialog.getByRole('button', { name: 'Move app' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls.at(-1)!.body).toEqual({ to: home, confirm: true })
+})
+test('a move that is not possible cannot be started', async ({ page }) => {
+  await workspace(page, {
+    answers: {
+      [`POST ${serverMove}`]: {
+        problems: ['Port 25565 is already in use on Home'],
+        changes: [],
+        pause: 'none',
+        size: 0,
+        from: 'Cloud',
+        to: 'Home',
+      },
+    },
+  })
+  await page.goto(settings)
+  await page.getByRole('button', { name: 'Choose server' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('alert')).toContainText('Port 25565')
+  await expect(dialog.getByRole('button', { name: 'Move app' })).toBeDisabled()
+})
+test('the old copy is only used again after a warning', async ({ page }) => {
+  const copy = {
+    id: '50000000-0000-4000-8000-000000000001',
+    state: 'done',
+    step: 'done',
+    bytes: 1,
+    error: null,
+    finished: new Date().toISOString(),
+    from_name: 'Home',
+    to_name: 'Cloud',
+  }
+  const { calls } = await workspace(page, {
+    answers: {
+      [`GET ${serverMove}`]: {
+        current: copy,
+        copies: [copy],
+        back: copy.id,
+        servers: [{ id: home, name: 'Home' }],
+      },
+    },
+  })
+  await page.goto(settings)
+  await page.getByRole('button', { name: 'Use it again' }).click()
+  const warning = page.getByRole('alertdialog')
+  await expect(warning).toContainText('since the move is not in it')
+  expect(calls).toEqual([])
+  await warning.getByRole('button', { name: 'Use old copy' }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([{ method: 'POST', path: `${serverMove}/back`, body: {} }])
 })
 
 for (const width of [360, 1280, 2560])

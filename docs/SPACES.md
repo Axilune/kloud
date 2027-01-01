@@ -37,3 +37,5 @@ A server needs a connector with the `restricted-v1` capability before a space ca
 - Volumes stay on the server when an app is deleted.
 - Lowering a limit does not stop what already runs. It applies at the next deployment.
 - People in a space cannot connect servers or devices of their own.
+
+An app can [move into or out of a space](MOVING.md) while it runs.
