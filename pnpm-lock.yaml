@@ -202,6 +202,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      ssh2:
+        specifier: ^2.0.0
+        version: 2.0.0
       ws:
         specifier: ^8.22.0
         version: 8.22.0
@@ -218,6 +221,9 @@ importers:
       '@types/smtp-server':
         specifier: ^3.5.13
         version: 3.5.13
+      '@types/ssh2':
+        specifier: ^1.15.6
+        version: 1.15.6
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
@@ -2634,6 +2640,10 @@ packages:
     resolution: {integrity: sha512-wPldCk3asibAjQ/kziWQQt1Wh3PgDFpC0XpwclzKcdT1vql6KeYxf5LIt4nlFkUeR8WuphYMKqUA56X4rjbfgQ==}
     engines: {node: '>=10.16.0'}
 
+  ssh2@2.0.0:
+    resolution: {integrity: sha512-Ha+KaFFB3eUkue711s80yOd+7dBmnQQQnkXIpoStT/Fa74IfQlhUV4HLT8Xf8wXVhjYnzGDSLSzpjlIpLlVRiQ==}
+    engines: {node: '>=16.0.0'}
+
   string-width@4.2.3:
     resolution: {integrity: sha512-wKyQRQpjJ0sIp62ErSZdGsjMJWsap5oRNihHhu6G7JVO/9jIB6UyevL+tXuOqrng8j/cxKTWyWUwvSTriiZz/g==}
     engines: {node: '>=8'}
@@ -5049,6 +5059,14 @@ snapshots:
   split2@4.2.0: {}
 
   ssh2@1.17.0:
+    dependencies:
+      asn1: 0.2.6
+      bcrypt-pbkdf: 1.0.2
+    optionalDependencies:
+      cpu-features: 0.0.10
+      nan: 2.30.0
+
+  ssh2@2.0.0:
     dependencies:
       asn1: 0.2.6
       bcrypt-pbkdf: 1.0.2

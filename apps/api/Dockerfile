@@ -37,6 +37,8 @@ COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
 # The updater takes its script and the next Compose file from this image.
 COPY scripts/kloud-update.sh ./scripts/kloud-update.sh
 COPY compose.dashboard.yaml ./compose.dashboard.yaml
+# For servers that are added over SSH.
+COPY compose.connector.yaml ./compose.connector.yaml
 ARG KLOUD_VERSION=
 ARG KLOUD_REVISION=
 ENV KLOUD_BUILD_VERSION=$KLOUD_VERSION

@@ -15,6 +15,7 @@ export function connectorSetup(
   origin: string,
   /** The release of the dashboard, so that the server starts with the same. */
   release?: string,
+  folder = '/data/kloud',
 ) {
   const reachable = (value: string) => {
     const url = new URL(value)
@@ -24,9 +25,9 @@ export function connectorSetup(
     return url.href
   }
   return [
-    'mkdir -p kloud && cd kloud',
+    `mkdir -p ${folder} && cd ${folder}`,
     `curl -fsSL ${origin}/install/compose.connector.yaml -o compose.connector.yaml`,
-    `(umask 077; printf 'API_URL=%s\\nCONNECTOR_TOKEN=%s\\n${release ? `KLOUD_VERSION=${release}\\n` : ''}' '${reachable(apiUrl)}' '${token}' > .env)`,
+    `(umask 077; printf 'API_URL=%s\\nCONNECTOR_TOKEN=%s\\n${release ? `KLOUD_VERSION=${release}\\n` : ''}DEPLOYMENTS_DIR=${folder}/deployments\\nBACKUP_DISK_ROOT=${folder}/backups\\nBACKUP_STAGING_ROOT=${folder}/database-staging\\n' '${reachable(apiUrl)}' '${token}' > .env)`,
     'docker compose -f compose.connector.yaml up -d',
   ].join('\n')
 }
@@ -150,8 +151,8 @@ export function ConnectorToken({
               onFocus={(event) => event.currentTarget.select()}
             />
             <p>
-              The server needs Linux with Docker Engine and Docker Compose
-              2.23.1 or newer. It appears here as soon as it connects.
+              Run it as root, in a shell of Linux with Docker Engine and Docker
+              Compose 2.23.1 or newer. It appears here as soon as it connects.
             </p>
           </Field>
         )}

@@ -492,6 +492,8 @@ dashboard.put('/admin/connectors/:id', async (c) => {
       demandConnector(actor, 'connectors.manage', id)
       // Taking a server out of Kloud is up to whoever runs Kloud.
       if (body.revoked) demandServer(actor, 'connectors.manage')
+      if (body.revoked)
+        await db.query('DELETE FROM server_access WHERE connector_id=$1', [id])
       return db.query(
         'UPDATE connectors SET discovery=$1,revoked=revoked OR $2 WHERE id=$3 RETURNING id',
         [body.discovery, body.revoked, id],

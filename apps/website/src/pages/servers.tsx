@@ -6,6 +6,7 @@ import {
   canBrowseConnectorResources,
   hasConnector,
   hasServer,
+  isOperator,
   type Connector,
   type Organization,
   type Project,
@@ -34,6 +35,7 @@ import { useKloudVersion } from '../kloud-version'
 import { useAction } from '../use-action'
 import { ago, appHref, useWorkspace } from '../workspace'
 import { ServerStorage } from './usage'
+import { WayIn } from './server-access'
 
 function ServerState({ server }: { server: Connector }) {
   return (
@@ -45,10 +47,17 @@ function ServerState({ server }: { server: Connector }) {
     />
   )
 }
-export function ServersPage() {
+export function ServersPage({
+  connect,
+  folder,
+}: {
+  /** Opens the window with the command right away. */
+  connect?: string
+  folder?: string
+}) {
   const { user, apps } = useWorkspace()
   const [turn, setTurn] = useState(0),
-    [adding, setAdding] = useState(false)
+    [adding, setAdding] = useState(connect === 'command')
   const { data, error } = useLive<Connector[]>('/connectors', turn)
   const manage = hasServer(user, 'connectors.manage')
   const add = manage && (
@@ -112,6 +121,8 @@ export function ServersPage() {
       </div>
       <ConnectServer
         open={adding}
+        start={connect === 'command' ? 'command' : undefined}
+        folder={folder}
         onClose={() => setAdding(false)}
         onAdded={() => setTurn((n) => n + 1)}
       />
@@ -122,16 +133,24 @@ export function ServersPage() {
 /** Gives one command to paste, and says when the server has connected. */
 function ConnectServer({
   open,
+  start,
+  folder,
   onClose,
   onAdded,
 }: {
   open: boolean
+  start?: 'command'
+  folder?: string
   onClose: () => void
   onAdded: () => void
 }) {
   const [made, setMade] = useState<{ id: string; token: string }>(),
     [failed, setFailed] = useState('')
   const { busy, error, run } = useAction(onAdded)
+  const { user } = useWorkspace()
+  // Only whoever runs Kloud can hand it the login of a server.
+  const ssh = isOperator(user)
+  const [way, setWay] = useState<'command' | undefined>(start)
   const { data: organization } = useLive<Organization>(
     open ? '/organizations/current' : null,
   )
@@ -147,6 +166,7 @@ function ConnectServer({
           made.token,
           location.origin,
           now?.release ? now.version : undefined,
+          folder,
         )
       : ''
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -158,6 +178,7 @@ function ConnectServer({
   }
   const close = () => {
     setMade(undefined)
+    setWay(undefined)
     onClose()
   }
   return (
@@ -168,7 +189,34 @@ function ConnectServer({
           It needs Linux with Docker and Docker Compose 2.23.1 or newer. No port
           has to be opened for the connection itself.
         </DialogDescription>
-        {!made ? (
+        {ssh && !way && !made ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Button
+              asChild
+              variant="choice"
+              className="flex-col items-start gap-1 p-4"
+            >
+              <Link to="/servers/add">
+                <span className="text-sm font-semibold">Log in over SSH</span>
+                <span className="font-normal text-muted-foreground">
+                  Kloud looks what the server has, and asks before every step.
+                </span>
+              </Link>
+            </Button>
+            <Button
+              variant="choice"
+              className="flex-col items-start gap-1 p-4 text-left"
+              onClick={() => setWay('command')}
+            >
+              <span className="text-sm font-semibold">
+                Run a command yourself
+              </span>
+              <span className="font-normal text-muted-foreground">
+                You paste it on the server. Kloud never sees a login.
+              </span>
+            </Button>
+          </div>
+        ) : !made ? (
           <Form onSubmit={submit}>
             <Field>
               <FieldLabel>Name</FieldLabel>
@@ -187,7 +235,7 @@ function ConnectServer({
           </Form>
         ) : (
           <div className="flex min-w-0 flex-col gap-4">
-            <p>Paste this into a terminal on the new server:</p>
+            <p>Paste this into a terminal on the new server, as root:</p>
             <pre
               tabIndex={0}
               aria-label="Command for the new server"
@@ -356,6 +404,7 @@ export function ServerPage({
               onSaved={() => setTurn((n) => n + 1)}
             />
           </Card>
+          {isOperator(user) && <WayIn server={server} />}
           <Card>
             <h2>Connection</h2>
             <ConnectorControls

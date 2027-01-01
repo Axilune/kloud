@@ -106,6 +106,9 @@ export const hasConnector = (
   capability: ServerCapability,
   connector: string,
 ) => hasServer(user, capability) || !!user.servers?.includes(connector)
+/** Whoever runs Kloud itself, and not only a space or server of it. */
+export const isOperator = (user: User) =>
+  user.admin && currentOrganization() === 'default'
 export const adminCapabilities: Record<string, ServerCapability> = {
   'git-connections': 'git.manage',
   dns: 'dns.manage',

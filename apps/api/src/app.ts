@@ -26,6 +26,7 @@ import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { HTTPException } from 'hono/http-exception'
 import { bodyLimit } from 'hono/body-limit'
 import { auth, requireUser, type Env } from './auth.js'
+import { serverSetup } from './server-setup.js'
 import { dashboard } from './dashboard.js'
 import { isAllowedOrigin } from './security.js'
 import { registerContracts } from './contracts.js'
@@ -156,6 +157,7 @@ app.route('/', kloudBackup)
 app.route('/', kloudUpdates)
 app.route('/', storage)
 app.route('/', wildcards)
+app.route('/', serverSetup)
 app.route('/', metrics)
 app.route('/', moves)
 app.route('/', serverMoves)
