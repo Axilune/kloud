@@ -6,7 +6,9 @@ import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createGunzip, createGzip } from 'node:zlib'
 import {
+  clickhouseLogs,
   databaseEngines,
+  type ClickhouseSettings,
   restoreProblem,
   type BackupOrigin,
   type DatabaseEngine,
@@ -653,6 +655,102 @@ const click = (context: Context, query: string) =>
   })
 const clickName = (name: string) =>
   `\`${name.replaceAll('\\', '\\\\').replaceAll('`', '\\`')}\``
+export const clickhouseFolder = '/etc/clickhouse-server/config.d'
+// Always all of them, so that going back never has to remove a file.
+const clickhouseFiles = {
+  'kloud.yaml': '{}\n',
+  'kloud-custom.yaml': '{}\n',
+  'kloud-custom.xml': '<clickhouse></clickhouse>\n',
+}
+export type ClickhouseFiles = Record<keyof typeof clickhouseFiles, string>
+export const emptyClickhouse: ClickhouseFiles = clickhouseFiles
+export function clickhouseConfig(settings: ClickhouseSettings) {
+  const text = [
+    'logger:',
+    ...(settings.level ? [`  level: ${settings.level}`] : []),
+    // Ten files of a gigabyte each is what it does by itself.
+    '  size: 100M',
+    '  count: 3',
+  ]
+  for (const group of ['queries', 'server'] as const) {
+    const keep = settings[group]
+    if (keep === 'default') continue
+    for (const table of clickhouseLogs[group])
+      text.push(
+        `${table}:`,
+        keep === 'off'
+          ? "  '@remove': '1'"
+          : table === 'opentelemetry_span_log'
+            ? // It comes with a definition of its own, where the days belong.
+              `  engine: 'ENGINE = MergeTree PARTITION BY toYYYYMM(finish_date) ORDER BY (finish_date, finish_time_us) TTL finish_date + INTERVAL ${Math.trunc(keep)} DAY DELETE'`
+            : `  ttl: event_date + INTERVAL ${Math.trunc(keep)} DAY DELETE`,
+      )
+  }
+  const numbers = {
+    max_server_memory_usage:
+      settings.memory_mb && settings.memory_mb * 1024 * 1024,
+    max_connections: settings.connections,
+    max_concurrent_queries: settings.concurrent,
+  }
+  for (const [name, value] of Object.entries(numbers))
+    if (value) text.push(`${name}: ${Math.trunc(value)}`)
+  const custom = settings.custom.trim()
+  const xml = custom.startsWith('<')
+  return {
+    'kloud.yaml': text.join('\n') + '\n',
+    'kloud-custom.yaml':
+      custom && !xml ? custom + '\n' : clickhouseFiles['kloud-custom.yaml'],
+    'kloud-custom.xml':
+      custom && xml ? custom + '\n' : clickhouseFiles['kloud-custom.xml'],
+  } satisfies ClickhouseFiles
+}
+/** Its own logs, also those it put aside after their settings changed. */
+async function clickhouseLogTables(context: Context) {
+  const rows = lines(
+    await click(
+      context,
+      "SELECT name,toFloat64(ifNull(total_bytes,0)) AS bytes FROM system.tables WHERE database='system' AND engine LIKE '%MergeTree' FORMAT JSONEachRow",
+    ),
+  ).map((line) => JSON.parse(line) as Item)
+  return (['queries', 'server'] as const).map((group) => ({
+    group,
+    tables: rows.flatMap(({ name, bytes }) => {
+      const [, base, old] = /^(.*?)(_\d+)?$/.exec(name)!
+      return clickhouseLogs[group].includes(base!)
+        ? [{ name, bytes, old: !!old }]
+        : []
+    }),
+  }))
+}
+export async function clickhouseLogSizes(context: Context) {
+  return Object.fromEntries(
+    (await clickhouseLogTables(context)).map(({ group, tables }) => [
+      group,
+      tables.reduce((sum, table) => sum + table.bytes, 0),
+    ]),
+  )
+}
+export async function clearClickhouseLogs(
+  context: Context,
+  group: 'queries' | 'server',
+) {
+  await click(context, 'SYSTEM FLUSH LOGS').catch(() => undefined)
+  const found = (await clickhouseLogTables(context)).find(
+    (item) => item.group === group,
+  )
+  for (const { name, old } of found?.tables ?? [])
+    await click(
+      context,
+      old
+        ? `DROP TABLE IF EXISTS system.${clickName(name)} SYNC SETTINGS max_table_size_to_drop=0`
+        : `TRUNCATE TABLE IF EXISTS system.${clickName(name)} SETTINGS max_table_size_to_drop=0`,
+    )
+}
+export const clickhouseAnswers = (context: Context) =>
+  click(context, 'SELECT 1').then(
+    () => true,
+    () => false,
+  )
 const clickFolder = '/var/lib/clickhouse/backups'
 const clickhouse: Driver = {
   env: (credentials) => [
@@ -888,3 +986,12 @@ export const drivers: Record<DatabaseEngine, Driver> = {
   valkey: keyValue('valkey'),
   keydb: keyValue('keydb'),
 }
+/** What Kloud writes into containers, which is not part of their image. */
+export const settingFiles = [
+  ...new Set(
+    Object.values(drivers).flatMap((driver) =>
+      driver.settings ? [driver.settings.path] : [],
+    ),
+  ),
+  ...Object.keys(emptyClickhouse).map((name) => `${clickhouseFolder}/${name}`),
+]

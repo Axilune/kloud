@@ -202,6 +202,253 @@ test('a pasted link that cannot be read explains how to connect it', async ({
   )
 })
 
+test('ways into a private repository show before a link is typed', async ({
+  page,
+}) => {
+  const closed = {
+    access: 'none',
+    repository: 'team/app',
+    provider_url: 'https://git.example.com',
+    message: 'Kloud cannot read this repository.',
+    help: {
+      can_connect: true,
+      token: { provider: 'git', steps: ['Create an access token.'] },
+    },
+  }
+  const { calls } = await workspace(page, {
+    answers: {
+      'POST /git-link': closed,
+      // The app exists once it has a connection.
+      'POST /projects/app/git-link': closed,
+      'POST /apps': { project: 'app', slug: 'app' },
+      'POST /projects/app/git-connections': {
+        id: 'c',
+        url: 'x',
+        public_key: 'ssh-ed25519 AAAA kloud',
+      },
+    },
+  })
+  await page.goto('/apps/new')
+  const link = page.getByLabel('Repository link')
+  const way = (name: string) => page.getByRole('button', { name, exact: true })
+  await expect(way('SSH key')).toBeVisible()
+  await expect(way('GitHub App')).toBeVisible()
+  await way('Username and password').click()
+  await expect(
+    page.getByText('Enter the repository link above first.'),
+  ).toBeVisible()
+
+  // A password in the address moves to its own field, and is never checked.
+  await link.fill('https://me:p%40ss@git.example.com/team/app.git')
+  await expect(link).toHaveValue('https://git.example.com/team/app.git')
+  await expect(page.getByLabel('Username', { exact: true })).toHaveValue('me')
+  await expect(page.getByLabel('Password or access token')).toHaveValue('p@ss')
+  await expect(page.getByText('Create an access token.')).toBeVisible()
+  await expect(way('GitHub App')).toBeHidden()
+  expect(JSON.stringify(calls)).not.toContain('p%40ss')
+  await way('Save and open the repository').click()
+  await expect
+    .poll(() => calls.find((call) => call.path.endsWith('git-connections')))
+    .toMatchObject({
+      body: {
+        provider: 'git',
+        url: 'https://me:p%40ss@git.example.com/team/app.git',
+      },
+    })
+
+  // An SSH address asks for a key by itself.
+  await link.fill('ssh://git@git.example.com:2222/team/app.git')
+  await expect(way('SSH key')).toHaveAttribute('aria-pressed', 'true')
+  await way('Create the key').click()
+  await expect(page.getByLabel('Add this key to the repository')).toHaveValue(
+    /^ssh-ed25519/,
+  )
+  expect(calls.at(-1)?.body).toMatchObject({
+    url: 'ssh://git@git.example.com:2222/team/app.git',
+  })
+})
+
+const gigabyte = 1024 ** 3
+const listed = (more: object) => ({
+  'GET /apps': {
+    can_create_project: true,
+    spaces: [],
+    projects: [
+      {
+        slug: 'shop',
+        name: 'Shop',
+        standalone: false,
+        space: null,
+        can_manage: true,
+        can_create: true,
+      },
+    ],
+    apps: [
+      {
+        type: 'service',
+        project: 'shop',
+        slug: 'web',
+        name: 'Web',
+        tag: null,
+        kind: 'Docker image',
+        state: 'running',
+        deployment: 'succeeded',
+        deployed: null,
+        addresses: [],
+        servers: ['Cloud'],
+        memory: 6 * gigabyte,
+        memory_limit: null,
+        memory_warning: null,
+        volumes: [],
+        cpu: 0,
+        trend: [5 * gigabyte, 6 * gigabyte],
+        can_deploy: true,
+        ...more,
+      },
+    ],
+  },
+})
+test('memory is green until it is over a limit that someone set', async ({
+  page,
+}) => {
+  await workspace(page, { answers: listed({}) })
+  await page.goto('/apps')
+  const number = page.getByText('6.0 GiB').first()
+  await expect(number).toHaveClass(/text-status-success/)
+  const { calls } = await workspace(page, {
+    answers: listed({ memory_warning: 5 * gigabyte }),
+  })
+  await page.reload()
+  await expect(number).toHaveClass(/text-status-danger/)
+  await page.goto('/projects/shop/applications/web')
+  await expect(page.getByText('Red above 5.0 GiB')).toBeVisible()
+  await page.getByRole('button', { name: 'Change the limit' }).click()
+  await page.getByLabel('Red above', { exact: true }).fill('8')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({
+      method: 'PUT',
+      path: '/projects/shop/services/web/memory-warning',
+      body: { bytes: 8 * gigabyte },
+    })
+})
+
+test('the last log of a container that is gone can be read', async ({
+  page,
+}) => {
+  const end = {
+    name: 'web-1',
+    server: 'Cloud',
+    started: new Date(Date.now() - 600000).toISOString(),
+    finished: new Date(Date.now() - 300000).toISOString(),
+    out_of_memory: false,
+    asked: false,
+    error: null,
+    times: 1,
+    removed: true,
+  }
+  await workspace(page, {
+    answers: {
+      'GET /projects/shop/ended': {
+        kept: { count: 20, days: 14 },
+        watching: true,
+        ends: [
+          { ...end, id: 'one', exit_code: 137, out_of_memory: true },
+          { ...end, id: 'two', exit_code: 1, times: 4 },
+          { ...end, id: 'three', exit_code: 0, asked: true },
+        ],
+      },
+      'GET /projects/shop/ended/one': { output: 'loading\nno more memory\n' },
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=logs')
+  const main = page.locator('main')
+  await expect(main).toContainText('Ran out of memory')
+  await expect(main).toContainText('Crashed with exit code 1, 4 times in a row')
+  await expect(main).toContainText('Was stopped or replaced')
+  await page.getByRole('button', { name: 'Last log' }).first().click()
+  await expect(page.getByRole('dialog')).toContainText('no more memory')
+})
+
+test('ClickHouse restarts for new settings only after a question', async ({
+  page,
+}) => {
+  const store = '/projects/shop/databases/40000000-0000-4000-8000-000000000001'
+  const settings = {
+    queries: 'default',
+    server: 'default',
+    level: null,
+    memory_mb: null,
+    connections: null,
+    concurrent: null,
+    custom: '',
+  }
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /projects/shop/databases': {
+        can_create: true,
+        can_restore: true,
+        can_destinations: true,
+        can_manage_access: true,
+        resources: [
+          {
+            id: '40000000-0000-4000-8000-000000000001',
+            slug: 'data',
+            name: 'Data',
+            connector_id: cloud,
+            engine: 'clickhouse',
+            version: '26',
+            state: 'ready',
+            created: null,
+            permissions: { read: true, manage: true },
+          },
+        ],
+      },
+      [`GET ${store}`]: {
+        id: '40000000-0000-4000-8000-000000000001',
+        name: 'Data',
+        slug: 'data',
+        engine: 'clickhouse',
+        version: '26',
+        connector_id: cloud,
+        state: 'ready',
+        jobs: [],
+        archives: [],
+        policies: [],
+        runtime: {
+          state: 'running',
+          health: 'healthy',
+          seen: null,
+          stale: false,
+        },
+        public: null,
+      },
+      [`GET ${store}/settings`]: {
+        ready: true,
+        settings,
+        logs: { queries: 1000000, server: 3 * gigabyte, measured: 'x' },
+      },
+    },
+  })
+  await page.goto(`${store}?tab=settings`)
+  await expect(page.locator('main')).toContainText('3.0 GiB now')
+  await page.getByRole('combobox', { name: 'Query logs' }).click()
+  await page.getByRole('option', { name: 'Off' }).click()
+  await page.getByRole('button', { name: 'Save and restart' }).click()
+  expect(calls.filter((call) => call.method === 'PUT')).toEqual([])
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: 'Save and restart' })
+    .click()
+  await expect
+    .poll(() => calls.find((call) => call.method === 'PUT')?.body)
+    .toEqual({ ...settings, queries: 'off' })
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.getByRole('button', { name: 'Clear', exact: true }).last().click()
+  await expect(page.getByRole('dialog')).toContainText('cannot be undone')
+})
+
 const serverMove = '/projects/shop/services/web/server-move'
 test('moving to another server says what happens before it starts', async ({
   page,

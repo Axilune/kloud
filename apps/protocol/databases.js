@@ -83,6 +83,45 @@ export const databaseEngines = {
     memory_mb: 256,
   },
 }
+/**
+ * The tables in which ClickHouse writes about itself. Most of them grow for
+ * ever. `backup_log` and `crash_log` stay small and are always kept.
+ */
+export const clickhouseLogs = {
+  queries: [
+    'query_log',
+    'query_thread_log',
+    'query_views_log',
+    'query_metric_log',
+    'processors_profile_log',
+  ],
+  server: [
+    'trace_log',
+    'text_log',
+    'metric_log',
+    'asynchronous_metric_log',
+    'part_log',
+    'error_log',
+    'background_schedule_pool_log',
+    'asynchronous_insert_log',
+    'blob_storage_log',
+    'aggregated_zookeeper_log',
+    'zookeeper_connection_log',
+    'opentelemetry_span_log',
+    'iceberg_metadata_log',
+    'delta_lake_metadata_log',
+    's3queue_log',
+  ],
+}
+export const clickhouseDefaults = {
+  queries: 'default',
+  server: 'default',
+  level: null,
+  memory_mb: null,
+  connections: null,
+  concurrent: null,
+  custom: '',
+}
 export const databaseEngineNames = Object.keys(databaseEngines)
 /** Redis and the projects that started as copies of it. */
 export const keyValueEngines = ['redis', 'valkey', 'keydb']

@@ -49,8 +49,14 @@ export const settingNames = [
   'SMTP_USER',
   'SMTP_TLS',
 ] as const
-// Sign-ins end with a restore, and files on their way are only kept for a day.
-const left = ['sessions', 'database_transfers', 'database_transfer_parts']
+// Sign-ins end with a restore, files on their way are only kept for a day, and
+// old logs of apps would only make every backup larger.
+const left = [
+  'sessions',
+  'database_transfers',
+  'database_transfer_parts',
+  'container_ends',
+]
 
 // Without letters and digits that look alike on paper.
 const alphabet = 'ABCDEFGHJKMNPQRSTVWXYZ23456789'

@@ -31,6 +31,7 @@ import { Pm2Page } from '../pm2'
 import { effectiveAddresses, ServerAddressDetails } from '../server-addresses'
 import { useAction } from '../use-action'
 import { ago, appHref, useWorkspace } from '../workspace'
+import { ServerStorage } from './usage'
 
 function ServerState({ server }: { server: Connector }) {
   return (
@@ -242,6 +243,9 @@ export function ServerPage({
     ...(browse && server.capabilities.some((item) => item.startsWith('pm2'))
       ? [{ id: 'pm2', label: 'PM2' }]
       : []),
+    ...(hasServer(user, 'inventory.manage')
+      ? [{ id: 'storage', label: 'Storage' }]
+      : []),
     ...(manage ? [{ id: 'settings', label: 'Settings' }] : []),
   ]
   const tab = activeTab(tabs, wanted)
@@ -313,6 +317,9 @@ export function ServerPage({
       )}
       {tab === 'pm2' && (
         <Pm2Page user={user} projects={projects} connector={server} />
+      )}
+      {tab === 'storage' && (
+        <ServerStorage server={server.id} editable={manage} />
       )}
       {tab === 'settings' && (
         <>

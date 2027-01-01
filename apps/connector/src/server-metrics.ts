@@ -56,7 +56,7 @@ export function serverMetrics(folder: string) {
 
 /**
  * Sizes of volumes. Docker has to walk through all files for this, so it is
- * asked only a few times a day.
+ * asked once an hour, and less often when it takes long.
  */
 export function volumeSizes(socket: string, get = dockerGet) {
   let sizes = new Map<string, number>()
@@ -64,6 +64,7 @@ export function volumeSizes(socket: string, get = dockerGet) {
   let running = false
   const read = async () => {
     running = true
+    const started = Date.now()
     try {
       const answer = await get(
         socket,
@@ -82,7 +83,13 @@ export function volumeSizes(socket: string, get = dockerGet) {
       // Tried again next time.
     } finally {
       running = false
-      next = Date.now() + 6 * 60 * 60 * 1000
+      // At most one percent of the time goes to measuring.
+      next =
+        Date.now() +
+        Math.min(
+          24 * 60 * 60 * 1000,
+          Math.max(60 * 60 * 1000, (Date.now() - started) * 100),
+        )
     }
   }
   return () => {

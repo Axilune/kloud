@@ -411,7 +411,7 @@ recovery.get(`${base}/:id`, async (c) => {
   ).rows[0]
   const jobs = (
     await pool.query(
-      "SELECT j.id,j.kind,j.state,j.created,j.started,j.finished,j.log,j.result,EXISTS(SELECT 1 FROM database_imports i WHERE i.job=j.id) AS has_import FROM database_jobs j WHERE j.resource=$1 AND j.kind NOT IN ('tables','inspect') ORDER BY sequence DESC LIMIT 50",
+      "SELECT j.id,j.kind,j.state,j.created,j.started,j.finished,j.log,j.result,EXISTS(SELECT 1 FROM database_imports i WHERE i.job=j.id) AS has_import FROM database_jobs j WHERE j.resource=$1 AND j.kind NOT IN ('tables','inspect','log-sizes') ORDER BY sequence DESC LIMIT 50",
       [id],
     )
   ).rows
@@ -1010,7 +1010,7 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
     await removeOldFiles(db)
     // An expired lease is uncertain. Never automatically execute a duplicate restore.
     await db.query(
-      "UPDATE database_jobs SET state=CASE WHEN kind IN ('logs','tables','inspect','export','test-destination') THEN 'failed' ELSE 'unknown' END,finished=now(),log='Worker lease expired; inspect the host before any recovery operation. No automatic retry.' WHERE connector_id=$1 AND state='running' AND started<now()-interval '65 minutes'",
+      "UPDATE database_jobs SET state=CASE WHEN kind IN ('logs','tables','inspect','export','test-destination','log-sizes') THEN 'failed' ELSE 'unknown' END,finished=now(),log='Worker lease expired; inspect the host before any recovery operation. No automatic retry.' WHERE connector_id=$1 AND state='running' AND started<now()-interval '65 minutes'",
       [c.get('connector')],
     )
     if (
@@ -1215,6 +1215,11 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
       ...(row.kind === 'replace' ? { all: row.config.all } : {}),
       destination: destination ? unseal(destination.encrypted_config) : null,
       reconciliation: row.kind === 'reconcile' ? row.config : null,
+      ...(row.kind === 'configure'
+        ? { settings: unseal(row.config.settings) }
+        : row.kind === 'clear-logs'
+          ? { logs: row.config.logs }
+          : {}),
     }
   })
   return c.json({ job })
@@ -1402,6 +1407,11 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
           [body.pruned, row.policy, row.resource],
         )
     }
+    if (row.kind === 'configure' && body.state === 'succeeded')
+      await db.query(
+        'UPDATE database_resources SET encrypted_settings=$2 WHERE id=$1',
+        [row.resource, row.config.settings],
+      )
     if (row.kind === 'tables' && body.state === 'succeeded')
       await db.query(
         'UPDATE database_resources SET items=$2,items_read=now() WHERE id=$1',

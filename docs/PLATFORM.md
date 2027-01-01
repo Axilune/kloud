@@ -184,3 +184,11 @@ with Docker available for image/Compose replacement, rollback, volume retention,
 and NGINX graceful reload checks under HTTP and WebSocket traffic. These use isolated
 container/network names and ephemeral published ports; they do not modify running
 production services. Existing opt-in Git build tests use `RUN_DEPLOYMENT_DOCKER=1`.
+
+## Memory limits, storage and containers that stopped
+
+**Memory.** The memory line of an app or database is green. It turns red above a limit that someone sets on its page, or close to the hard limit from its configuration. Without either it stays green. The limit only changes the color, it never stops anything.
+
+**Storage.** Kloud measures every volume about once an hour, less often when that takes long. Volumes show on the page of the app or database, and under Storage on the page of a server. Home warns when one volume uses more than 20% of its server's disk. Each server has its own percentage.
+
+**Containers that stopped.** Docker deletes a log together with its container. The connector therefore keeps the last 64 KB that each container of Kloud writes, and sends it when the container stops, with the exit code, the time and whether it ran out of memory. It shows in the Logs tab, also after a deployment removed or replaced the container. Kloud keeps the last 20 for each app, for 14 days, encrypted, and only for people who may read its live log. They are not part of Kloud's own backup. What a container wrote while the connector itself was off is only kept if the container still exists when it is back.

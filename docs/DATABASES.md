@@ -58,3 +58,13 @@ Kloud never deletes a database or its volume, also not with its app. Remove them
 
 `RUN_POSTGRES_DOCKER=1 pnpm --filter @kloud/connector exec tsx --test src/database-jobs.live.test.ts`
 creates throwaway databases in Docker and removes them afterwards.
+
+## ClickHouse settings
+
+A ClickHouse has a Settings tab for people who manage it:
+
+- **Query logs** and **server logs** are tables in which ClickHouse writes about itself. Each group stays as ClickHouse does it, is kept for a number of days, or is turned off. Turning a group off keeps what is already there. "Clear" deletes it, and never touches your own tables.
+- **Limits** for memory, connections and queries at the same time.
+- **Your own configuration** as YAML or XML, used like a file in `config.d`.
+
+ClickHouse restarts for new settings, and the screen says so first. When it does not start with them, Kloud puts the old settings back, restarts it again and shows the reason. Settings are stored encrypted, because your own configuration can hold passwords.

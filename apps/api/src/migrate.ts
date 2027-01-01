@@ -1,3 +1,6 @@
+import { migrateClickhouseSettings } from './clickhouse-settings.js'
+import { migrateContainerEnds } from './container-ends.js'
+import { migrateUsageLimits } from './usage-limits.js'
 import { migrateAppearance } from './appearance.js'
 import { migrateTags } from './tags.js'
 import { migrateCertificates } from './certificates.js'
@@ -358,9 +361,12 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateMoves(db)
   await migrateServerMoves(db)
   await migrateOpenBackups(db)
+  await migrateContainerEnds(db)
+  await migrateUsageLimits(db)
+  await migrateClickhouseSettings(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 52
+export const latestMigration = 55
 export async function migrate() {
   await transaction(migrateDatabase)
 }

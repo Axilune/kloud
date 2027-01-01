@@ -1,6 +1,13 @@
 import { SearchSelect } from '../components/ui/search-select'
-import { useEffect, useState } from 'react'
-import { ExternalLink, GitBranch, KeyRound, Lock } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ExternalLink,
+  FileKey,
+  GitBranch,
+  Globe,
+  KeyRound,
+  Lock,
+} from 'lucide-react'
 import type { DeploymentConfig } from '@kloud/protocol'
 import {
   dockerfileFrameworks,
@@ -14,9 +21,8 @@ import { api } from '../api'
 import { ErrorMessage } from '../components'
 import { CopyButton } from '../components/copy-button'
 import { StateIcon } from '../components/state-mark'
-import { Button, Input } from '../components/ui/controls'
+import { Button, Input, Textarea } from '../components/ui/controls'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
-import { GitAddressConnect } from '../git-address-connect'
 import { GithubAppConnect } from '../github-app-connect'
 import {
   applyOption,
@@ -158,195 +164,514 @@ export function LinkStatus({
   )
 }
 
-/** Ways to open a repository that Kloud cannot read yet. */
-export function ConnectRepository({
+type Way = 'auto' | 'password' | 'ssh' | 'app'
+const ways: { id: Way; label: string; icon: typeof Lock }[] = [
+  { id: 'auto', label: 'Public or already connected', icon: Globe },
+  { id: 'password', label: 'Username and password', icon: KeyRound },
+  { id: 'ssh', label: 'SSH key', icon: FileKey },
+  { id: 'app', label: 'GitHub App', icon: GitBranch },
+]
+/** The server and repository of a link, as far as it is typed. */
+export function readLink(link: string) {
+  const text = link.trim()
+  const ssh =
+    /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(text) ??
+    /^[^/@:\s]+@([^/:\s]+):(.+)$/.exec(text)
+  const web = /^(?:https:\/\/)?([^/@\s]+\.[^/@\s]+)\/([^?#\s]+)$/i.exec(text)
+  const [, host, path] = ssh ?? web ?? []
+  const repository = path?.replace(/\/+$/, '').replace(/\.git$/, '')
+  if (!host || !repository?.includes('/')) return undefined
+  return { ssh: !!ssh, host: host.toLowerCase(), repository }
+}
+/** Takes the name and password out of an address like https://me:token@host. */
+export function splitAddress(value: string) {
+  const match = /^\s*https:\/\/([^/@\s]*)@(\S*)$/i.exec(value)
+  if (!match) return { link: value }
+  const [name = '', ...rest] = match[1]!.split(':')
+  const plain = (text: string) => {
+    try {
+      return decodeURIComponent(text)
+    } catch {
+      return text
+    }
+  }
+  // A token can also be the only thing in front of the address.
+  const secret = rest.length ? rest.join(':') : name
+  return {
+    link: `https://${match[2]}`,
+    username: rest.length ? plain(name) : '',
+    secret: plain(secret),
+  }
+}
+
+/** The link of a repository, and how Kloud gets into it. */
+export function RepositoryLink({
   link,
-  answer,
+  onLink,
+  check,
   prepare,
-  onConnected,
+  autoFocus,
 }: {
   link: string
-  answer: Closed | { repository: string; provider_url: string }
+  onLink: (link: string) => void
+  check: ReturnType<typeof useLinkCheck>
   /** Connections belong to an app, so the app is created first. */
   prepare: () => Promise<Place>
-  onConnected: () => void
+  autoFocus?: boolean
 }) {
-  const [way, setWay] = useState<'app' | 'token' | 'ssh'>(),
-    [place, setPlace] = useState<Place>()
-  const { busy, error, run } = useAction()
-  const host = new URL(answer.provider_url).hostname
-  const github = host === 'github.com'
-  const help = 'help' in answer ? answer.help : undefined
-  const token = help?.token
-  const choose = (next: 'app' | 'token' | 'ssh') =>
-    void run(next, async () => {
-      setPlace(await prepare())
-      setWay(next)
-    })
-  const base = place && `/projects/${place.project}/git-connections`
-  async function saveToken(container: HTMLElement) {
-    const read = (name: string) =>
-      (
-        container.querySelector(`[name="${name}"]`) as HTMLInputElement | null
-      )?.value.trim() ?? ''
-    const provider = token?.provider ?? (github ? 'github' : 'git')
-    const secret = read('git-token'),
-      username = read('git-username')
-    await run('save', async () => {
-      if (!secret) throw new Error('Paste the token first.')
-      await api(base!, 'POST', {
-        name: `${answer.repository.split('/')[0]} on ${host}`.slice(0, 100),
-        provider,
-        service: place!.slug,
-        scope: 'personal',
-        ...(provider === 'git'
-          ? {
-              url: `https://${encodeURIComponent(username || 'oauth2')}:${encodeURIComponent(secret)}@${host}/${answer.repository}.git`,
-            }
-          : { token: secret }),
-        ...(provider === 'forgejo'
-          ? { origin: answer.provider_url, username }
-          : {}),
-      })
-      onConnected()
-    })
+  const [chosen, setChosen] = useState<Way>(),
+    [username, setUsername] = useState(''),
+    [secret, setSecret] = useState('')
+  const { answer } = check
+  const found = answer && answer.access !== 'none' ? answer : undefined
+  const closed = answer?.access === 'none' ? answer : undefined
+  const target = readLink(link)
+  // An SSH address that is not open yet can only need a key.
+  const way = chosen ?? (closed && target?.ssh ? 'ssh' : 'auto')
+  const connected = () => {
+    setChosen(undefined)
+    setSecret('')
+    check.again()
   }
   return (
-    <section
-      aria-label="Connect the repository"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-background p-4"
-    >
-      {'message' in answer && (
-        <div>
+    <>
+      <Field>
+        <FieldLabel>Repository link</FieldLabel>
+        <Input
+          required
+          autoFocus={autoFocus}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={
+            way === 'ssh'
+              ? 'git@github.com:you/your-app.git'
+              : 'https://github.com/you/your-app'
+          }
+          value={link}
+          onChange={(event) => {
+            const parts = splitAddress(event.target.value)
+            if (parts.secret) {
+              // The password must not stay readable in the link.
+              setChosen('password')
+              setUsername(parts.username)
+              setSecret(parts.secret)
+            }
+            // A password does not open an SSH address.
+            else if (way === 'password' && readLink(parts.link)?.ssh)
+              setChosen('ssh')
+            onLink(parts.link)
+          }}
+        />
+      </Field>
+      <div
+        role="group"
+        aria-label="How Kloud opens it"
+        className="flex flex-col gap-2"
+      >
+        <span className="text-sm font-medium" aria-hidden="true">
+          How Kloud opens it
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {ways
+            .filter(
+              ({ id }) =>
+                id !== 'app' || !target || target.host === 'github.com',
+            )
+            .map(({ id, label, icon: Icon }) => (
+              <Button
+                key={id}
+                type="button"
+                variant="outline"
+                aria-pressed={way === id}
+                className="aria-pressed:border-primary aria-pressed:bg-accent"
+                onClick={() => setChosen(id)}
+              >
+                <Icon aria-hidden="true" />
+                {label}
+              </Button>
+            ))}
+        </div>
+      </div>
+      {check.checking && (
+        <p role="status" className="text-[13px] text-muted-foreground">
+          Checking the link…
+        </p>
+      )}
+      <ErrorMessage message={check.error} />
+      {found && way === 'auto' && (
+        <LinkStatus
+          answer={found}
+          onConnect={
+            found.access === 'public'
+              ? () =>
+                  setChosen(target?.host === 'github.com' ? 'app' : 'password')
+              : undefined
+          }
+        />
+      )}
+      {closed && way === 'auto' && (
+        <div className="rounded-lg border border-border bg-background p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Lock className="size-4" aria-hidden="true" />
             Kloud cannot open this repository
           </h3>
           <p className="mt-1 text-[13px] text-muted-foreground">
-            {answer.message}
+            {closed.message}{' '}
+            {closed.help.can_connect
+              ? 'If it is private, choose another way above.'
+              : ''}
           </p>
         </div>
       )}
-      {help && !help.can_connect ? (
-        <p className="text-[13px] text-muted-foreground">
-          You cannot add a connection here. Ask the person who runs this Kloud
-          for access to this repository.
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-2">
+      {way !== 'auto' && (
+        <section
+          aria-label={ways.find(({ id }) => id === way)!.label}
+          className="flex flex-col gap-3 rounded-lg border border-border bg-background p-4"
+        >
+          {closed && !closed.help.can_connect ? (
+            <p className="text-[13px] text-muted-foreground">
+              You cannot add a connection here. Ask the person who runs this
+              Kloud for access to this repository.
+            </p>
+          ) : way === 'password' ? (
+            <PasswordAccess
+              target={target}
+              help={closed?.help}
+              origin={answer?.provider_url}
+              username={username}
+              secret={secret}
+              onUsername={setUsername}
+              onSecret={setSecret}
+              prepare={prepare}
+              onConnected={connected}
+            />
+          ) : way === 'ssh' ? (
+            <KeyAccess
+              key={target && `${target.host}/${target.repository}`}
+              link={link.trim()}
+              target={target}
+              prepare={prepare}
+              onConnected={connected}
+            />
+          ) : (
+            <AppAccess
+              ready={!!target}
+              prepare={prepare}
+              onConnected={connected}
+            />
+          )}
+        </section>
+      )}
+    </>
+  )
+}
+type Target = ReturnType<typeof readLink>
+const Muted = ({ children }: { children: ReactNode }) => (
+  <p className="text-[13px] text-muted-foreground">{children}</p>
+)
+
+function PasswordAccess({
+  target,
+  help,
+  origin,
+  username,
+  secret,
+  onUsername,
+  onSecret,
+  prepare,
+  onConnected,
+}: {
+  target: Target
+  help?: Closed['help']
+  origin?: string
+  username: string
+  secret: string
+  onUsername: (value: string) => void
+  onSecret: (value: string) => void
+  prepare: () => Promise<Place>
+  onConnected: () => void
+}) {
+  const { busy, error, run } = useAction()
+  const github = target?.host === 'github.com'
+  const token = help?.token
+  const provider = token?.provider ?? (github ? 'github' : 'git')
+  const url =
+    token?.url ??
+    (github
+      ? 'https://github.com/settings/personal-access-tokens/new'
+      : undefined)
+  const save = () =>
+    run('save', async () => {
+      if (!target) throw new Error('Enter the repository link first.')
+      if (!secret.trim()) throw new Error('Enter the password or token first.')
+      const place = await prepare()
+      await api(`/projects/${place.project}/git-connections`, 'POST', {
+        name: `${target.repository.split('/')[0]} on ${target.host}`.slice(
+          0,
+          100,
+        ),
+        provider,
+        service: place.slug,
+        scope: 'personal',
+        ...(provider === 'git'
+          ? {
+              url: `https://${encodeURIComponent(username.trim() || 'oauth2')}:${encodeURIComponent(secret.trim())}@${origin ? new URL(origin).host : target.host}/${target.repository}.git`,
+            }
+          : { token: secret.trim() }),
+        ...(provider === 'forgejo'
+          ? { origin, username: username.trim() }
+          : {}),
+      })
+      onConnected()
+    })
+  return (
+    <>
+      <Muted>
+        {github
+          ? 'GitHub does not accept your account password here. Use a personal access token instead.'
+          : 'Most Git servers want an access token instead of your real password.'}
+      </Muted>
+      {token && (
+        <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-[13px] text-muted-foreground">
+          {token.steps.map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
+      )}
+      {url && (
+        <Button asChild className="self-start">
+          <a href={url} target="_blank" rel="noreferrer">
+            <ExternalLink aria-hidden="true" />
+            Create a token on {target!.host}
+          </a>
+        </Button>
+      )}
+      {token?.note && <Muted>{token.note}</Muted>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field>
+          <FieldLabel>Username</FieldLabel>
+          <Input
+            autoComplete="off"
+            value={username}
+            onChange={(event) => onUsername(event.target.value)}
+          />
           {github && (
-            <Button
-              type="button"
-              aria-pressed={way === 'app'}
-              disabled={!!busy}
-              onClick={() => choose('app')}
-            >
-              <GitBranch aria-hidden="true" />
-              Set up a GitHub App
-            </Button>
+            <FieldDescription>GitHub does not need it.</FieldDescription>
           )}
-          <Button
-            type="button"
-            aria-pressed={way === 'token'}
-            disabled={!!busy}
-            onClick={() => choose('token')}
+        </Field>
+        <Field>
+          <FieldLabel>Password or access token</FieldLabel>
+          <Input
+            type="password"
+            autoComplete="new-password"
+            value={secret}
+            onChange={(event) => onSecret(event.target.value)}
+          />
+          <FieldDescription>
+            Stored encrypted and never shown again.
+          </FieldDescription>
+        </Field>
+      </div>
+      {help?.approval && <Muted>{help.approval}</Muted>}
+      <ErrorMessage message={error} />
+      <Button
+        type="button"
+        className="self-start"
+        disabled={!!busy || !target}
+        onClick={() => void save()}
+      >
+        {busy ? 'Checking…' : 'Save and open the repository'}
+      </Button>
+      {!target && <Muted>Enter the repository link above first.</Muted>}
+    </>
+  )
+}
+
+function KeyAccess({
+  link,
+  target,
+  prepare,
+  onConnected,
+}: {
+  link: string
+  target: Target
+  prepare: () => Promise<Place>
+  onConnected: () => void
+}) {
+  const [own, setOwn] = useState(false),
+    [key, setKey] = useState(''),
+    [made, setMade] = useState('')
+  const { busy, error, setError, run } = useAction()
+  const address =
+    target &&
+    (target.ssh ? link : `git@${target.host}:${target.repository}.git`)
+  const save = () =>
+    run('save', async () => {
+      if (!target || !address)
+        throw new Error('Enter the repository link first.')
+      if (own && !key.trim()) throw new Error('Paste your private key first.')
+      const place = await prepare()
+      const result = await api<{ public_key?: string }>(
+        `/projects/${place.project}/git-connections`,
+        'POST',
+        {
+          provider: 'git',
+          name: target.repository.slice(0, 100),
+          url: address,
+          service: place.slug,
+          scope: 'personal',
+          ...(own ? { private_key: key } : {}),
+        },
+      )
+      setKey('')
+      if (result.public_key && !own) setMade(result.public_key)
+      else onConnected()
+    })
+  if (made)
+    return (
+      <>
+        <Field>
+          <FieldLabel>Add this key to the repository</FieldLabel>
+          <Textarea
+            readOnly
+            rows={3}
+            className="min-h-20 font-mono text-xs"
+            value={made}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <FieldDescription>
+            {target?.host === 'github.com'
+              ? 'On GitHub it goes under Settings, Deploy keys. It opens only this repository.'
+              : 'It goes under the deploy keys of the repository.'}{' '}
+            Read access is enough.
+          </FieldDescription>
+        </Field>
+        <ErrorMessage message={error} />
+        <div className="flex flex-wrap gap-2">
+          <CopyButton
+            variant="secondary"
+            text={made}
+            label="Copy the key"
+            onError={setError}
           >
-            <KeyRound aria-hidden="true" />
-            Use an access token
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-pressed={way === 'ssh'}
-            disabled={!!busy}
-            onClick={() => choose('ssh')}
-          >
-            Use an SSH key
-          </Button>
-        </div>
-      )}
-      {help?.approval && (
-        <p className="text-[13px] text-muted-foreground">{help.approval}</p>
-      )}
-      {place && way === 'app' && (
-        <GithubAppConnect
-          project={place.project}
-          service={place.slug}
-          onConnected={async () => onConnected()}
-        />
-      )}
-      {place && way === 'token' && (
-        <div className="flex flex-col gap-3">
-          {token && (
-            <ol className="m-0 flex list-decimal flex-col gap-1 pl-5 text-[13px] text-muted-foreground">
-              {token.steps.map((step) => (
-                <li key={step}>{step}</li>
-              ))}
-            </ol>
-          )}
-          {(token?.url || github) && (
-            <Button asChild className="self-start">
+            Copy the key
+          </CopyButton>
+          {target?.host === 'github.com' && (
+            <Button asChild>
               <a
-                href={
-                  token?.url ??
-                  'https://github.com/settings/personal-access-tokens/new'
-                }
+                href={`https://github.com/${target.repository}/settings/keys/new`}
                 target="_blank"
                 rel="noreferrer"
               >
                 <ExternalLink aria-hidden="true" />
-                Create a token on {host}
+                Open the deploy keys
               </a>
             </Button>
           )}
-          {token?.note && (
-            <p className="text-[13px] text-muted-foreground">{token.note}</p>
-          )}
-          {(token?.provider ?? (github ? 'github' : 'git')) !== 'github' && (
-            <Field>
-              <FieldLabel>Your username on {host}</FieldLabel>
-              <Input name="git-username" autoComplete="off" />
-            </Field>
-          )}
-          <Field>
-            <FieldLabel>Access token</FieldLabel>
-            <Input
-              name="git-token"
-              type="password"
-              autoComplete="new-password"
-            />
-            <FieldDescription>
-              Stored encrypted and never shown again.
-            </FieldDescription>
-          </Field>
-          <Button
-            type="button"
-            className="self-start"
-            disabled={!!busy}
-            onClick={(event) =>
-              void saveToken(event.currentTarget.parentElement!)
-            }
-          >
-            {busy === 'save' ? 'Checking…' : 'Save and check again'}
+          <Button type="button" variant="primary" onClick={onConnected}>
+            I added the key
           </Button>
         </div>
-      )}
-      {base && place && way === 'ssh' && (
-        <>
-          <p className="text-[13px] text-muted-foreground">
-            Enter the SSH address of {link}. Pushes do not deploy on their own
-            with a key.
-          </p>
-          <GitAddressConnect
-            path={base}
-            service={place.slug}
-            allowShared={false}
-            onConnected={async () => onConnected()}
+      </>
+    )
+  return (
+    <>
+      <Muted>
+        {address ? (
+          <>
+            Kloud uses <code className="break-all">{address}</code>. If the
+            server needs another address, paste it as the link.
+          </>
+        ) : (
+          'Works with GitHub, GitLab and every other Git server.'
+        )}{' '}
+        Pushes do not deploy on their own with a key.
+      </Muted>
+      <div className="flex flex-wrap gap-2">
+        {[false, true].map((value) => (
+          <Button
+            key={String(value)}
+            type="button"
+            variant="outline"
+            aria-pressed={own === value}
+            className="aria-pressed:border-primary aria-pressed:bg-accent"
+            onClick={() => setOwn(value)}
+          >
+            {value ? 'Use my own key' : 'Create a new key'}
+          </Button>
+        ))}
+      </div>
+      {own && (
+        <Field>
+          <FieldLabel>Private key</FieldLabel>
+          <Textarea
+            rows={5}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+            className="font-mono text-xs"
+            value={key}
+            onChange={(event) => setKey(event.target.value)}
           />
-        </>
+          <FieldDescription>
+            Without a passphrase. Stored encrypted and never shown again.
+          </FieldDescription>
+        </Field>
       )}
       <ErrorMessage message={error} />
-    </section>
+      <Button
+        type="button"
+        className="self-start"
+        disabled={!!busy || !target}
+        onClick={() => void save()}
+      >
+        {busy
+          ? 'Saving…'
+          : own
+            ? 'Save and open the repository'
+            : 'Create the key'}
+      </Button>
+      {!target && <Muted>Enter the repository link above first.</Muted>}
+    </>
+  )
+}
+
+function AppAccess({
+  ready,
+  prepare,
+  onConnected,
+}: {
+  ready: boolean
+  prepare: () => Promise<Place>
+  onConnected: () => void
+}) {
+  const [place, setPlace] = useState<Place>()
+  const { busy, error, run } = useAction()
+  if (place)
+    return (
+      <GithubAppConnect
+        project={place.project}
+        service={place.slug}
+        onConnected={async () => onConnected()}
+      />
+    )
+  return (
+    <>
+      <Muted>
+        The best way for GitHub: every push deploys on its own, and you choose
+        which repositories Kloud can see.
+      </Muted>
+      <ErrorMessage message={error} />
+      <Button
+        type="button"
+        className="self-start"
+        disabled={!!busy || !ready}
+        onClick={() => void run('app', async () => setPlace(await prepare()))}
+      >
+        Set up a GitHub App
+      </Button>
+      {!ready && <Muted>Enter the repository link above first.</Muted>}
+    </>
   )
 }
 

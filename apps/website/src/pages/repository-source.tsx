@@ -1,14 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { DeploymentConfig } from '@kloud/protocol'
-import { ErrorMessage } from '../components'
-import { Button, Input } from '../components/ui/controls'
-import { Field, FieldLabel } from '../components/ui/field'
+import { Button } from '../components/ui/controls'
 import { RowList, Row } from '../page'
 import { RepositoryDeploymentOptions } from '../repository-deployment-options'
 import { RepositoryOnboarding } from '../repository-onboarding'
 import {
-  ConnectRepository,
-  LinkStatus,
+  RepositoryLink,
   sourceOf,
   useLinkCheck,
   type Place,
@@ -27,8 +24,7 @@ export function RepositorySource({
   onChange: (value: DeploymentConfig) => void
 }) {
   const [editing, setEditing] = useState(!value.repository),
-    [link, setLink] = useState(''),
-    [connecting, setConnecting] = useState(false)
+    [link, setLink] = useState('')
   const check = useLinkCheck(editing ? link : '', { made: place })
   const answer = check.answer
   const found = answer && answer.access !== 'none' ? answer : undefined
@@ -60,50 +56,12 @@ export function RepositorySource({
       )}
       {editing && (
         <>
-          <Field>
-            <FieldLabel>Link of the repository</FieldLabel>
-            <Input
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="https://github.com/you/your-app"
-              value={link}
-              onChange={(event) => setLink(event.target.value)}
-            />
-          </Field>
-          {check.checking && (
-            <p role="status" className="text-[13px] text-muted-foreground">
-              Checking the link…
-            </p>
-          )}
-          <ErrorMessage message={check.error} />
-          {found && (
-            <LinkStatus
-              answer={found}
-              onConnect={
-                found.access === 'public'
-                  ? () => setConnecting(true)
-                  : undefined
-              }
-            />
-          )}
-          {answer && (answer.access === 'none' || connecting) && (
-            <ConnectRepository
-              link={link.trim()}
-              answer={
-                answer.access === 'none'
-                  ? answer
-                  : {
-                      repository: answer.repository,
-                      provider_url: answer.provider_url,
-                    }
-              }
-              prepare={async () => place}
-              onConnected={() => {
-                setConnecting(false)
-                check.again()
-              }}
-            />
-          )}
+          <RepositoryLink
+            link={link}
+            onLink={setLink}
+            check={check}
+            prepare={async () => place}
+          />
           {found && !!found.inspection.options?.length && (
             <RepositoryDeploymentOptions
               value={value}

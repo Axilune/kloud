@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { Ellipsis, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { ErrorMessage } from '../components'
-import { Sparkline } from '../components/sparkline'
+import { MemoryTrend } from '../components/sparkline'
 import { StateMark } from '../components/state-mark'
 import { TableCard } from '../components/ui/card'
 import { Button, Input } from '../components/ui/controls'
@@ -176,7 +176,7 @@ export function AppTable({
             <TableHead className="desk:w-[14%]">State</TableHead>
             <TableHead className="max-desk:hidden">Address</TableHead>
             <TableHead className="w-[15%] max-desk:hidden">Server</TableHead>
-            <TableHead className="w-[160px] max-desk:hidden">
+            <TableHead className="w-[190px] max-desk:hidden">
               Memory, last hour
             </TableHead>
             <TableHead className="w-14">
@@ -206,9 +206,7 @@ export function AppTable({
                 {app.servers.join(', ')}
               </TableCell>
               <TableCell className="max-desk:hidden">
-                {app.type === 'service' && app.state !== 'new' && (
-                  <Sparkline values={app.trend} limit={app.memory_limit} />
-                )}
+                {app.state !== 'new' && <MemoryTrend app={app} />}
               </TableCell>
               <TableCell className="text-right">
                 <AppMenu app={app} action={action} />

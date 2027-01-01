@@ -39,6 +39,8 @@ const app = (slug: string, name: string, more: object = {}) => ({
   servers: ['Cloud'],
   memory: 10_000_000,
   memory_limit: null,
+  memory_warning: null,
+  volumes: [],
   cpu: 0,
   trend: [],
   can_deploy: true,
@@ -231,6 +233,11 @@ export async function workspace(
       port: 5432,
       network: 'kloud-db-shop',
       public: null,
+    },
+    'GET /projects/shop/ended': {
+      kept: { count: 20, days: 14 },
+      watching: true,
+      ends: [],
     },
     ...answers,
   }

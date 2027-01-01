@@ -28,9 +28,20 @@ export interface AppRow {
   servers: string[]
   memory: number | null
   memory_limit: number | null
+  /** Set by a person. Only changes the color. */
+  memory_warning: number | null
+  volumes: Volume[]
   cpu: number | null
   trend: number[]
   can_deploy: boolean
+}
+export interface Volume {
+  name: string
+  size: number
+  /** Percent of the storage of its server. */
+  share: number | null
+  limit: number
+  over: boolean
 }
 export interface ProjectRow {
   slug: string
@@ -60,7 +71,15 @@ export interface AttentionItem {
       app?: { project: string; slug: string; type: 'service' | 'database' }
       server?: string
       kloud?: true
-      view?: 'log' | 'domains' | 'source' | 'backups' | 'update' | 'connect'
+      view?:
+        | 'log'
+        | 'output'
+        | 'storage'
+        | 'domains'
+        | 'source'
+        | 'backups'
+        | 'update'
+        | 'connect'
     }
   }[]
 }

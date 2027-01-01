@@ -8,6 +8,7 @@ import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
 import { failureReason } from './deploy-steps.js'
 import { demandServer, hasServer } from './permissions.js'
+import { volumesOn } from './usage-limits.js'
 
 /**
  * `request` can be sent as it is, plus a fresh `request_key` when `keyed`.
@@ -21,7 +22,15 @@ export interface Fix {
     server?: string
     /** The backups of Kloud itself. */
     kloud?: true
-    view?: 'log' | 'domains' | 'source' | 'backups' | 'update' | 'connect'
+    view?:
+      | 'log'
+      | 'output'
+      | 'storage'
+      | 'domains'
+      | 'source'
+      | 'backups'
+      | 'update'
+      | 'connect'
   }
 }
 export interface Attention {
@@ -34,13 +43,17 @@ export interface Attention {
   fixes: Fix[]
 }
 
+const size = (bytes: number) =>
+  bytes >= 1024 ** 3
+    ? `${(bytes / 1024 ** 3).toFixed(1)} GiB`
+    : `${Math.round(bytes / 1024 ** 2)} MiB`
 async function listAttention(user: User): Promise<Attention[]> {
   const { apps } = await listApps(user)
   const slugs = [...new Set(apps.map((app) => app.project))]
   const rows = async (sql: string, values: unknown[]) =>
     (await pool.query(sql, values)).rows
   const manage = hasServer(user, 'connectors.manage')
-  const [runs, containers, domains, hooks, paused, databases, servers] =
+  const [runs, containers, domains, hooks, paused, databases, servers, ends] =
     await Promise.all([
       rows(
         `SELECT DISTINCT ON (v.project,v.service) v.project,v.service,r.id,r.revision,r.commit,r.log,r.status,r.finished,
@@ -90,6 +103,11 @@ async function listAttention(user: User): Promise<Attention[]> {
             [],
           )
         : [],
+      rows(
+        `SELECT DISTINCT ON (project,service) project,service,name,exit_code,out_of_memory,asked,finished FROM container_ends
+         WHERE project=ANY($1) AND service IS NOT NULL ORDER BY project,service,finished DESC`,
+        [slugs],
+      ),
     ])
   const list: Attention[] = []
   for (const app of apps) {
@@ -116,6 +134,15 @@ async function listAttention(user: User): Promise<Attention[]> {
         since,
         fixes,
       })
+    for (const volume of app.volumes)
+      if (volume.over)
+        add(
+          `volume-${volume.name}`,
+          'warning',
+          `${app.name} uses a lot of storage`,
+          `Its volume holds ${size(volume.size)}, which is ${Math.round(volume.share!)}% of ${app.servers.join(' and ')}. The limit is ${volume.limit}%.`,
+          [open('Look at it')],
+        )
     if (app.type === 'database') {
       const row = databases.find((item) => item.id === app.id)
       if (!row) continue
@@ -195,6 +222,12 @@ async function listAttention(user: User): Promise<Attention[]> {
             },
           ]
         : []
+    const end = mine(ends)[0]
+    const why = end?.out_of_memory
+      ? 'It ran out of memory.'
+      : end?.exit_code
+        ? `The last time it ended with exit code ${end.exit_code}.`
+        : ''
     if (!busy && app.state === 'failed') {
       const broken = parts.find(
         (item) =>
@@ -208,10 +241,10 @@ async function listAttention(user: User): Promise<Attention[]> {
           `${app.name} keeps failing`,
           broken.health === 'unhealthy'
             ? `${broken.name} is running, but its health check fails.`
-            : `${broken.name} stops again right after it starts.`,
+            : `${broken.name} stops again right after it starts. ${why}`.trim(),
           [
             ...operate('restart', 'Restart', broken),
-            open('See the log', 'log'),
+            open('See the log', 'output'),
           ],
         )
     }
@@ -229,7 +262,28 @@ async function listAttention(user: User): Promise<Attention[]> {
         `Visitors of ${addresses[0]!.hostname} see an error.`,
         start.length ? start : [open('Open the app')],
       )
-    }
+    } else if (
+      !busy &&
+      app.state === 'stopped' &&
+      // Only when it was seen: a server that restarts also stops everything.
+      end?.asked === false &&
+      (end.out_of_memory || end.exit_code)
+    )
+      add(
+        'stopped',
+        'problem',
+        `${app.name} crashed and is not running`,
+        why,
+        [
+          ...operate(
+            'start',
+            'Start',
+            parts.find((item) => item.state !== 'running')!,
+          ),
+          open('See its last log', 'output'),
+        ],
+        end.finished,
+      )
     if (!busy && app.state === 'running') {
       const failing = addresses.find((item) => item.error)
       const insecure = addresses.find((item) => item.insecure)
@@ -314,6 +368,25 @@ async function listAttention(user: User): Promise<Attention[]> {
         ],
       })
   }
+  // Storage of apps is mentioned with the app. This is what is left.
+  if (hasServer(user, 'inventory.manage'))
+    for (const server of servers)
+      for (const volume of (await volumesOn(pool, server.id)).volumes)
+        if (volume.over && !volume.used_by.some((item) => item.app))
+          list.push({
+            id: `volume:${server.id}:${volume.name}`,
+            level: 'warning',
+            title: `A volume uses a lot of storage on ${server.name}`,
+            detail: `${volume.name} holds ${size(volume.size)}, which is ${Math.round(volume.share!)}% of the server. ${volume.used_by.length ? `It belongs to ${volume.used_by[0]!.name}.` : 'No container uses it.'}`,
+            app: null,
+            since: null,
+            fixes: [
+              {
+                label: 'Look at it',
+                open: { server: server.id, view: 'storage' },
+              },
+            ],
+          })
   for (const server of servers) {
     const fix = (label: string, view: 'connect' | 'update') => [
       { label, open: { server: server.id, view } },

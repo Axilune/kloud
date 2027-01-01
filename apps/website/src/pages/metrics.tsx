@@ -214,7 +214,7 @@ export function MetricsPage() {
       {!!apps.length && (
         <Section
           title="What uses the most"
-          description="Right now. Disk is measured a few times a day and counts the volumes of an app."
+          description="Right now. Disk is measured once an hour and counts the volumes of an app."
           action={
             <ToggleGroup
               type="single"

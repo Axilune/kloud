@@ -6,7 +6,9 @@
 import { spawn } from 'node:child_process'
 import { createHash, type Hash } from 'node:crypto'
 import { once } from 'node:events'
-import { hostname } from 'node:os'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import {
@@ -18,6 +20,7 @@ import {
 } from '@kloud/protocol/ship'
 import { shipCertificate } from './certificates.js'
 import type { ConnectorConfig } from './config.js'
+import { settingFiles } from './database-engines.js'
 import { commandEnvironment, dockerHost } from './deployment-process.js'
 import { guard, guestHost, guestNetwork } from './guest.js'
 import { roundsDone } from './handover.js'
@@ -86,10 +89,50 @@ export async function shipApp(config: ConnectorConfig, raw: unknown) {
 }
 type Tools = ReturnType<typeof dockerTools>
 
+async function readSettings({ run }: Tools, container: string) {
+  const folder = await mkdtemp(join(tmpdir(), 'kloud-settings-'))
+  const files: { path: string; content: string }[] = []
+  try {
+    for (const path of settingFiles) {
+      const copy = join(folder, 'file')
+      try {
+        await run(['cp', `${container}:${path}`, copy])
+      } catch (error) {
+        // Each type of database has only some of these.
+        if (/could not find the file|no such file/i.test(String(error)))
+          continue
+        throw error
+      }
+      files.push({ path, content: await readFile(copy, 'utf8') })
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+  return files
+}
+async function writeSettings(
+  { run }: Tools,
+  container: string,
+  files: { path: string; content: string }[],
+) {
+  const folder = await mkdtemp(join(tmpdir(), 'kloud-settings-'))
+  try {
+    for (const { path, content } of files) {
+      if (!settingFiles.includes(path)) continue
+      const copy = join(folder, 'file')
+      await writeFile(copy, content, { mode: 0o644 })
+      await run(['cp', copy, `${container}:${path}`])
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 async function inspect(
-  { call, find }: Tools,
+  tools: Tools,
   ship: Extract<Ship, { action: 'ship-inspect' }>,
 ): Promise<Shipment> {
+  const { call, find } = tools
   const labels = ship.database
     ? { 'kloud.database': ship.database }
     : {
@@ -186,6 +229,7 @@ async function inspect(
       running: item.State.Running || item.State.Restarting,
       spec: { ...spec, HostConfig: host },
       networks: attached,
+      ...(ship.database ? { files: await readSettings(tools, Id) } : {}),
     })
   }
   // Another app would go on writing to a copy that nobody uses any more.
@@ -607,6 +651,7 @@ async function create(
         },
       )
       made.push(Id)
+      if (item.files) await writeSettings(tools, Id, item.files)
       for (const network of names)
         if (network !== first)
           await call(

@@ -22,6 +22,16 @@ const containerSchema = z.object({
   running: z.boolean(),
   spec: z.record(z.string(), z.any()),
   networks: z.record(z.string(), z.array(z.string())),
+  // Settings that Kloud wrote into the container of a database.
+  files: z
+    .array(
+      z.object({
+        path: z.string().regex(/^\/etc\/[a-zA-Z0-9_./-]{1,200}$/),
+        content: z.string().max(65536),
+      }),
+    )
+    .max(10)
+    .optional(),
 })
 const volumeSchema = z.object({
   name: volume,

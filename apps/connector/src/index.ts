@@ -12,6 +12,7 @@ import WebSocket from 'ws'
 import { readConfig } from './config.js'
 import { createCollector } from './docker.js'
 import { serverMetrics, volumeSizes } from './server-metrics.js'
+import { endsWorker } from './container-ends.js'
 import { deploymentWorker } from './deployments.js'
 import { serviceWorker } from './platform.js'
 import { runtimeOperations } from './runtime.js'
@@ -23,11 +24,14 @@ const config = readConfig()
 const pm2 = config.pm2Enabled
   ? pm2Operations(socketTransport(config.pm2Home))
   : undefined
+const volumes = volumeSizes(config.dockerSocket)
+// The same object until the next time they are measured.
+const unmeasured = volumes()
 const collectSnapshot = createCollector(
   config.dockerSocket,
   config.host,
   undefined,
-  volumeSizes(config.dockerSocket),
+  volumes,
 )
 const measureServer = serverMetrics(
   existsSync(config.deploymentsDir) ? config.deploymentsDir : '/',
@@ -52,6 +56,9 @@ const mesh = meshEnabled
   : Promise.resolve()
 const cloudflare = config.dockerEnabled
   ? cloudflareWorker(config, shutdown.signal)
+  : Promise.resolve()
+const ends = runtimeEnabled
+  ? endsWorker(config, shutdown.signal)
   : Promise.resolve()
 const databasesEnabled =
   config.dockerEnabled && process.env.DATABASES_ENABLED === 'true'
@@ -122,7 +129,8 @@ try {
       })
       current = ws
       let timer: NodeJS.Timeout | undefined,
-        awaiting = false
+        awaiting = false,
+        sentVolumes = unmeasured
       let pm2Timer: NodeJS.Timeout | undefined,
         pm2Awaiting = false
       const sendPm2 = async () => {
@@ -163,14 +171,26 @@ try {
           const snapshot = await collectSnapshot()
           dockerReachable = true
           if (ws.readyState === WebSocket.OPEN) {
+            const sizes = volumes()
+            const measured = newCapabilities && sizes !== sentVolumes
             const data = JSON.stringify({
               ...snapshot,
               // An API from before this feature refuses the extra field.
               ...(newCapabilities
-                ? { server: await measureServer() }
+                ? {
+                    server: await measureServer(),
+                    ...(measured
+                      ? {
+                          volumes: [...sizes]
+                            .slice(0, 5000)
+                            .map(([name, size]) => ({ name, size })),
+                        }
+                      : {}),
+                  }
                 : {
                     containers: snapshot.containers.map(
-                      ({ ports, rx, tx, disk, ...container }) => container,
+                      ({ ports, rx, tx, disk, volumes: _, ...container }) =>
+                        container,
                     ),
                   }),
               public_addresses: addresses.snapshot(),
@@ -178,6 +198,7 @@ try {
             if (Buffer.byteLength(data) > 2 * 1024 * 1024)
               throw new Error('Snapshot exceeds protocol limit')
             awaiting = true
+            sentVolumes = sizes
             ws.send(data)
           }
         } catch (error) {
@@ -208,7 +229,9 @@ try {
             type: 'capabilities',
             capabilities: [
               'connector-update-v1',
-              ...(runtimeEnabled ? ['runtime'] : []),
+              ...(runtimeEnabled
+                ? ['runtime', ...(newCapabilities ? ['ended-v1'] : [])]
+                : []),
               ...(config.dockerEnabled && config.deploymentsEnabled
                 ? [
                     'deploy',
@@ -232,6 +255,7 @@ try {
                           'database-public-v1',
                           'databases-v1',
                           'kloud-backup-v1',
+                          'clickhouse-settings-v1',
                         ]
                       : []),
                   ]
@@ -420,6 +444,7 @@ try {
   await forwarding
   await mesh
   await cloudflare
+  await ends
   await proxy
   await addresses.work
   runtime.close()

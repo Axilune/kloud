@@ -18,6 +18,7 @@ import { unseal } from './platform-secrets.js'
 import { databaseEngines, type DatabaseEngine } from '@kloud/protocol/databases'
 import { createBody, createDatabase } from './recovery.js'
 import { serviceAccess } from './service-permissions.js'
+import { serverStorage, volumesOf } from './usage-limits.js'
 import { createProject, memberSpaces } from './spaces.js'
 
 export async function migrateApps(db: PoolClient) {
@@ -90,10 +91,18 @@ export async function listApps(user: User) {
   const everything = hasServer(user, 'projects.manage')
   const rows = (sql: string, values: unknown[]) =>
     pool.query(sql, values).then((result) => result.rows)
-  const [services, containers, domains, listeners, samples, databases] =
-    await Promise.all([
-      rows(
-        `SELECT s.project_slug AS project,s.slug,s.name,s.type,s.tag,revision.encrypted_config,revision.server,
+  const storage = await serverStorage(pool)
+  const [
+    services,
+    containers,
+    domains,
+    listeners,
+    samples,
+    databases,
+    databaseContainers,
+  ] = await Promise.all([
+    rows(
+      `SELECT s.project_slug AS project,s.slug,s.name,s.type,s.tag,s.memory_warning::float8 AS memory_warning,revision.encrypted_config,revision.server,
           COALESCE(run.status,build.status) AS deployment,COALESCE(run.created,build.created) AS deployed
          FROM services s
          LEFT JOIN LATERAL (SELECT v.encrypted_config,c.name AS server FROM service_revisions v JOIN connectors c ON c.id=v.connector_id
@@ -103,35 +112,40 @@ export async function listApps(user: User) {
          LEFT JOIN LATERAL (SELECT b.status,b.created FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id
            WHERE d.project=s.project_slug AND d.application=s.slug ORDER BY b.receipt_order DESC LIMIT 1) build ON true
          WHERE s.project_slug=ANY($1) ORDER BY s.name,s.slug`,
-        [slugs],
-      ),
-      rows(
-        `SELECT * FROM (${inventoryQuery}) inventory WHERE project=ANY($1) AND application IS NOT NULL AND ${visibleContainer}`,
-        [slugs, everything, user.id],
-      ) as Promise<Container[]>,
-      rows(
-        `SELECT project,service,config->>'hostname' AS hostname,(config->>'https')::boolean AS https,config->>'path' AS path
+      [slugs],
+    ),
+    rows(
+      `SELECT * FROM (${inventoryQuery}) inventory WHERE project=ANY($1) AND application IS NOT NULL AND ${visibleContainer}`,
+      [slugs, everything, user.id],
+    ) as Promise<Container[]>,
+    rows(
+      `SELECT project,service,config->>'hostname' AS hostname,(config->>'https')::boolean AS https,config->>'path' AS path
          FROM service_domains WHERE project=ANY($1) ORDER BY hostname,path`,
-        [slugs],
-      ),
-      rows(
-        `SELECT project,service,(config->>'port')::int AS port FROM service_listeners
+      [slugs],
+    ),
+    rows(
+      `SELECT project,service,(config->>'port')::int AS port FROM service_listeners
          WHERE project=ANY($1) AND (config->>'enabled')::boolean AND config->>'bind_address' NOT IN ('127.0.0.1','::1') ORDER BY port`,
-        [slugs],
-      ),
-      rows(
-        `SELECT project,application,at,sum(bytes)::float8 AS bytes FROM memory_samples
+      [slugs],
+    ),
+    rows(
+      `SELECT project,application,at,sum(bytes)::float8 AS bytes FROM memory_samples
          WHERE project=ANY($1) AND at>now()-interval '1 hour' GROUP BY project,application,at ORDER BY at`,
-        [slugs],
-      ),
-      rows(
-        `SELECT r.id,r.project,r.slug,r.name,r.tag,r.engine,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
+      [slugs],
+    ),
+    rows(
+      `SELECT r.id,r.project,r.slug,r.name,r.tag,r.memory_warning::float8 AS memory_warning,r.engine,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
          WHERE r.project=ANY($1) AND ($2::boolean OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=r.project AND m.role='admin')
            OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$3 AND g.project=r.project AND (g.resource IS NULL OR g.resource=r.id)))
          ORDER BY r.name`,
-        [slugs, everything, user.id],
-      ),
-    ])
+      [slugs, everything, user.id],
+    ),
+    // Who may see a database may see what it uses.
+    rows(
+      `SELECT * FROM (${inventoryQuery}) inventory WHERE project=ANY($1) AND data->>'name' ~ '^kloud-[a-z]+-[0-9a-f-]{36}$'`,
+      [slugs],
+    ) as Promise<Container[]>,
+  ])
   const access = new Map(
     await Promise.all(
       projects.map(
@@ -193,6 +207,8 @@ export async function listApps(user: User) {
           limits.length && limits.every(Boolean)
             ? limits.reduce<number>((sum, value) => sum + value!, 0)
             : null,
+        memory_warning: row.memory_warning as number | null,
+        volumes: volumesOf(mine, storage),
         cpu: live.length
           ? live.reduce((sum, item) => sum + (item.data.cpu ?? 0), 0)
           : null,
@@ -222,25 +238,41 @@ export async function listApps(user: User) {
     })),
     apps: [
       ...list,
-      ...databases.map((row) => ({
-        type: 'database' as const,
-        id: row.id as string,
-        project: row.project,
-        slug: row.slug,
-        name: row.name,
-        tag: row.tag as string | null,
-        kind: databaseEngines[row.engine as DatabaseEngine].label,
-        state: states[row.state] ?? 'failed',
-        deployment: null,
-        deployed: null,
-        addresses: [],
-        servers: [row.server],
-        memory: null,
-        memory_limit: null,
-        cpu: null,
-        trend: [],
-        can_deploy: false,
-      })),
+      ...databases.map((row) => {
+        const mine = databaseContainers.filter(
+          (item) => item.data.name === `kloud-${row.engine}-${row.id}`,
+        )
+        const live = mine.find(
+          (item) => !item.stale && item.data.state === 'running',
+        )
+        return {
+          type: 'database' as const,
+          id: row.id as string,
+          project: row.project,
+          slug: row.slug,
+          name: row.name,
+          tag: row.tag as string | null,
+          kind: databaseEngines[row.engine as DatabaseEngine].label,
+          state: states[row.state] ?? 'failed',
+          deployment: null,
+          deployed: null,
+          addresses: [],
+          servers: [row.server],
+          memory: live?.data.memory ?? null,
+          memory_limit: mine[0]?.data.memoryLimit ?? null,
+          memory_warning: row.memory_warning as number | null,
+          volumes: volumesOf(mine, storage),
+          cpu: live?.data.cpu ?? null,
+          trend: samples
+            .filter(
+              (item) =>
+                item.project === row.project &&
+                item.application === mine[0]?.application,
+            )
+            .map((item) => item.bytes as number),
+          can_deploy: false,
+        }
+      }),
     ],
   }
 }

@@ -195,6 +195,15 @@ export async function collect(
                 disk: disk.reduce((sum: number, size: number) => sum + size, 0),
               }
             : {}),
+          ...((item.Mounts ?? []).some((mount: any) => mount.Type === 'volume')
+            ? {
+                volumes: item.Mounts.filter(
+                  (mount: any) => mount.Type === 'volume' && mount.Name,
+                )
+                  .map((mount: any) => mount.Name)
+                  .slice(0, 100),
+              }
+            : {}),
         })
       }
     }),

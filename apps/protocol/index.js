@@ -189,6 +189,8 @@ export const containerSchema = z
     tx: z.number().finite().nonnegative().optional(),
     // Bytes in its volumes, measured a few times a day.
     disk: z.number().int().nonnegative().optional(),
+    // The names of its volumes.
+    volumes: z.array(z.string().min(1).max(256)).max(100).optional(),
   })
   .strict()
 const amount = z.number().int().nonnegative()
@@ -211,6 +213,11 @@ export const snapshotSchema = z
     host: z.string().min(1).max(256),
     containers: z.array(containerSchema).max(5000),
     server: serverMetricsSchema.optional(),
+    // All volumes of the server. Only sent after they were measured.
+    volumes: z
+      .array(z.object({ name: z.string().min(1).max(256), size: amount }))
+      .max(5000)
+      .optional(),
   })
   .strict()
   .refine(

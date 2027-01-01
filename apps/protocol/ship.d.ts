@@ -12,6 +12,8 @@ export interface ShippedContainer {
   spec: Record<string, any>
   /** Other names it has in each network. */
   networks: Record<string, string[]>
+  /** Settings that Kloud wrote into the container of a database. */
+  files?: { path: string; content: string }[]
 }
 export interface Shipment {
   arch: string

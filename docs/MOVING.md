@@ -57,3 +57,5 @@ An app and its database move one after the other. In between they have no privat
 connection, unless they use the private network.
 
 This is a planned move. Kloud does not start apps elsewhere by itself when a server fails.
+
+Settings that Kloud wrote into the container of a database, such as the password file of Redis, Valkey and KeyDB or the settings of ClickHouse, move along with it.

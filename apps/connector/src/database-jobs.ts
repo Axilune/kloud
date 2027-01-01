@@ -3,6 +3,7 @@ import { createWriteStream, createReadStream } from 'node:fs'
 import {
   appendFile,
   mkdir,
+  readFile,
   writeFile,
   realpath,
   stat,
@@ -24,11 +25,19 @@ import {
   databaseContainer,
   databaseEngines,
   restoreProblem,
+  type ClickhouseSettings,
   type DatabaseEngine,
 } from '@kloud/protocol/databases'
 import {
+  clearClickhouseLogs,
+  clickhouseAnswers,
+  clickhouseConfig,
+  clickhouseFolder,
+  clickhouseLogSizes,
   demandSecrets,
   drivers,
+  emptyClickhouse,
+  type ClickhouseFiles,
   type Contents,
   type Context,
   type Credentials,
@@ -68,6 +77,9 @@ type Job = {
   all?: boolean
   reconciliation?: { unknown_job: string; unknown_kind: string }
   destination?: any
+  /** For ClickHouse. */
+  settings?: ClickhouseSettings
+  logs?: 'queries' | 'server'
   guest?: unknown
 }
 /** How files travel between a person and this server, through the API. */
@@ -85,6 +97,7 @@ const harmless = [
   'export',
   'test-destination',
   'keep-kloud-backup',
+  'log-sizes',
 ]
 const uuidPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -376,6 +389,90 @@ async function provision(
     await delay(500, undefined, { signal })
   }
   await driver.prepare?.(context)
+}
+/** Uses other settings, or the old ones again when it does not start. */
+async function configure(
+  job: Job,
+  config: ConnectorConfig,
+  stage: string,
+  signal: AbortSignal,
+) {
+  const { container } = identifiers(job)
+  const context = contextOf(job, config, signal)
+  const wanted = clickhouseConfig(job.settings!)
+  const before = { ...emptyClickhouse }
+  const names = Object.keys(before) as (keyof ClickhouseFiles)[]
+  for (const name of names) {
+    const path = join(stage, `before-${name}`)
+    try {
+      await docker(
+        config,
+        ['cp', `${container}:${clickhouseFolder}/${name}`, path],
+        signal,
+      )
+    } catch (error) {
+      // Not there before the first time. Anything else has to stop this here.
+      if (/could not find the file|no such file/i.test(String(error))) continue
+      throw error
+    }
+    before[name] = await readFile(path, 'utf8')
+  }
+  const use = async (files: ClickhouseFiles) => {
+    for (const name of names) {
+      const path = join(stage, name)
+      await writeFile(path, files[name], { mode: 0o644 })
+      await context.copy(path, `${clickhouseFolder}/${name}`)
+    }
+    await docker(config, ['restart', '--time', '60', container], signal)
+    const since = (await ownedContainer(job, config)).RestartCount
+    const deadline = Date.now() + 180000
+    while (Date.now() < deadline) {
+      const now = await ownedContainer(job, config)
+      if (!now.State.Running || now.RestartCount > since) return false
+      if (await clickhouseAnswers(context)) return true
+      await delay(1000, undefined, { signal })
+    }
+    return false
+  }
+  if (!(await use(wanted))) {
+    const last = (text: string, pattern: RegExp) =>
+      [...text.matchAll(pattern)]
+        .at(-1)?.[1]
+        ?.replace(/, Stack trace.*$| \(version .*$/, '')
+        .slice(0, 600)
+    // Files that it cannot read are in its output, everything else is in a
+    // file of its own.
+    const errors = join(stage, 'errors')
+    const reason =
+      last(
+        await docker(config, ['logs', '--tail', '60', container], signal).catch(
+          () => '',
+        ),
+        /Poco::Exception\..*?Exception: ([^\n]+)/g,
+      ) ??
+      (await docker(
+        config,
+        [
+          'cp',
+          `${container}:/var/log/clickhouse-server/clickhouse-server.err.log`,
+          errors,
+        ],
+        signal,
+      )
+        .then(() => readFile(errors, 'utf8'))
+        .then(
+          (text) => last(text, /DB::Exception: ([^\n]+)/g),
+          () => undefined,
+        ))
+    const back = await use(before)
+    throw new Error(
+      `ClickHouse does not start with these settings. ${back ? 'The old ones are used again.' : 'It did not start with the old ones either, look at its log.'}${reason ? ` It said: ${reason}` : ''}`,
+    )
+  }
+  return {
+    state: 'succeeded',
+    result: { logs: await clickhouseLogSizes(context) },
+  }
 }
 async function stopFailedTarget(job: Job, config: ConnectorConfig) {
   try {
@@ -966,6 +1063,21 @@ export async function executeDatabaseJob(
           current: await items(),
           bytes: await driver.size(contextOf(job, config, signal)),
         },
+      }
+    }
+    if (['configure', 'log-sizes', 'clear-logs'].includes(job.kind)) {
+      if (job.engine !== 'clickhouse')
+        throw new Error('Only ClickHouse has these settings')
+      if (!data.State.Running)
+        throw new Error('Start the database first, it is stopped')
+      if (job.kind === 'configure')
+        return await configure(job, config, stage, signal)
+      const context = contextOf(job, config, signal)
+      if (job.kind === 'clear-logs')
+        await clearClickhouseLogs(context, job.logs!)
+      return {
+        state: 'succeeded',
+        result: { logs: await clickhouseLogSizes(context) },
       }
     }
     if (job.kind === 'logs')

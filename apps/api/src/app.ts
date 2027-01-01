@@ -9,6 +9,9 @@ import { apps } from './apps.js'
 import { spaces } from './spaces.js'
 import { attention } from './attention.js'
 import { databasePublic } from './database-public.js'
+import { clickhouse } from './clickhouse-settings.js'
+import { containerEnds, endsWorker } from './container-ends.js'
+import { usageLimits } from './usage-limits.js'
 import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
 import { appearance } from './appearance.js'
@@ -63,7 +66,7 @@ app.use('*', (c, next) =>
                 ? 1024 * 1024
                 : c.req.path.startsWith('/hooks/github/')
                   ? 2 * 1024 * 1024
-                  : c.req.path.startsWith('/connectors/deployments/')
+                  : /^\/connectors\/(?:deployments|ended)\//.test(c.req.path)
                     ? 350000
                     : 65536,
     onError: (c) => c.json({ error: 'Request too large' }, 413),
@@ -80,7 +83,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare|ship)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare|ship|ended)\/(claim|proxy|certificate|sync|report|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -137,6 +140,10 @@ app.route('/', forwardingWorker)
 app.route('/', meshWorker)
 app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
+app.route('/', endsWorker)
+app.route('/', containerEnds)
+app.route('/', usageLimits)
+app.route('/', clickhouse)
 app.route('/', databasePublic)
 app.route('/', databaseFiles)
 app.route('/', kloudBackup)

@@ -41,8 +41,7 @@ import { readFolder, readZip, type SiteEntry } from '../site-upload'
 import { useAction } from '../use-action'
 import { ownSpace, useWorkspace } from '../workspace'
 import {
-  ConnectRepository,
-  LinkStatus,
+  RepositoryLink,
   MissingDockerfile,
   sourceOf,
   useLinkCheck,
@@ -264,7 +263,6 @@ function NewForm({
       username: '',
       password: '',
     }),
-    [connecting, setConnecting] = useState(false),
     [progress, setProgress] = useState(''),
     [made, setMade] = useState<Place>()
   const revision = useRef<string>(undefined)
@@ -516,52 +514,13 @@ function NewForm({
       <h2>{titles[kind]}</h2>
       {kind === 'git' && (
         <>
-          <Field>
-            <FieldLabel>Repository link</FieldLabel>
-            <Input
-              required
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="https://github.com/you/your-app"
-              value={link}
-              onChange={(event) => setLink(event.target.value)}
-            />
-          </Field>
-          {check.checking && (
-            <p role="status" className="text-[13px] text-muted-foreground">
-              Checking the link…
-            </p>
-          )}
-          <ErrorMessage message={check.error} />
-          {found && (
-            <LinkStatus
-              answer={found}
-              onConnect={
-                found.access === 'public'
-                  ? () => setConnecting(true)
-                  : undefined
-              }
-            />
-          )}
-          {check.answer && (check.answer.access === 'none' || connecting) && (
-            <ConnectRepository
-              link={link.trim()}
-              answer={
-                check.answer.access === 'none'
-                  ? check.answer
-                  : {
-                      repository: check.answer.repository,
-                      provider_url: check.answer.provider_url,
-                    }
-              }
-              prepare={create}
-              onConnected={() => {
-                setConnecting(false)
-                check.again()
-              }}
-            />
-          )}
+          <RepositoryLink
+            autoFocus
+            link={link}
+            onLink={setLink}
+            check={check}
+            prepare={create}
+          />
           {found && source && (
             <>
               {found.branches.length > 1 && (

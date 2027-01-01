@@ -70,6 +70,11 @@ export async function acceptSnapshot(
         connector,
         snapshot.server,
       ])
+    if (snapshot.volumes)
+      await db.query(
+        'UPDATE connectors SET volumes=$2,volumes_measured=now() WHERE id=$1',
+        [connector, JSON.stringify(snapshot.volumes)],
+      )
     await recordMetrics(db, connector, snapshot)
     return true
   })
@@ -225,6 +230,8 @@ export function attachConnectors(server: Server) {
                     'kloud-backup-v1',
                     'move-v1',
                     'ship-v1',
+                    'ended-v1',
+                    'clickhouse-settings-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.

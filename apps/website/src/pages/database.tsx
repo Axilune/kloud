@@ -23,6 +23,9 @@ import { activeTab, Facts, Nothing, Page, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, operateApp, useWorkspace } from '../workspace'
 import { connectionString, type Credentials } from './database-connect'
+import { ClickhouseSettings } from './clickhouse-settings'
+import { EndedContainers } from './ended-containers'
+import { MemoryUse, VolumeUse } from './usage'
 import { MoveApp } from './move-app'
 import { MoveServer } from './move-server'
 
@@ -40,6 +43,8 @@ const jobNames: Record<string, string> = {
   'delete-archive': 'Delete a backup',
   'test-destination': 'Test a place for backups',
   reconcile: 'Check the server',
+  configure: 'Change settings',
+  'clear-logs': 'Clear its own logs',
 }
 export function DatabasePage({
   project,
@@ -72,6 +77,9 @@ export function DatabasePage({
     ...(may.reveal ? [{ id: 'connect', label: 'Connect' }] : []),
     { id: 'backups', label: 'Backups' },
     { id: 'logs', label: 'Logs' },
+    ...(may.manage && resource?.engine === 'clickhouse'
+      ? [{ id: 'settings', label: 'Settings' }]
+      : []),
   ]
   const tab = activeTab(tabs, wanted)
   const last = lastBackup(detail)
@@ -187,6 +195,20 @@ export function DatabasePage({
           </Card>
         </div>
       )}
+      {app && resource && tab === 'overview' && (
+        <>
+          <Card>
+            <h2>Last hour</h2>
+            <MemoryUse
+              app={app}
+              path={`${path}/memory-warning`}
+              editable={!!may.manage}
+              onSaved={refreshApps}
+            />
+          </Card>
+          <VolumeUse app={app} />
+        </>
+      )}
       {resource && tab === 'overview' && home?.can_manage && (
         <MoveApp
           base={path}
@@ -214,6 +236,13 @@ export function DatabasePage({
           detail={detail}
           hosts={hosts ?? []}
           refresh={refresh}
+        />
+      )}
+      {resource && tab === 'settings' && <ClickhouseSettings path={path} />}
+      {resource && tab === 'logs' && (
+        <EndedContainers
+          path={`/projects/${project}/ended`}
+          query={`database=${id}`}
         />
       )}
       {resource && tab === 'logs' && (

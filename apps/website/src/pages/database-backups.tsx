@@ -441,16 +441,18 @@ export function Modal({
   title,
   description,
   onClose,
+  wide,
   children,
 }: {
   title: string
   description: ReactNode
+  wide?: boolean
   onClose: () => void
   children: ReactNode
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className={wide ? 'sm:max-w-4xl' : 'sm:max-w-xl'}>
         <DialogTitle>{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
         {children}

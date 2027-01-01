@@ -256,6 +256,7 @@ function Tile({
 
 const views: Record<string, string | undefined> = {
   log: 'deployments',
+  output: 'logs',
   domains: 'domains',
   source: 'settings',
   backups: 'backups',
@@ -338,10 +339,12 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
                 search={
                   target.kloud
                     ? { tab: 'kloud' }
-                    : (target.app?.type === 'service' || database) &&
-                        target.view
-                      ? { tab: views[target.view] }
-                      : {}
+                    : target.server && target.view === 'storage'
+                      ? { tab: 'storage' }
+                      : (target.app?.type === 'service' || database) &&
+                          target.view
+                        ? { tab: views[target.view] }
+                        : {}
                 }
               >
                 {fix.label}

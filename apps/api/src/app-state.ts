@@ -7,6 +7,8 @@ export interface Container {
   project: string
   application: string
   data: {
+    name: string
+    volumes?: string[]
     state: string
     health?: string
     cpu: number | null

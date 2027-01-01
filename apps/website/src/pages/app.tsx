@@ -8,8 +8,7 @@ import {
   type PlatformConfig,
 } from '@kloud/protocol/platform'
 import { api, type ContainerRow } from '../api'
-import { bytes, ErrorMessage, useLive } from '../components'
-import { Sparkline } from '../components/sparkline'
+import { ErrorMessage, useLive } from '../components'
 import { runState, StateMark } from '../components/state-mark'
 import { Card, TableCard } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
@@ -50,7 +49,9 @@ import { ServiceListeners } from '../service-listeners'
 import { SiteFiles } from '../site-files'
 import { useAction } from '../use-action'
 import { ago, duration, operateApp, useWorkspace } from '../workspace'
+import { EndedContainers } from './ended-containers'
 import { AppLogs } from './logs'
+import { MemoryUse, VolumeUse } from './usage'
 import { MoveApp } from './move-app'
 import { MoveServer } from './move-server'
 
@@ -362,18 +363,14 @@ export function AppPage({
             <Card>
               <h2>Last hour</h2>
               <div className="grid gap-5 sm:grid-cols-2">
-                <Measure
-                  label="Memory"
-                  value={
-                    app?.memory == null
-                      ? 'Not running'
-                      : `${bytes(app.memory)}${app.memory_limit ? ` of ${bytes(app.memory_limit)}` : ''}`
-                  }
-                >
-                  {app && (
-                    <Sparkline values={app.trend} limit={app.memory_limit} />
-                  )}
-                </Measure>
+                {app && (
+                  <MemoryUse
+                    app={app}
+                    path={`${base}/memory-warning`}
+                    editable={!!service.can_update}
+                    onSaved={refreshApps}
+                  />
+                )}
                 <Measure
                   label="CPU now"
                   value={
@@ -383,6 +380,7 @@ export function AppPage({
               </div>
             </Card>
           </div>
+          {app && <VolumeUse app={app} />}
           {!!runs.length && (
             <Section
               title="Deployments"
@@ -440,6 +438,10 @@ export function AppPage({
       {tab === 'logs' && (
         <>
           <AppLogs project={project} containers={containers} name={name} />
+          <EndedContainers
+            path={`/projects/${project}/ended`}
+            query={`service=${encodeURIComponent(slug)}`}
+          />
           {!!containers.length && (
             <Section title="Containers">
               <RowList>

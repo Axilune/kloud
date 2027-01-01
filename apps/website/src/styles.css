@@ -81,8 +81,16 @@
   * {
     box-sizing: border-box;
   }
+  /* Pages with and without a scrollbar are equally wide, so nothing jumps. */
+  html {
+    scrollbar-gutter: stable;
+  }
   body {
     margin: 0;
+  }
+  /* Open popups make up for a scrollbar that now never goes away. */
+  html body[data-scroll-locked] {
+    margin-right: 0 !important;
   }
   a {
     color: inherit;
