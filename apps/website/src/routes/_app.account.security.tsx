@@ -1,6 +1,11 @@
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Alert, AlertDescription } from '../components/ui/alert'
-import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
+import {
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  CardContent,
+} from '@/components/ui/card'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { createFileRoute } from '@tanstack/react-router'
@@ -454,9 +459,13 @@ function AccountSecurity() {
               <CardTitle asChild>
                 <h2>
                   Passkeys{' '}
-                  {security.methods.includes('passkey') ? 'is on' : 'is off'}
+                  {security.methods.includes('passkey') ? 'are on' : 'are off'}
                 </h2>
               </CardTitle>
+              <CardDescription>
+                Sign in with only your fingerprint, face or PIN. If you use your
+                password instead, a passkey is one of the second steps.
+              </CardDescription>
             </CardHeader>
             <CardContent>
               {security.passkeyAvailable === false && (

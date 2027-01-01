@@ -620,6 +620,115 @@ auth.post('/verify', async (c) =>
   ),
 )
 
+/**
+ * Passkeys as the whole login. Nobody has said who they are when they ask for a
+ * challenge, so it is kept here and not with an account. Anyone can ask, which
+ * is why it must not fill the database. A restart only means to press again.
+ */
+const passkeyLogins = new Map<
+  string,
+  { challenge: string; origin: string; rp: string; expires: number }
+>()
+auth.post('/passkey/challenge', async (c) => {
+  const rp = relyingParty(browserOrigin(c))
+  if (!rp)
+    throw new HTTPException(400, {
+      message:
+        'Passkeys need HTTPS on a domain name, or localhost. Sign in with your password at this address.',
+    })
+  for (const [key, item] of passkeyLogins)
+    if (item.expires < Date.now() || passkeyLogins.size >= 5000)
+      passkeyLogins.delete(key)
+    else break
+  // No list of keys, so the answer says nothing about who has an account.
+  const options = await generateAuthenticationOptions({
+    rpID: rp,
+    userVerification: 'required',
+  })
+  const value = token()
+  passkeyLogins.set(digest(value), {
+    challenge: options.challenge,
+    origin: browserOrigin(c),
+    rp,
+    expires: Date.now() + 300000,
+  })
+  setCookie(c, 'passkey_login', value, { ...cookieOptions(c), maxAge: 300 })
+  return c.json({ options })
+})
+auth.post('/passkey', async (c) => {
+  const response = z
+    .looseObject({ id: z.string().min(1).max(2048) })
+    .parse(await c.req.json()) as unknown as AuthenticationResponseJSON
+  const id = digest(getCookie(c, 'passkey_login') ?? '')
+  const asked = passkeyLogins.get(id)
+  // Right or wrong, a challenge works once.
+  passkeyLogins.delete(id)
+  setCookie(c, 'passkey_login', '', { ...cookieOptions(c), maxAge: 0 })
+  const expired =
+    !asked || asked.expires < Date.now() || asked.origin !== browserOrigin(c)
+  const session = expired
+    ? null
+    : await transaction(async (db) => {
+        const ref = (
+          await db.query(
+            'SELECT user_id FROM passkeys WHERE id=$1 AND COALESCE(rp_id,$2)=$3',
+            [response.id, rpID, asked.rp],
+          )
+        ).rows[0]
+        if (!ref) return null
+        // The account first, like everything else that changes its security.
+        const user = (
+          await db.query(
+            'SELECT * FROM users WHERE id=$1 AND NOT disabled AND password_hash IS NOT NULL FOR UPDATE',
+            [ref.user_id],
+          )
+        ).rows[0]
+        const key = (
+          await db.query('SELECT * FROM passkeys WHERE id=$1 FOR UPDATE', [
+            response.id,
+          ])
+        ).rows[0]
+        if (!user || key?.user_id !== user.id) return null
+        try {
+          const verification = await verifyAuthenticationResponse({
+            response,
+            expectedChallenge: asked.challenge,
+            expectedOrigin: asked.origin,
+            expectedRPID: asked.rp,
+            // The device checks a fingerprint, face or PIN. That and having the
+            // device are two factors already.
+            requireUserVerification: true,
+            credential: {
+              id: key.id,
+              publicKey: new Uint8Array(key.public_key),
+              counter: Number(key.counter),
+              transports: key.transports,
+            },
+          })
+          if (!verification.verified) return null
+          await db.query('UPDATE passkeys SET counter=$1 WHERE id=$2', [
+            verification.authenticationInfo.newCounter,
+            key.id,
+          ])
+        } catch {
+          return null
+        }
+        return newSession(db, user)
+      })
+  if (!session)
+    return c.json(
+      {
+        error: expired
+          ? 'This took too long. Try again.'
+          : 'This passkey does not belong to an account that can sign in here. Use your password.',
+      },
+      401,
+    )
+  setCookie(c, 'pending', '', { ...cookieOptions(c), maxAge: 0 })
+  sessionCookie(c, session)
+  return c.json({ status: 'authenticated' } satisfies AuthenticationResult)
+})
+
 auth.use('/security/*', requireUser)
 auth.get('/security', requireUser, async (c) => {
   const user = (

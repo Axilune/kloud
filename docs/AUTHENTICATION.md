@@ -34,6 +34,10 @@ The API does not infer trusted origins or cookie security from arbitrary Host or
 forwarded headers. The UI sends an allowlisted origin hint for read-only capability
 reporting; this does not authorize mutations without a valid browser Origin.
 
+A passkey is also a whole login: "Sign in with a passkey" asks for no username, password
+or code, because the device already checks a fingerprint, face or PIN. Signing in with the
+password still asks for a second step when one is on.
+
 Passkeys remain scoped to a relying-party hostname. A passkey registered on
 localhost does not work on an unrelated tunnel domain; register another passkey
 there after logging in with another factor or a recovery code. Passkey enrollment

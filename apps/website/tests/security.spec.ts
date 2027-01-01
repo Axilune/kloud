@@ -154,6 +154,34 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     await expect(
       page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
+
+    // The passkey alone is enough, without a name, password or code.
+    await context.clearCookies()
+    await page.goto('/login?next=/account/security')
+    const answer = page.waitForRequest('**/api/auth/passkey')
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await expect(
+      page.getByRole('heading', { name: 'Account and security', exact: true }),
+    ).toBeVisible()
+    // The same answer does not work twice.
+    const again = await page.request.post('/api/auth/passkey', {
+      data: (await answer).postDataJSON(),
+      headers: { origin: 'http://localhost:5174' },
+    })
+    expect(again.status()).toBe(401)
+
+    await db.query(
+      `UPDATE ${await accountSchema(db)}.users SET disabled=true WHERE id=$1`,
+      [id],
+    )
+    await context.clearCookies()
+    await page.goto('/login')
+    await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+    await expect(
+      page.getByText('This passkey does not belong to an account', {
+        exact: false,
+      }),
+    ).toBeVisible()
   } finally {
     await removeAccount(db, id)
     await db.end()

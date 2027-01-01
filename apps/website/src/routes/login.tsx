@@ -1,5 +1,9 @@
-import { ArrowRight, ShieldCheck } from 'lucide-react'
-import { Field, FieldLabel } from '@/components/ui/field'
+import {
+  browserSupportsWebAuthn,
+  startAuthentication,
+} from '@simplewebauthn/browser'
+import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react'
+import { Field, FieldLabel, FieldSeparator } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { Button, Input } from '../components/ui/controls'
 import {
@@ -47,6 +51,30 @@ function Login() {
       useState<
         Extract<AuthenticationResult, { status: 'second_factor_required' }>
       >()
+  async function passkey() {
+    setBusy(true)
+    setError('')
+    try {
+      const { options } = await api<{
+        options: Parameters<typeof startAuthentication>[0]['optionsJSON']
+      }>('/auth/passkey/challenge', 'POST')
+      const answer = await startAuthentication({ optionsJSON: options }).catch(
+        (cause: unknown) => {
+          // Closed by the person, or the device has none for this address.
+          if (cause instanceof Error && cause.name === 'NotAllowedError')
+            throw new Error(
+              'No passkey was used. If this device has none for Kloud, sign in with your password and add one under Account and security.',
+            )
+          throw cause
+        },
+      )
+      await api('/auth/passkey', 'POST', answer)
+      location.assign(organizationPath(next))
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Sign in failed')
+      setBusy(false)
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setBusy(true)
@@ -191,6 +219,19 @@ function Login() {
                     : 'Sign in'}
                 <Icon data-icon="inline-start" icon={ArrowRight} />
               </Button>
+              {(!setup || created) && browserSupportsWebAuthn() && (
+                <>
+                  <FieldSeparator>or</FieldSeparator>
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void passkey()}
+                  >
+                    <KeyRound aria-hidden="true" />
+                    Sign in with a passkey
+                  </Button>
+                </>
+              )}
             </Form>
           )}
         </CardContent>
