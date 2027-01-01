@@ -62,7 +62,7 @@ services:
         ].join('\n'), 1000)
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17.12-alpine
     restart: unless-stopped
     labels:
       kloud.internal: 'true'

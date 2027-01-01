@@ -19,7 +19,7 @@ import {
   serviceGrantsSchema,
   normalizeServiceGrants,
 } from './service-permissions.js'
-import { digest, token, browserOrigin } from './security.js'
+import { digest, token, invitationOrigin } from './security.js'
 import { demandOutsideSpace } from './space-limits.js'
 import {
   administratorState,
@@ -219,7 +219,7 @@ projectPermissions.post('/projects/:project/access/members', async (c) => {
           `INSERT INTO invitations(token,user_id,expires) VALUES($1,$2,now()+interval '24 hours')`,
           [digest(invitation), user.id],
         )
-        enrollmentUrl = `${browserOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`
+        enrollmentUrl = `${invitationOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`
       }
       if (user.disabled)
         throw new HTTPException(409, {

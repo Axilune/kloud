@@ -65,9 +65,12 @@ export interface Driver {
     path: string
     text: (credentials: Credentials, memory: number | null) => string
   }
-  data: string
+  /** Where its volume goes, which can depend on the version. */
+  data: string | ((version: string) => string)
   health: string
   prepare?: (context: Context) => Promise<unknown>
+  /** What a new version asks for, with the data that is already there. */
+  updated?: (context: Context) => Promise<unknown>
   ready?: (context: Context) => Promise<boolean>
   items?: (context: Context) => Promise<Item[]>
   size: (context: Context) => Promise<number>
@@ -180,7 +183,11 @@ const postgres: Driver = {
     'POSTGRES_USER=postgres',
     'POSTGRES_DB=postgres',
   ],
-  data: '/var/lib/postgresql/data',
+  // From 18 on the image keeps each version in a folder of its own.
+  data: (version) =>
+    Number.parseInt(version) >= 18
+      ? '/var/lib/postgresql'
+      : '/var/lib/postgresql/data',
   health: 'pg_isready -U postgres -d postgres',
   atomic: true,
   async prepare(context) {
@@ -193,6 +200,24 @@ const postgres: Driver = {
       admin: true,
       database: 'postgres',
     })
+  },
+  // Releases up to 17.12 fix indexes that may miss rows: those of GIN, of
+  // char columns without a length, and of some extensions. Building them again
+  // is the advice of their release notes, and nobody has to wait for it.
+  async updated(context) {
+    const admin = { admin: true, database: 'app' }
+    const indexes = lines(
+      await psql(
+        context,
+        `SELECT DISTINCT format('%I.%I',n.nspname,c.relname) FROM pg_index i
+         JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_am a ON a.oid=c.relam
+         WHERE c.relkind='i' AND i.indisvalid AND NOT i.indisexclusion AND n.nspname !~ '^pg_' AND (a.amname='gin'
+           OR EXISTS(SELECT 1 FROM unnest(i.indclass::oid[]) k JOIN pg_opclass o ON o.oid=k WHERE o.opcname='bpchar_ops' OR o.opcname IN ('gist_trgm_ops','gist_float4_ops','gist_float8_ops','ltree_ops')))`,
+        admin,
+      ),
+    )
+    for (const name of indexes)
+      await psql(context, `REINDEX INDEX CONCURRENTLY ${name}`, admin)
   },
   // Quoted only where needed, which pg_dump then takes as the exact name.
   items: async (context) =>

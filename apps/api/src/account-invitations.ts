@@ -111,6 +111,51 @@ export async function inviteAccount(
     secret,
   }
 }
+/**
+ * A new link for someone who has not accepted yet. The old one stops working,
+ * and what the first invitation promised stays the same.
+ */
+export async function renewInvitation(
+  db: PoolClient,
+  actor: User,
+  organization: string,
+  id: string,
+) {
+  const account = (
+    await db.query(
+      `SELECT g.account_email AS email,u.invitation_pending AS pending FROM users u JOIN ${accountTable('users')} g ON g.id=u.id WHERE u.id=$1 FOR UPDATE OF u`,
+      [id],
+    )
+  ).rows[0]
+  if (!account) throw new HTTPException(404, { message: 'User not found' })
+  if (!account.pending)
+    throw new HTTPException(409, {
+      message:
+        'This person already accepted their invitation. They sign in with their own password.',
+    })
+  const before = (
+    await db.query(
+      `SELECT admin,capabilities,project,project_role,project_grants FROM ${accountTable('organization_invitations')} WHERE user_id=$1 AND organization=$2 AND accepted IS NULL ORDER BY expires DESC LIMIT 1`,
+      [id, organization],
+    )
+  ).rows[0]
+  if (!actor.admin && (before?.admin || before?.capabilities.length))
+    throw new HTTPException(403, {
+      message: 'Only an administrator can renew this invitation',
+    })
+  return inviteAccount(db, actor, organization, {
+    email: account.email,
+    ...(before
+      ? {
+          admin: before.admin,
+          capabilities: before.capabilities,
+          project: before.project ?? undefined,
+          project_role: before.project_role,
+          project_grants: before.project_grants ?? undefined,
+        }
+      : {}),
+  })
+}
 export async function invitationRecord(
   db: Pick<PoolClient, 'query'>,
   secret: string,

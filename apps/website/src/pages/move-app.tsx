@@ -88,7 +88,9 @@ function MoveDialog({
   const { busy, error, run } = useAction(refreshApps)
   const home = list?.projects.find((item) => item.slug === project)
   const spaces = [
-    ...(list?.can_create_project ? [{ id: '', name: 'Your space' }] : []),
+    ...(list?.can_create_project
+      ? [{ id: '', name: list.own_name ?? 'Root Space' }]
+      : []),
     ...(list?.spaces ?? []),
   ]
   useEffect(() => {

@@ -18,6 +18,7 @@ import {
 } from '@kloud/protocol/platform'
 import {
   databaseEngineNames,
+  offeredVersions,
   databaseEngines,
   type DatabaseEngine,
 } from '@kloud/protocol/databases'
@@ -254,6 +255,7 @@ function NewForm({
     [image, setImage] = useState(''),
     [compose, setCompose] = useState(''),
     [engine, setEngine] = useState<DatabaseEngine>('postgres'),
+    [version, setVersion] = useState(''),
     [picked, setPicked] = useState<SiteEntry[]>([]),
     [spa, setSpa] = useState(false),
     [environment, setEnvironment] = useState<Record<string, string>>({}),
@@ -283,7 +285,7 @@ function NewForm({
     kind !== 'database'
       ? 'deploy'
       : engine === 'postgres'
-        ? 'postgres'
+        ? 'database-versions-v1'
         : 'databases-v1'
   const usable = hosts?.filter((host) => host.capabilities.includes(needed))
   const host =
@@ -424,6 +426,7 @@ function NewForm({
           slug,
           name: named.trim(),
           engine,
+          version: version || undefined,
           connector_id: host.id,
           request_key: request.current,
         }
@@ -657,19 +660,39 @@ function NewForm({
           <FieldLabel>Type</FieldLabel>
           <SearchSelect
             value={engine}
-            onChange={(event) =>
+            onChange={(event) => {
               setEngine(event.target.value as DatabaseEngine)
-            }
+              setVersion('')
+            }}
           >
             {databaseEngineNames.map((id) => (
               <option key={id} value={id}>
-                {databaseEngines[id].label} {databaseEngines[id].version}
+                {databaseEngines[id].label}
               </option>
             ))}
           </SearchSelect>
           <FieldDescription>
             {engineNotes[engine]} It gets its own username and a random
             password.
+          </FieldDescription>
+        </Field>
+      )}
+      {kind === 'database' && offeredVersions(engine).length > 1 && (
+        <Field className="max-w-sm">
+          <FieldLabel>Version</FieldLabel>
+          <SearchSelect
+            value={version || offeredVersions(engine)[0]}
+            onChange={(event) => setVersion(event.target.value)}
+          >
+            {offeredVersions(engine).map((item, index) => (
+              <option key={item} value={item}>
+                {`${item}${index ? '' : ' (recommended)'}`}
+              </option>
+            ))}
+          </SearchSelect>
+          <FieldDescription>
+            To change to another main version later, restore a backup into a new
+            database.
           </FieldDescription>
         </Field>
       )}
@@ -824,8 +847,7 @@ function NewForm({
       {usable && !usable.length && (
         <p role="status" className="text-[13px] text-muted-foreground">
           {kind === 'database'
-            ? engine !== 'postgres' &&
-              hosts?.some((item) => item.capabilities.includes('postgres'))
+            ? hosts?.some((item) => item.capabilities.includes('postgres'))
               ? `Update the connector on your server to run ${databaseEngines[engine].label}.`
               : 'No connected server can run databases yet.'
             : 'No server is connected yet, and apps need one to run on.'}

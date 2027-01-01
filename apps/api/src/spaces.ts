@@ -9,7 +9,11 @@ import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { slug } from '@kloud/protocol'
 import { spaceLimitsSchema, type SpaceLimits } from '@kloud/protocol/spaces'
-import { accountTable, inviteAccount } from './account-invitations.js'
+import {
+  accountTable,
+  inviteAccount,
+  renewInvitation,
+} from './account-invitations.js'
 import { requireUser, type Env, type User } from './auth.js'
 import { pool } from './db.js'
 import { accountsEnabled } from './global-accounts.js'
@@ -23,7 +27,7 @@ import {
   permissionTransaction,
 } from './permissions.js'
 import { applied } from './space-limits.js'
-import { browserOrigin, digest, token } from './security.js'
+import { invitationOrigin, digest, token } from './security.js'
 
 export async function migrateSpaces(db: PoolClient) {
   if (
@@ -145,7 +149,7 @@ spaces.get('/spaces', async (c) => {
       [ids],
     ),
     pool.query(
-      `SELECT m.space,u.id,${accountsEnabled() ? 'g.username' : 'u.username'},u.disabled FROM space_members m JOIN users u ON u.id=m.user_id
+      `SELECT m.space,u.id,${accountsEnabled() ? 'g.username' : 'u.username'},${accountsEnabled() ? 'u.invitation_pending' : 'u.password_hash IS NULL'} AS pending,u.disabled FROM space_members m JOIN users u ON u.id=m.user_id
        ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} WHERE m.space=ANY($1) ORDER BY 3`,
       [ids],
     ),
@@ -242,13 +246,23 @@ async function person(
     await db.query(
       shared
         ? `SELECT u.id,u.disabled,u.invitation_pending AS pending FROM users u JOIN ${accountTable('users')} g ON g.id=u.id WHERE lower(g.account_email)=$1 OR lower(g.username)=$1`
-        : 'SELECT id,disabled,false AS pending FROM users WHERE lower(username)=$1',
+        : 'SELECT id,disabled,password_hash IS NULL AS pending,(admin OR cardinality(capabilities)>0) AS privileged FROM users WHERE lower(username)=$1 FOR UPDATE',
       [who],
     )
   ).rows[0]
-  if (found && !found.disabled) return { id: found.id }
+  if (found && !found.disabled && !found.pending) return { id: found.id }
   if (found && !found.pending)
     throw new HTTPException(409, { message: 'This account is disabled' })
+  // Not accepted yet: the link may be lost or too old, so there is a new one.
+  if (found && shared) {
+    const made = await renewInvitation(
+      db,
+      actor,
+      currentOrganization()?.slug ?? 'default',
+      found.id,
+    )
+    return { id: found.id, invitation: made.invitationUrl, email: made.email }
+  }
   if (shared) {
     const email = z.email().max(254).safeParse(who)
     if (!email.success)
@@ -269,12 +283,20 @@ async function person(
     ).rows[0].id
     return { id, invitation: invite.invitationUrl, email: invite.email }
   }
-  const id = randomUUID(),
+  if (found?.disabled)
+    throw new HTTPException(409, { message: 'This account is disabled' })
+  if (found?.privileged && !actor.admin)
+    throw new HTTPException(403, {
+      message: 'Only an administrator can renew this invitation',
+    })
+  const id = found?.id ?? randomUUID(),
     secret = token()
-  await db.query(
-    "INSERT INTO users(id,username,admin,capabilities) VALUES($1,$2,false,'{}')",
-    [id, who],
-  )
+  if (found) await db.query('DELETE FROM invitations WHERE user_id=$1', [id])
+  else
+    await db.query(
+      "INSERT INTO users(id,username,admin,capabilities) VALUES($1,$2,false,'{}')",
+      [id, who],
+    )
   await db.query(
     "INSERT INTO invitations(token,user_id,expires) VALUES($1,$2,now()+interval '24 hours')",
     [digest(secret), id],
@@ -302,7 +324,7 @@ spaces.post('/spaces/:id/members', async (c) => {
       demandServer(actor, 'projects.manage')
       if (!(await db.query('SELECT 1 FROM spaces WHERE id=$1', [id])).rowCount)
         throw notFound()
-      const added = await person(db, actor, who, browserOrigin(c))
+      const added = await person(db, actor, who, invitationOrigin(c))
       await db.query(
         'INSERT INTO space_members(space,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
         [id, added.id],

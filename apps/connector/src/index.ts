@@ -256,6 +256,7 @@ try {
                           'databases-v1',
                           'kloud-backup-v1',
                           'clickhouse-settings-v1',
+                          'database-versions-v1',
                         ]
                       : []),
                   ]

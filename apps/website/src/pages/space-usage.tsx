@@ -7,7 +7,12 @@ export interface SpaceRow {
   limits: SpaceLimits
   servers: { id: string; name: string }[]
   used: { memory_mb: number; cpus: number }
-  members: { id: string; username: string; disabled: boolean }[]
+  members: {
+    id: string
+    username: string
+    pending: boolean
+    disabled: boolean
+  }[]
   projects: { slug: string; name: string }[]
 }
 export const memory = (mb: number) =>

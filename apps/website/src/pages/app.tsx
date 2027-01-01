@@ -1,3 +1,4 @@
+import { AppSwitcher } from '../app-switcher'
 import type { Domain } from '@kloud/protocol/platform'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Globe, RotateCw, Upload } from 'lucide-react'
@@ -188,6 +189,7 @@ export function AppPage({
           ? [{ label: home.name, to: `/projects/${project}` }]
           : []),
       ]}
+      switcher={<AppSwitcher app={app} title={name} tab={wanted} />}
       status={app && <StateMark state={app.state} />}
       actions={
         <>

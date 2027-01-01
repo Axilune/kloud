@@ -232,6 +232,7 @@ export function attachConnectors(server: Server) {
                     'ship-v1',
                     'ended-v1',
                     'clickhouse-settings-v1',
+                    'database-versions-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.

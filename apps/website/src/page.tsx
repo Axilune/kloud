@@ -51,6 +51,7 @@ export function Page({
   title,
   crumbs = [],
   status,
+  switcher,
   actions,
   tabs,
   tab,
@@ -60,6 +61,8 @@ export function Page({
   title: string
   crumbs?: { label: string; to: string }[]
   status?: ReactNode
+  /** Opens something else of the same kind. It shows the title itself. */
+  switcher?: ReactNode
   actions?: ReactNode
   tabs?: Tab[]
   tab?: string
@@ -90,7 +93,7 @@ export function Page({
                   ))}
                 </nav>
               )}
-              <h1 className="break-words">{title}</h1>
+              <h1 className="break-words">{switcher ?? title}</h1>
               {status}
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">

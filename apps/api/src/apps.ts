@@ -15,8 +15,14 @@ import {
   visibleContainer,
 } from './permissions.js'
 import { unseal } from './platform-secrets.js'
-import { databaseEngines, type DatabaseEngine } from '@kloud/protocol/databases'
+import {
+  databaseEngines,
+  databaseUpdate,
+  type DatabaseEngine,
+} from '@kloud/protocol/databases'
 import { createBody, createDatabase } from './recovery.js'
+import { currentOrganization } from './organization-context.js'
+import { findOrganization } from './organizations.js'
 import { serviceAccess } from './service-permissions.js'
 import { serverStorage, volumesOf } from './usage-limits.js'
 import { createProject, memberSpaces } from './spaces.js'
@@ -134,7 +140,7 @@ export async function listApps(user: User) {
       [slugs],
     ),
     rows(
-      `SELECT r.id,r.project,r.slug,r.name,r.tag,r.memory_warning::float8 AS memory_warning,r.engine,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
+      `SELECT r.id,r.project,r.slug,r.name,r.tag,r.memory_warning::float8 AS memory_warning,r.engine,r.version,r.state,h.name AS server FROM database_resources r JOIN connectors h ON h.id=r.connector_id
          WHERE r.project=ANY($1) AND ($2::boolean OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=r.project AND m.role='admin')
            OR EXISTS(SELECT 1 FROM database_grants g WHERE g.user_id=$3 AND g.project=r.project AND (g.resource IS NULL OR g.resource=r.id)))
          ORDER BY r.name`,
@@ -227,6 +233,9 @@ export async function listApps(user: User) {
     pending: 'deploying',
   }
   return {
+    /** The space that belongs to this installation instead of to a friend. */
+    own_name: (await findOrganization(currentOrganization()?.slug ?? 'default'))
+      .name,
     can_create_project: hasServer(user, 'projects.create'),
     spaces: (await memberSpaces(pool, user)).map(({ id, name }) => ({
       id,
@@ -253,6 +262,9 @@ export async function listApps(user: User) {
           name: row.name,
           tag: row.tag as string | null,
           kind: databaseEngines[row.engine as DatabaseEngine].label,
+          version: row.version as string,
+          /** A newer version that it can run with the same data. */
+          update: databaseUpdate(row.engine, row.version),
           state: states[row.state] ?? 'failed',
           deployment: null,
           deployed: null,

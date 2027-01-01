@@ -19,6 +19,17 @@ export interface DatabaseEngineInfo {
   memory_mb: number
 }
 export const databaseEngines: Record<DatabaseEngine, DatabaseEngineInfo>
+/** What a new database can run, the usual one first. */
+export function offeredVersions(engine: DatabaseEngine): string[]
+export function databaseImage(
+  engine: DatabaseEngine,
+  version: string,
+): string | null
+/** The newer version that reads the same files, or null when there is none. */
+export function databaseUpdate(
+  engine: DatabaseEngine,
+  version: string,
+): string | null
 export const clickhouseLogs: Record<'queries' | 'server', string[]>
 /** As ClickHouse does it, not at all, or a number of days. */
 export type KeepLogs = 'default' | 'off' | number
@@ -46,4 +57,6 @@ export interface BackupOrigin {
 export function restoreProblem(
   engine: DatabaseEngine,
   backup: BackupOrigin,
+  /** Of the database that it goes into. */
+  version?: string,
 ): string | null

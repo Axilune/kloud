@@ -230,11 +230,33 @@ function SpacePeople({ id }: { id: string }) {
                   key={member.id}
                   title={member.username}
                   detail={
-                    member.disabled
-                      ? 'Has not signed in yet, or is disabled'
-                      : 'Manages everything in this space'
+                    member.pending
+                      ? 'Invited, but has not accepted yet'
+                      : member.disabled
+                        ? 'This account is disabled'
+                        : 'Manages everything in this space'
                   }
                 >
+                  {data!.can_manage && member.pending && (
+                    <Button
+                      disabled={!!action.busy}
+                      onClick={async () => {
+                        if (
+                          await confirm({
+                            title: `Make a new invite link for ${member.username}?`,
+                            description:
+                              'The link that they have now stops working.',
+                            actionLabel: 'New invite link',
+                          })
+                        )
+                          void action.run('renew', async () =>
+                            setInvitation(await invite(id, member.username)),
+                          )
+                      }}
+                    >
+                      New invite link
+                    </Button>
+                  )}
                   {data!.can_manage && (
                     <Button
                       variant="destructive"
@@ -265,8 +287,8 @@ function SpacePeople({ id }: { id: string }) {
           )}
           {invitation && <Invitation {...invitation} />}
           {data!.can_manage && (
-            <Form onSubmit={add} className="flex flex-wrap items-end gap-2">
-              <Field className="max-w-sm">
+            <Form onSubmit={add} layout="inline">
+              <Field className="w-sm max-w-full">
                 <FieldLabel>Add someone</FieldLabel>
                 <Input
                   name="person"

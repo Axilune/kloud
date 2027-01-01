@@ -164,7 +164,6 @@ export function Shell({ children }: { children: ReactNode }) {
     choose(id)
     void navigate({ to: '/' })
   }
-  const label = (id: string) => (id === ownSpace ? 'Your space' : 'Space')
   const newSpace = hasServer(user, 'projects.manage')
 
   const links = groups.map((group) => (
@@ -210,9 +209,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <span className="truncate text-[15px] font-semibold">
               {spaceName}
             </span>
-            <span className="text-[12.5px] font-normal text-dim">
-              {label(space)}
-            </span>
+            <span className="text-[12.5px] font-normal text-dim">Space</span>
           </span>
           <ChevronsUpDown className="ml-auto text-dim" aria-hidden="true" />
         </Button>

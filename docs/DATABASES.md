@@ -68,3 +68,23 @@ A ClickHouse has a Settings tab for people who manage it:
 - **Your own configuration** as YAML or XML, used like a file in `config.d`.
 
 ClickHouse restarts for new settings, and the screen says so first. When it does not start with them, Kloud puts the old settings back, restarts it again and shows the reason. Settings are stored encrypted, because your own configuration can hold passwords.
+
+## PostgreSQL versions
+
+A new PostgreSQL database runs 18.7 unless you choose 19.0 or 17.12. The server
+needs a connector from the same release as the dashboard, or a newer one.
+
+A database that still runs 17.6 misses security updates. Home says so, and its
+page has an **Update to 17.12** button:
+
+1. Kloud stops the database and starts 17.12 on the same data. Apps lose their
+   connection for a moment.
+2. If 17.12 does not start, the old container runs again.
+3. Kloud rebuilds the indexes that the PostgreSQL release notes ask for, while
+   the database is in use.
+
+Going to another main version, such as from 17 to 18, needs a new database. Make
+a backup of the old one and restore it there.
+
+The database of Kloud itself is pinned to a version in the Compose file, and
+changes when you use a newer Compose file.

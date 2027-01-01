@@ -243,6 +243,17 @@ async function plan(db: PoolClient, actor: User, item: Item, to: string) {
       problems.push('Wait until the current work on this database is done')
     if (!next.capabilities.includes('databases-v1'))
       problems.push(`${next.name} is not set up for databases`)
+    // An older connector only knows the version that was there before these.
+    else if (!next.capabilities.includes('database-versions-v1')) {
+      const { version } = (
+        await db.query(
+          'SELECT version FROM database_resources WHERE id=$1 AND engine=$2',
+          [item.id, 'postgres'],
+        )
+      ).rows[0] ?? { version: null }
+      if (version && version !== '17.6')
+        problems.push(`Update the connector on ${next.name} first`)
+    }
     const open = (
       await db.query('SELECT port FROM database_public WHERE resource=$1', [
         item.id,

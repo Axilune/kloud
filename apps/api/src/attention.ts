@@ -143,6 +143,14 @@ async function listAttention(user: User): Promise<Attention[]> {
           `Its volume holds ${size(volume.size)}, which is ${Math.round(volume.share!)}% of ${app.servers.join(' and ')}. The limit is ${volume.limit}%.`,
           [open('Look at it')],
         )
+    if (app.type === 'database' && app.update)
+      add(
+        'database-update',
+        'warning',
+        `${app.name} misses security updates`,
+        `It runs ${app.kind} ${app.version}, and ${app.update} is out. Updating keeps the data and takes a short restart.`,
+        [open('Update it')],
+      )
     if (app.type === 'database') {
       const row = databases.find((item) => item.id === app.id)
       if (!row) continue

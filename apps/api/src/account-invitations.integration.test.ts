@@ -215,7 +215,7 @@ test(
         capabilities: ['connectors.manage'],
       })
       assert.equal(newInvite.status, 201, await newInvite.clone().text())
-      const newSecret = new URL(
+      let newSecret = new URL(
         (await newInvite.json()).enrollmentUrl,
       ).hash.slice(1)
       const pending = (
@@ -252,6 +252,31 @@ test(
       assert.equal((await edit({ ...grants, disabled: false })).status, 409)
       const edited = await edit(grants)
       assert.equal(edited.status, 200, await edited.clone().text())
+      // A new link for them ends the old one and promises the same.
+      const renew = (who: string) =>
+        request(`/admin/users/${who}/enrollment`, sessions.owner, {})
+      const renewed = await renew(pending.id)
+      assert.equal(renewed.status, 200, await renewed.clone().text())
+      const link = new URL((await renewed.json()).enrollmentUrl)
+      assert.equal(link.origin, publicOrigin)
+      const old = newSecret
+      newSecret = link.hash.slice(1)
+      assert.notEqual(newSecret, old)
+      assert.equal(
+        (await request('/auth/invitation?token=' + encodeURIComponent(old)))
+          .status,
+        404,
+      )
+      assert.equal(
+        (
+          await request(
+            '/auth/invitation?token=' + encodeURIComponent(newSecret),
+          )
+        ).status,
+        200,
+      )
+      // Someone who accepted keeps their password.
+      assert.equal((await renew(friend)).status, 409)
       assert.deepEqual(
         (
           await pool.query(

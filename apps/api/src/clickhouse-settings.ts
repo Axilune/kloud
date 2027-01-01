@@ -26,6 +26,15 @@ export async function migrateClickhouseSettings(db: Database) {
     INSERT INTO migrations(version) VALUES(55);
   `)
 }
+/** What a job can be changes with every feature, so the code checks it. */
+export async function migrateDatabaseVersions(db: Database) {
+  if ((await db.query('SELECT 1 FROM migrations WHERE version=56')).rowCount)
+    return
+  await db.query(`
+    ALTER TABLE database_jobs DROP CONSTRAINT IF EXISTS database_jobs_kind_check;
+    INSERT INTO migrations(version) VALUES(56);
+  `)
+}
 
 const keep = z.union([
   z.enum(['default', 'off']),

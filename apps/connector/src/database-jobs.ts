@@ -24,6 +24,8 @@ import { guard, guestHost, guestNetwork, guestOf, networkOf } from './guest.js'
 import {
   databaseContainer,
   databaseEngines,
+  databaseImage,
+  databaseUpdate,
   restoreProblem,
   type ClickhouseSettings,
   type DatabaseEngine,
@@ -37,6 +39,7 @@ import {
   demandSecrets,
   drivers,
   emptyClickhouse,
+  settingFiles,
   type ClickhouseFiles,
   type Contents,
   type Context,
@@ -80,6 +83,8 @@ type Job = {
   /** For ClickHouse. */
   settings?: ClickhouseSettings
   logs?: 'queries' | 'server'
+  /** The version to update to. */
+  to?: string
   guest?: unknown
 }
 /** How files travel between a person and this server, through the API. */
@@ -110,11 +115,13 @@ function identifiers(job: Job) {
     !Object.hasOwn(drivers, engineName)
   )
     throw new Error('Invalid database job identity')
-  const info = databaseEngines[engineName]
-  if (job.version !== info.version)
+  const { label, items } = databaseEngines[engineName]
+  const image = databaseImage(engineName, job.version)
+  if (!image)
     throw new Error(
-      `This server runs ${info.label} ${info.version}. Update its connector to use ${job.version}.`,
+      `Update the connector on this server to use ${label} ${job.version}.`,
     )
+  const info = { label, items, version: job.version, image }
   return {
     engineName,
     info,
@@ -344,7 +351,10 @@ async function provision(
           {
             Type: 'volume',
             Source: volume,
-            Target: driver.data,
+            Target:
+              typeof driver.data === 'function'
+                ? driver.data(info.version)
+                : driver.data,
           },
         ],
         LogConfig: {
@@ -389,6 +399,157 @@ async function provision(
     await delay(500, undefined, { signal })
   }
   await driver.prepare?.(context)
+}
+const oldName = (container: string) => `${container}-before-update`
+const absent = (error: unknown) =>
+  error instanceof Error && error.message.startsWith('Docker GET failed (404):')
+/** Goes back to the container from before an update that did not finish. */
+async function undoUpdate(
+  job: Job,
+  config: ConnectorConfig,
+  signal: AbortSignal,
+) {
+  const { container } = identifiers(job)
+  const find = (name: string) =>
+    engine(config.dockerSocket, 'GET', `/containers/${name}/json`).catch(
+      (error) => {
+        if (absent(error)) return undefined
+        throw error
+      },
+    )
+  const old = await find(oldName(container))
+  if (!old) return
+  if (old.Config.Labels?.['kloud.database'] !== job.resource)
+    throw new Error('Database container ownership does not match this resource')
+  if (await find(container)) {
+    await ownedContainer(job, config)
+    await docker(config, ['rm', '--force', container], signal)
+  }
+  await docker(config, ['rename', oldName(container), container], signal)
+  await docker(config, ['start', container], signal)
+}
+/**
+ * The same database in a container of a newer version. The old container stays
+ * until the new one works, and both use the same volume, one after the other.
+ */
+async function update(
+  job: Job,
+  config: ConnectorConfig,
+  stage: string,
+  signal: AbortSignal,
+) {
+  const { container, driver, engineName, info } = identifiers(job)
+  if (!job.to || databaseUpdate(engineName, job.version) !== job.to)
+    throw new Error('This version cannot use the data of the one before it')
+  const image = databaseImage(engineName, job.to)!
+  await undoUpdate(job, config, signal)
+  const done = { state: 'succeeded', result: { version: job.to } }
+  const old = await ownedContainer(job, config)
+  if (old.Config.Image === image) return done
+  await docker(config, ['pull', '--quiet', image], signal)
+  const before = await engine(
+    config.dockerSocket,
+    'GET',
+    `/images/${old.Image}/json`,
+  )
+  const files: { path: string; copy: string }[] = []
+  for (const [index, path] of settingFiles.entries()) {
+    const copy = join(stage, `setting-${index}`)
+    try {
+      await docker(config, ['cp', `${container}:${path}`, copy], signal)
+      files.push({ path, copy })
+    } catch (error) {
+      if (!/could not find the file|no such file/i.test(String(error)))
+        throw error
+    }
+  }
+  const networks = Object.entries<any>(old.NetworkSettings.Networks ?? {})
+  const endpoint = (network: any) => ({
+    Aliases: [
+      ...new Set([
+        container,
+        ...(network.Aliases ?? []).filter(
+          (name: string) => name !== old.Id.slice(0, 12),
+        ),
+      ]),
+    ],
+  })
+  const context = contextOf(job, config, signal)
+  await docker(config, ['stop', '--time', '120', container], signal)
+  try {
+    await docker(config, ['rename', container, oldName(container)], signal)
+    const [first, ...others] = networks
+    const made = await engine(
+      config.dockerSocket,
+      'POST',
+      `/containers/create?name=${container}`,
+      {
+        Image: image,
+        // What the old image set describes the old version.
+        Env: old.Config.Env.filter(
+          (entry: string) => !(before.Config.Env ?? []).includes(entry),
+        ),
+        ...(driver.command ? { Cmd: driver.command } : {}),
+        Labels: Object.fromEntries(
+          Object.entries(old.Config.Labels ?? {}).filter(([name]) =>
+            name.startsWith('kloud.'),
+          ),
+        ),
+        Healthcheck: old.Config.Healthcheck,
+        HostConfig: old.HostConfig,
+        ...(first
+          ? {
+              NetworkingConfig: {
+                EndpointsConfig: { [first[0]]: endpoint(first[1]) },
+              },
+            }
+          : {}),
+      },
+    )
+    for (const [name, network] of others)
+      await engine(
+        config.dockerSocket,
+        'POST',
+        `/networks/${encodeURIComponent(name)}/connect`,
+        { Container: made.Id, EndpointConfig: endpoint(network) },
+      )
+    for (const { path, copy } of files) await context.copy(copy, path)
+    await docker(config, ['start', container], signal)
+    const deadline = Date.now() + 300000
+    while (true) {
+      const { State } = await ownedContainer(job, config)
+      if (
+        State.Health?.Status === 'healthy' &&
+        (!driver.ready || (await driver.ready(context)))
+      )
+        break
+      if (!State.Running || Date.now() > deadline)
+        throw new Error(`${info.label} ${job.to} did not start`)
+      await delay(1000, undefined, { signal })
+    }
+  } catch (error) {
+    const back = AbortSignal.timeout(120000)
+    const text = error instanceof Error ? error.message : 'The update failed'
+    try {
+      await undoUpdate(job, config, back)
+      // Nothing was renamed yet when stopping or renaming failed.
+      await docker(config, ['start', container], back)
+    } catch {
+      throw new Error(
+        `${text}. Going back to ${job.version} failed too, look at the server.`,
+      )
+    }
+    throw new Error(`${text}. It runs ${job.version} again.`)
+  }
+  await docker(config, ['rm', oldName(container)], signal)
+  let log = ''
+  try {
+    await driver.updated?.(context)
+  } catch (error) {
+    log = `The update worked. Some indexes could not be built again: ${error instanceof Error ? error.message : ''}`
+  }
+  if (!old.State.Running) await context.act('stop')
+  return { ...done, log }
 }
 /** Uses other settings, or the old ones again when it does not start. */
 async function configure(
@@ -494,7 +655,7 @@ async function examine(
 ): Promise<Contents> {
   const { driver, engineName } = identifiers(job)
   const contents = await driver.inspect(contextOf(job, config, signal), path)
-  const problem = restoreProblem(engineName, contents)
+  const problem = restoreProblem(engineName, contents, job.version)
   if (problem) throw new Error(problem)
   return contents
 }
@@ -916,6 +1077,8 @@ export async function executeDatabaseJob(
   const archive = join(stage, 'archive.dump')
   try {
     if (job.kind === 'reconcile') {
+      if (job.reconciliation?.unknown_kind === 'update')
+        await undoUpdate(job, config, signal)
       if (
         !job.reconciliation ||
         !uuidPattern.test(job.reconciliation.unknown_job)
@@ -1037,6 +1200,7 @@ export async function executeDatabaseJob(
         )
       return { state: 'succeeded', result: {} }
     }
+    if (job.kind === 'update') return await update(job, config, stage, signal)
     const data = await ownedContainer(job, config)
     if (['tables', 'inspect', 'replace'].includes(job.kind)) {
       if (!data.State.Running)

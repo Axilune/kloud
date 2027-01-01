@@ -300,7 +300,9 @@ test(
         409,
         'the server does not manage databases yet',
       )
-      await pool.query("UPDATE connectors SET capabilities=ARRAY['postgres']")
+      await pool.query(
+        "UPDATE connectors SET capabilities=ARRAY['postgres','database-versions-v1']",
+      )
       const created = await request('maker', '/apps', 'POST', database)
       assert.equal(created.status, 201, JSON.stringify(created.body))
       assert.deepEqual(names(await request('maker', '/apps')), [

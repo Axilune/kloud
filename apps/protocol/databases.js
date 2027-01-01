@@ -2,8 +2,8 @@
 export const databaseEngines = {
   postgres: {
     label: 'PostgreSQL',
-    version: '17.6',
-    image: 'postgres:17.6-alpine',
+    version: '18.7',
+    image: 'postgres:18.7-alpine',
     port: 5432,
     items: 'tables',
     extension: 'dump',
@@ -122,6 +122,41 @@ export const clickhouseDefaults = {
   concurrent: null,
   custom: '',
 }
+/**
+ * Other versions of an engine, next to the one in the list above. A new
+ * database can use those with `offer`. The rest only keep running until
+ * someone updates them, so an old version must never be taken out of here.
+ */
+const otherVersions = {
+  postgres: [
+    { version: '19.0', image: 'postgres:19.0-alpine', offer: true },
+    { version: '17.12', image: 'postgres:17.12-alpine', offer: true },
+    { version: '17.6', image: 'postgres:17.6-alpine' },
+  ],
+}
+const everyVersion = (engine) => {
+  const { version, image } = databaseEngines[engine]
+  return [{ version, image, offer: true }, ...(otherVersions[engine] ?? [])]
+}
+/** What a new database can run, the usual one first. */
+export const offeredVersions = (engine) =>
+  everyVersion(engine)
+    .filter((item) => item.offer)
+    .map((item) => item.version)
+export const databaseImage = (engine, version) =>
+  everyVersion(engine).find((item) => item.version === version)?.image ?? null
+/** The newer version that reads the same files, or null when there is none. */
+export function databaseUpdate(engine, version) {
+  const now = numbers(version)
+  const next = offeredVersions(engine).find((item) => {
+    const to = numbers(item)
+    return to[0] === now[0] && (engine === 'postgres' || to[1] === now[1])
+  })
+  if (!next) return null
+  const to = numbers(next)
+  const at = to.findIndex((part, index) => part !== (now[index] ?? 0))
+  return at >= 0 && to[at] > (now[at] ?? 0) ? next : null
+}
 export const databaseEngineNames = Object.keys(databaseEngines)
 /** Redis and the projects that started as copies of it. */
 export const keyValueEngines = ['redis', 'valkey', 'keydb']
@@ -136,8 +171,12 @@ const numbers = (version) => version.split(/[^0-9]+/).map(Number)
  * Why a backup cannot go into a database, or null when it can.
  * `format` is the number at the start of a Redis, Valkey or KeyDB file.
  */
-export function restoreProblem(engine, backup) {
-  const target = databaseEngines[engine]
+export function restoreProblem(
+  engine,
+  backup,
+  version = databaseEngines[engine].version,
+) {
+  const target = { ...databaseEngines[engine], version }
   const source = databaseEngines[backup.engine]
   if (!source) return 'Kloud does not know this type of backup'
   if (

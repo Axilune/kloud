@@ -32,6 +32,8 @@ import { keptPlace } from './runtime-names.js'
 import {
   databaseContainer,
   databaseEngineNames,
+  databaseUpdate,
+  offeredVersions,
   databaseEngines,
   keyValueEngines,
   restoreProblem,
@@ -50,7 +52,7 @@ export const createBody = z
     name: z.string().trim().min(1).max(100),
     connector_id: uuid,
     engine: z.enum(databaseEngineNames).default('postgres'),
-    /** Only the one that Kloud runs; older clients still send it. */
+    /** One of `offeredVersions`, or nothing for the usual one. */
     version: z.string().max(20).optional(),
     request_key: uuid,
   })
@@ -127,7 +129,12 @@ const policyBody = z
 export const recovery = new Hono<Env>()
 recovery.use('*', requireUser)
 const base = '/projects/:project/databases'
-async function activeHost(db: DB, id: string, engine?: DatabaseEngine) {
+async function activeHost(
+  db: DB,
+  id: string,
+  engine?: DatabaseEngine,
+  version?: string,
+) {
   const host = (
     await db.query(
       "SELECT capabilities FROM connectors WHERE id=$1 AND NOT revoked AND 'postgres'=ANY(capabilities)",
@@ -145,6 +152,13 @@ async function activeHost(db: DB, id: string, engine?: DatabaseEngine) {
   )
     throw new HTTPException(409, {
       message: `Update the connector on this server to run ${databaseEngines[engine].label}`,
+    })
+  if (
+    engine === 'postgres' &&
+    !host.capabilities.includes('database-versions-v1')
+  )
+    throw new HTTPException(409, {
+      message: `Update the connector on this server to run PostgreSQL ${version}`,
     })
 }
 /** An older connector would mistake a job it does not know for another one. */
@@ -167,7 +181,12 @@ async function resource(
   input: z.infer<typeof createBody>,
 ) {
   const { engine } = input
-  await activeHost(db, input.connector_id, engine)
+  const version = input.version ?? databaseEngines[engine].version
+  if (!offeredVersions(engine).includes(version))
+    throw new HTTPException(400, {
+      message: `Kloud does not offer ${databaseEngines[engine].label} ${version}`,
+    })
+  await activeHost(db, input.connector_id, engine, version)
   if (await demandServerAllowed(db, project, input.connector_id))
     await demandRestrictions(db, input.connector_id)
   const keyValue = keyValueEngines.includes(engine)
@@ -187,7 +206,7 @@ async function resource(
       input.slug,
       input.name,
       input.connector_id,
-      databaseEngines[engine].version,
+      version,
       seal(credentials),
       engine,
     ],
@@ -488,6 +507,37 @@ recovery.post(`${base}/:id/operations`, async (c) => {
       db,
     )
     return enqueue(db, user, id, body.action, body.request_key)
+  })
+  return c.json({ id: job }, 202)
+})
+recovery.post(`${base}/:id/update`, async (c) => {
+  const id = uuid.parse(c.req.param('id'))
+  const body = z
+    .object({ request_key: uuid })
+    .strict()
+    .parse(await c.req.json())
+  const job = await permissionTransaction(c.get('user'), async (db, user) => {
+    await demandDatabase(user, c.req.param('project'), 'manage', id, db)
+    const row = (
+      await db.query(
+        `SELECT r.engine,r.version,'database-versions-v1'=ANY(c.capabilities) AS ready,
+           EXISTS(SELECT 1 FROM database_jobs j WHERE j.resource=r.id AND j.kind='update' AND j.state IN ('queued','running') AND j.request_key<>$2) AS busy
+         FROM database_resources r JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1 FOR UPDATE OF r`,
+        [id, body.request_key],
+      )
+    ).rows[0]
+    const to = databaseUpdate(row.engine, row.version)
+    if (!to || row.busy)
+      throw new HTTPException(409, {
+        message: row.busy
+          ? 'This database is being updated already'
+          : 'There is no update for this database',
+      })
+    if (!row.ready)
+      throw new HTTPException(409, {
+        message: 'Update the connector on this server first',
+      })
+    return enqueue(db, user, id, 'update', body.request_key, { to })
   })
   return c.json({ id: job }, 202)
 })
@@ -1219,7 +1269,9 @@ recoveryWorker.post('/connectors/recovery/claim', async (c) => {
         ? { settings: unseal(row.config.settings) }
         : row.kind === 'clear-logs'
           ? { logs: row.config.logs }
-          : {}),
+          : row.kind === 'update'
+            ? { to: row.config.to }
+            : {}),
     }
   })
   return c.json({ job })
@@ -1407,6 +1459,11 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
           [body.pruned, row.policy, row.resource],
         )
     }
+    if (row.kind === 'update' && body.state === 'succeeded')
+      await db.query('UPDATE database_resources SET version=$2 WHERE id=$1', [
+        row.resource,
+        row.config.to,
+      ])
     if (row.kind === 'configure' && body.state === 'succeeded')
       await db.query(
         'UPDATE database_resources SET encrypted_settings=$2 WHERE id=$1',

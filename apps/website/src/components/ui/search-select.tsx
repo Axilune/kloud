@@ -27,7 +27,7 @@ interface Choice {
   group: string
 }
 const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean)
-const matches = (_: string, search: string, keywords: string[] = []) => {
+export const matches = (_: string, search: string, keywords: string[] = []) => {
   const text = keywords.join(' ').toLowerCase()
   return words(search).every((word) => text.includes(word)) ? 1 : 0
 }

@@ -626,3 +626,92 @@ for (const width of [360, 1280, 2560])
       ).toBeLessThanOrEqual(0)
     }
   })
+
+test('the name of an app opens a list to hop to another one', async ({
+  page,
+}) => {
+  await workspace(page, {
+    answers: {
+      'GET /projects/shop/applications/worker': {
+        slug: 'worker',
+        name: 'Worker',
+        type: 'application',
+        can_update: true,
+        can_deploy: true,
+      },
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=logs')
+  const name = page.getByRole('heading', { level: 1 }).getByRole('button')
+  await name.click()
+  const search = page.getByRole('combobox', { name: 'Find an app or database' })
+  await expect(search).toBeFocused()
+  await search.fill('worker')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await expect(page.getByRole('option')).toHaveAttribute(
+    'href',
+    /applications\/worker\?tab=logs$/,
+  )
+  await search.press('Enter')
+  await expect(page).toHaveURL(/applications\/worker\?tab=logs$/)
+  await expect(name).toHaveText('Worker')
+})
+
+test('a database is updated only after a question', async ({ page }) => {
+  const now = new Date().toISOString()
+  const { calls, database } = await workspace(page, {
+    answers: {
+      'GET /apps': {
+        own_name: 'Root Space',
+        can_create_project: true,
+        spaces: [],
+        projects: [
+          {
+            slug: 'shop',
+            name: 'Shop',
+            standalone: false,
+            space: null,
+            can_manage: true,
+            can_create: true,
+          },
+        ],
+        apps: [
+          {
+            type: 'database',
+            id: '40000000-0000-4000-8000-000000000001',
+            project: 'shop',
+            slug: 'data',
+            name: 'Data',
+            tag: null,
+            kind: 'PostgreSQL',
+            version: '17.6',
+            update: '17.12',
+            state: 'running',
+            deployment: null,
+            deployed: now,
+            addresses: [],
+            servers: ['Cloud'],
+            memory: null,
+            memory_limit: null,
+            memory_warning: null,
+            volumes: [],
+            cpu: null,
+            trend: [],
+            can_deploy: false,
+          },
+        ],
+      },
+    },
+  })
+  await page.goto(database)
+  await expect(
+    page.getByRole('button', { name: 'Space: Root Space. Switch space' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Update to 17.12' }).click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('no backup yet')
+  expect(calls).toHaveLength(0)
+  await question.getByRole('button', { name: 'Update now' }).click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]!.path).toBe(`${database}/update`)
+})

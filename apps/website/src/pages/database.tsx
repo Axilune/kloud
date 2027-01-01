@@ -1,3 +1,4 @@
+import { AppSwitcher } from '../app-switcher'
 import { RotateCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
@@ -44,6 +45,7 @@ const jobNames: Record<string, string> = {
   'test-destination': 'Test a place for backups',
   reconcile: 'Check the server',
   configure: 'Change settings',
+  update: 'Update',
   'clear-logs': 'Clear its own logs',
 }
 export function DatabasePage({
@@ -83,6 +85,10 @@ export function DatabasePage({
   ]
   const tab = activeTab(tabs, wanted)
   const last = lastBackup(detail)
+  const newest = app?.update
+  const updating = !!detail?.jobs.some(
+    (job) => job.kind === 'update' && ['queued', 'running'].includes(job.state),
+  )
   const post = (name: string, to: string, body: object = {}) =>
     void action.run(name, () =>
       api(`${path}${to}`, 'POST', {
@@ -99,6 +105,13 @@ export function DatabasePage({
           ? [{ label: home.name, to: `/projects/${project}` }]
           : []),
       ]}
+      switcher={
+        <AppSwitcher
+          app={app}
+          title={resource?.name ?? app?.name ?? 'Database'}
+          tab={wanted}
+        />
+      }
       status={app && <StateMark state={app.state} />}
       actions={
         may.manage &&
@@ -151,6 +164,38 @@ export function DatabasePage({
       {confirmationDialog}
       <ErrorMessage message={action.error} />
       {list && !resource && <Nothing title="This database does not exist" />}
+      {resource && newest && tab === 'overview' && (
+        <Card>
+          <h2>
+            {databaseEngines[resource.engine].label} {newest} is out
+          </h2>
+          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+            This database runs {resource.version}. The update fixes security
+            problems, keeps the data and restarts the database, usually within a
+            minute. If the new version does not start, Kloud goes back to{' '}
+            {resource.version}.
+          </p>
+          {may.manage && (
+            <Button
+              variant="primary"
+              className="self-start"
+              disabled={!!action.busy || updating}
+              onClick={async () => {
+                if (
+                  await confirm({
+                    title: `Update ${resource.name} to ${newest}?`,
+                    description: `Apps lose their connection for a moment. ${last ? `Last backup: ${last.text}.` : 'This database has no backup yet. Make one first if the data matters.'}`,
+                    actionLabel: 'Update now',
+                  })
+                )
+                  post('update', '/update')
+              }}
+            >
+              {updating ? 'Updating…' : `Update to ${newest}`}
+            </Button>
+          )}
+        </Card>
+      )}
       {resource && tab === 'overview' && (
         <div className="grid gap-4 desk:grid-cols-2">
           <Card>

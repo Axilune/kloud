@@ -169,36 +169,38 @@ export function Users({
                         projects={projects}
                         action={action}
                       />
-                      {current.id !== user.id && !user.enrolled && (
-                        <QuickTip content="Regenerate invitation">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label={`Regenerate invitation for ${user.username}`}
-                            onClick={async () => {
-                              if (
-                                await confirmAction({
-                                  title: 'Replace invitation',
-                                  description: `Replace ${user.username}'s pending invitation? The previous link will stop working.`,
-                                  actionLabel: 'Replace invitation',
-                                })
-                              )
-                                void action(
-                                  `/admin/users/${user.id}/enrollment`,
-                                  'POST',
-                                  {},
+                      {current.id !== user.id &&
+                        user.invited &&
+                        !user.disabled && (
+                          <QuickTip content="Regenerate invitation">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              aria-label={`Regenerate invitation for ${user.username}`}
+                              onClick={async () => {
+                                if (
+                                  await confirmAction({
+                                    title: 'Replace invitation',
+                                    description: `Replace ${user.username}'s pending invitation? The previous link will stop working.`,
+                                    actionLabel: 'Replace invitation',
+                                  })
                                 )
-                            }}
-                          >
-                            <KeyRound
-                              data-icon="inline-start"
+                                  void action(
+                                    `/admin/users/${user.id}/enrollment`,
+                                    'POST',
+                                    {},
+                                  )
+                              }}
+                            >
+                              <KeyRound
+                                data-icon="inline-start"
 
-                              aria-hidden="true"
-                            />
-                          </Button>
-                        </QuickTip>
-                      )}
+                                aria-hidden="true"
+                              />
+                            </Button>
+                          </QuickTip>
+                        )}
                     </div>
                   )}
                 </TableCell>

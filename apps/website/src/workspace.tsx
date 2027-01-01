@@ -28,6 +28,9 @@ export interface AppRow {
   servers: string[]
   memory: number | null
   memory_limit: number | null
+  /** Of a database, and the newer one that it can update to. */
+  version?: string
+  update?: string | null
   /** Set by a person. Only changes the color. */
   memory_warning: number | null
   volumes: Volume[]
@@ -52,6 +55,8 @@ export interface ProjectRow {
   can_create: boolean
 }
 export interface AppList {
+  /** Absent in the answer of an older API. */
+  own_name?: string
   can_create_project: boolean
   spaces: { id: string; name: string }[]
   projects: ProjectRow[]
@@ -151,7 +156,7 @@ export function WorkspaceProvider({
       list?.projects.some((item) => !item.space) ||
       !list?.spaces.length
     const spaces = [
-      ...(own ? [{ id: ownSpace, name: user.username }] : []),
+      ...(own ? [{ id: ownSpace, name: list?.own_name ?? 'Root Space' }] : []),
       ...(list?.spaces ?? []),
     ]
     const current =

@@ -1,5 +1,9 @@
 import { accountsEnabled, withAccounts } from './global-accounts.js'
-import { accountTable, inviteAccount } from './account-invitations.js'
+import {
+  accountTable,
+  inviteAccount,
+  renewInvitation,
+} from './account-invitations.js'
 import {
   organizationBrowserQuery,
   currentOrganization,
@@ -13,7 +17,7 @@ import { pool } from './db.js'
 import { requireUser, currentUser, type Env } from './auth.js'
 import { runtimeRequestSchema } from '@kloud/protocol/platform'
 import { connectorRpc, disconnectConnector } from './connector-rpc.js'
-import { digest, token, browserOrigin } from './security.js'
+import { digest, token, invitationOrigin } from './security.js'
 import { clearFactors } from './auth-factors.js'
 import {
   hasServer,
@@ -223,7 +227,7 @@ dashboard.post('/admin/users', async (c) => {
   })
   return c.json(
     {
-      enrollmentUrl: `${browserOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`,
+      enrollmentUrl: `${invitationOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`,
     },
     201,
   )
@@ -336,11 +340,23 @@ dashboard.post('/admin/users/:id/enrollment', async (c) => {
       { error: 'Use the recovery CLI to reset your own enrollment' },
       400,
     )
-  if (accountsEnabled())
-    throw new HTTPException(409, {
-      message:
-        'Shared account recovery must be performed by the account owner or the recovery CLI; invite by email instead',
-    })
+  if (accountsEnabled()) {
+    const made = await permissionTransaction(
+      c.get('user'),
+      async (db, actor) => {
+        demandServer(actor, 'users.manage')
+        return renewInvitation(
+          db,
+          actor,
+          currentOrganization()?.slug ?? 'default',
+          id,
+        )
+      },
+    )
+    const { sendInvitation } = await import('./invitation-email.js')
+    const sent = await sendInvitation(made.email, made.invitationUrl)
+    return c.json({ enrollmentUrl: made.invitationUrl, sent })
+  }
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'users.manage')
     const user = (
@@ -363,7 +379,7 @@ dashboard.post('/admin/users/:id/enrollment', async (c) => {
     )
   })
   return c.json({
-    enrollmentUrl: `${browserOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`,
+    enrollmentUrl: `${invitationOrigin(c)}/enroll${organizationBrowserQuery()}#${invitation}`,
   })
 })
 dashboard.get('/admin/connectors', async (c) =>

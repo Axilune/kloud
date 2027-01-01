@@ -81,6 +81,12 @@ export function browserOrigin(c: Context) {
     : undefined
   return isAllowedOrigin(hint) ? hint : publicOrigin
 }
+/**
+ * Where an invitation points to. It opens on someone else's computer, where an
+ * address such as localhost means something else.
+ */
+export const invitationOrigin = (c: Context) =>
+  publicOrigin.startsWith('https:') ? publicOrigin : browserOrigin(c)
 export const secureCookies = (c: Context) =>
   browserOrigin(c).startsWith('https:')
 export const rpID = process.env.WEBAUTHN_RP_ID || new URL(publicOrigin).hostname

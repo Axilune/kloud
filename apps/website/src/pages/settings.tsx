@@ -5,7 +5,8 @@ import { api, hasServer, type Project } from '../api'
 import { AppearanceSettings } from '../appearance'
 import { ErrorMessage, useLive } from '../components'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
-import { Button } from '../components/ui/controls'
+import { Button, Input } from '../components/ui/controls'
+import { Form } from '../components/ui/form'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Inventory } from '../container-inventory'
 import { DnsProviders } from '../dns'
@@ -55,6 +56,9 @@ export function SettingsPage() {
           </Row>
         )}
       </RowList>
+      {space === ownSpace && user.admin && (
+        <SpaceName key={spaceName} name={spaceName} onSaved={refresh} />
+      )}
       <AppearanceSettings user={user} onSaved={refresh} />
       {row &&
         (data!.can_manage ? (
@@ -115,6 +119,39 @@ export function SettingsPage() {
           </Section>
         ))}
     </Page>
+  )
+}
+
+function SpaceName({ name, onSaved }: { name: string; onSaved: () => void }) {
+  const [value, setValue] = useState(name)
+  const { busy, error, run } = useAction(onSaved)
+  const wanted = value.trim()
+  return (
+    <Section title="Name of this space">
+      <Form
+        layout="inline"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void run('name', () =>
+            api('/organizations/current', 'PATCH', { name: wanted }),
+          )
+        }}
+      >
+        <Field className="w-sm max-w-full">
+          <FieldLabel>Name</FieldLabel>
+          <Input
+            required
+            maxLength={100}
+            value={value}
+            onChange={(event) => setValue(event.target.value)}
+          />
+        </Field>
+        <Button type="submit" disabled={!!busy || !wanted || wanted === name}>
+          Save
+        </Button>
+      </Form>
+      <ErrorMessage message={error} />
+    </Section>
   )
 }
 

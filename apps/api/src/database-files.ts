@@ -170,10 +170,14 @@ async function demandSource(
 ) {
   const target = (
     await db.query(
-      'SELECT engine,connector_id FROM database_resources WHERE id=$1',
+      'SELECT engine,version,connector_id FROM database_resources WHERE id=$1',
       [id],
     )
-  ).rows[0] as { engine: DatabaseEngine; connector_id: string }
+  ).rows[0] as {
+    engine: DatabaseEngine
+    version: string
+    connector_id: string
+  }
   if ('transfer' in source) {
     const file = (
       await db.query(
@@ -197,12 +201,16 @@ async function demandSource(
       message:
         'This backup is on another server. Download it and upload it here, or keep backups in an S3 storage.',
     })
-  const problem = restoreProblem(target.engine, {
-    engine: archive.engine,
-    version: archive.metadata.sourceVersion,
-    format: archive.metadata.rdb,
-    native: archive.metadata.native,
-  })
+  const problem = restoreProblem(
+    target.engine,
+    {
+      engine: archive.engine,
+      version: archive.metadata.sourceVersion,
+      format: archive.metadata.rdb,
+      native: archive.metadata.native,
+    },
+    target.version,
+  )
   if (problem) throw new HTTPException(409, { message: problem })
   return { archive: source.archive, source: archive.resource }
 }

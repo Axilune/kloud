@@ -89,6 +89,7 @@ test(
         'proxy',
         'forwarding',
         'postgres',
+        'database-versions-v1',
         'runtime',
         'cloudflare-v1',
       ]
@@ -240,6 +241,13 @@ test(
         { person: 'newcomer' },
       )
       assert.match(invited.body.enrollmentUrl, /\/enroll/)
+      // Adding them again before they accept makes a new link.
+      const again = await request('owner', `/spaces/${space}/members`, 'POST', {
+        person: 'newcomer',
+      })
+      assert.equal(again.body.id, invited.body.id)
+      assert.match(again.body.enrollmentUrl, /\/enroll/)
+      assert.notEqual(again.body.enrollmentUrl, invited.body.enrollmentUrl)
       assert.deepEqual(
         (
           await pool.query(

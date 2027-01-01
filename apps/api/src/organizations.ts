@@ -46,7 +46,7 @@ export async function ensureOrganizationRegistry() {
         `ALTER TABLE kloud_organizations ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT ''; ALTER TABLE kloud_organizations ADD COLUMN IF NOT EXISTS website text NOT NULL DEFAULT ''`,
       )
       await rawPool.query(`INSERT INTO kloud_organizations(slug,name,schema_name)
-      VALUES('default','Default organization',current_schema()) ON CONFLICT(slug) DO NOTHING`)
+      VALUES('default','Root Space',current_schema()) ON CONFLICT(slug) DO UPDATE SET name=EXCLUDED.name WHERE kloud_organizations.name='Default organization'`)
     })().catch((error) => {
       registryReady = undefined
       throw error

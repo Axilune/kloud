@@ -62,17 +62,22 @@ test(
         [member],
       )
       await pool.query(
-        "INSERT INTO connectors(id,name,token,capabilities) VALUES($1,'Host',$2,ARRAY['postgres'])",
+        "INSERT INTO connectors(id,name,token,capabilities) VALUES($1,'Host',$2,ARRAY['postgres','database-versions-v1'])",
         [host, digest(credential)],
       )
       const body = {
         slug: 'main',
         name: 'Main',
         connector_id: host,
-        version: '17.6',
+        version: '17.12',
         request_key: randomUUID(),
       }
       assert.equal((await request('', 'POST', body, 1)).status, 403)
+      // Databases keep running this one, but no new one starts with it.
+      assert.equal(
+        (await request('', 'POST', { ...body, version: '17.6' })).status,
+        400,
+      )
       const created = await request('', 'POST', body)
       assert.equal(created.status, 202, await created.clone().text())
       const data = (await created.json()) as any
@@ -281,6 +286,37 @@ test(
       assert.deepEqual(await (await machine('sync', { reports: [] })).json(), {
         databases: [],
       })
+      // An update is for the same main version, once, and by who manages it.
+      const update = (who = 0) =>
+        request(
+          `/${data.resource}/update`,
+          'POST',
+          { request_key: randomUUID() },
+          who,
+        )
+      assert.equal((await update()).status, 409)
+      await pool.query(
+        "UPDATE database_resources SET version='17.6' WHERE id=$1",
+        [data.resource],
+      )
+      assert.equal((await update(1)).status, 403)
+      assert.equal((await update()).status, 202)
+      assert.equal((await update()).status, 409)
+      let update17: any
+      do {
+        update17 = ((await (await machine('claim', {})).json()) as any).job
+        assert.ok(update17, 'the update is handed out')
+        await machine(`${update17.id}/result`, {
+          state: 'succeeded',
+          log: '',
+          result: {},
+          artifacts: [],
+          pruned: [],
+        })
+      } while (update17.kind !== 'update')
+      assert.deepEqual([update17.version, update17.to], ['17.6', '17.12'])
+      const after = (await (await request(`/${data.resource}`)).json()) as any
+      assert.equal(after.version, '17.12')
       await pool.query('UPDATE connectors SET revoked=true WHERE id=$1', [host])
       assert.equal((await machine('claim', {})).status, 401)
     } finally {

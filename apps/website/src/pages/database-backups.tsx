@@ -860,12 +860,16 @@ function RestoreDialog({
           item.permissions.restore &&
           (archive.metadata.kind !== 'disk' ||
             item.connector_id === resource.connector_id) &&
-          !restoreProblem(item.engine, {
-            engine: resource.engine,
-            version: archive.metadata.sourceVersion,
-            format: archive.metadata.rdb,
-            native: archive.metadata.native,
-          }),
+          !restoreProblem(
+            item.engine,
+            {
+              engine: resource.engine,
+              version: archive.metadata.sourceVersion,
+              format: archive.metadata.rdb,
+              native: archive.metadata.native,
+            },
+            item.version,
+          ),
       )
     : [resource]
   async function check() {
