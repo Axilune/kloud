@@ -8,6 +8,7 @@ import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
 import { updateProblem } from './kloud-updates.js'
 import { failureReason, wasCancelled } from './deploy-steps.js'
+import { wildcardProblems } from './wildcards.js'
 import { demandServer, hasConnector, hasServer } from './permissions.js'
 import { volumesOn } from './usage-limits.js'
 
@@ -23,6 +24,8 @@ export interface Fix {
     server?: string
     /** The backups of Kloud itself. */
     kloud?: true
+    /** Domains whose names share one certificate. */
+    wildcards?: true
     /** The version of Kloud and its updates. */
     updates?: true
     /** The page of one deployment. */
@@ -379,6 +382,16 @@ async function listAttention(user: User): Promise<Attention[]> {
             open: { kloud: true },
           },
         ],
+      })
+    for (const item of await wildcardProblems(pool))
+      list.push({
+        id: `wildcard:${item.id}`,
+        level: item.problem ? 'problem' : 'warning',
+        title: `*.${item.name} needs a certificate`,
+        detail: item.detail,
+        app: null,
+        since: null,
+        fixes: [{ label: 'Look at it', open: { wildcards: true } }],
       })
     const update = await updateProblem()
     if (update)

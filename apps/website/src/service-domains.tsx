@@ -1,5 +1,5 @@
 import { SearchSelect } from './components/ui/search-select'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { Trash2 } from 'lucide-react'
 import type { Domain } from '@kloud/protocol/platform'
 import { api, type ContainerRow } from './api'
@@ -29,6 +29,7 @@ import { Nothing, Row, RowList, Section } from './page'
 import { effectiveAddresses } from './server-addresses'
 import type { Host } from './service-configuration'
 import { useAction } from './use-action'
+import { GenerateName, useWildcards, wildcardOf } from './wildcard-names'
 
 interface Route {
   id: string
@@ -36,6 +37,12 @@ interface Route {
   certificate_state: 'ready' | 'pending' | 'error'
   certificate: CertificateDetails | null
   uploaded: UploadedCertificate | null
+  /** It shares a certificate with other names, which hides this one. */
+  wildcard?: {
+    name: string
+    expires: string | null
+    error: string | null
+  } | null
   dns_status?: DnsStatus
   cloudflare_tunnel?: string | null
   open?: boolean
@@ -47,6 +54,10 @@ interface Route {
   applied: string | null
   error: string | null
 }
+const describeShared = (shared: Route['wildcard']) =>
+  shared
+    ? `Unlisted. Uses the certificate of *.${shared.name}${shared.error && !shared.expires ? `, which is missing: ${shared.error}` : shared.expires ? '.' : ', which Kloud is getting now.'}`
+    : ''
 function routeState(route: Route): { state: State; label: string } {
   if (route.error) return { state: 'failed', label: 'Not working' }
   const waiting = route.cloudflare_tunnel
@@ -93,17 +104,25 @@ export function ServiceDomains({
   const [hostname, setHostname] = useState(''),
     [through, setThrough] = useState('server'),
     [record, setRecord] = useState(true)
+  const wildcards = useWildcards(canDeploy ? `project=${project}` : null)
   const cloudflare = through === 'cloudflare'
   const name = hostname.trim().toLowerCase()
   const zone = matchingZone(dns?.zones ?? [], name)
+  // Its DNS record is there already, for all names at once.
+  const shared = cloudflare ? undefined : wildcardOf(wildcards, name)
+  const formRef = useRef<HTMLFormElement>(null)
   const shown = data?.find((route) => route.id === open?.id)
   const keyOf = (item: ContainerRow) =>
     `${item.connector_id}:${item.container_id}`
   const hostOf = (id: string) => hosts.find((host) => host.id === id)
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
+    void save(event.currentTarget, name)
+  }
+  async function save(element: HTMLFormElement, name: string) {
+    const form = new FormData(element)
+    const shared = cloudflare ? undefined : wildcardOf(wildcards, name)
     const target = containers.find((item) => keyOf(item) === form.get('target'))
     const done = await run('save', async () => {
       if (!target) throw new Error('Deploy the app first.')
@@ -128,7 +147,9 @@ export function ServiceDomains({
         })
         return
       }
-      const entry = String(form.get('entry') || target.connector_id)
+      const entry = String(
+        shared?.connector_id || form.get('entry') || target.connector_id,
+      )
       const { id } = await api<{ id: string }>(path, 'POST', {
         connector_id: entry,
         ...(entry === target.connector_id
@@ -137,7 +158,7 @@ export function ServiceDomains({
         config,
       })
       const address = effectiveAddresses(hostOf(entry)).ipv4
-      if (zone && record && address)
+      if (!shared && zone && record && address)
         await api(`${path}/${id}/dns`, 'POST', {
           zone: zone.id,
           type: 'A',
@@ -181,7 +202,8 @@ export function ServiceDomains({
                     {route.cloudflare_tunnel
                       ? 'Visitors arrive at Cloudflare, which also provides the certificate.'
                       : config.https
-                        ? describeCertificate(
+                        ? describeShared(route.wildcard) ||
+                          describeCertificate(
                             route.certificate,
                             route.uploaded,
                           ) ||
@@ -206,24 +228,26 @@ export function ServiceDomains({
                         {route.error || route.certificate?.error}
                       </span>
                     )}
-                    {own && dnsMoved(server, route.dns_status) && (
-                      <span className="block text-status-warning">
-                        The address of the server changed. Update the DNS
-                        record.
-                      </span>
-                    )}
+                    {own &&
+                      !route.wildcard &&
+                      dnsMoved(server, route.dns_status) && (
+                        <span className="block text-status-warning">
+                          The address of the server changed. Update the DNS
+                          record.
+                        </span>
+                      )}
                   </>
                 }
               >
                 <StateMark state={status.state} label={status.label} />
-                {own && (
+                {own && !route.wildcard && (
                   <Button
                     onClick={() => setOpen({ id: route.id, kind: 'dns' })}
                   >
                     DNS record
                   </Button>
                 )}
-                {own && route.target_connector && (
+                {own && route.target_connector && !route.wildcard && (
                   <Button
                     disabled={!!busy}
                     onClick={async () => {
@@ -262,7 +286,7 @@ export function ServiceDomains({
                     DNS has changed
                   </Button>
                 )}
-                {own && config.https && (
+                {own && config.https && !route.wildcard && (
                   <Button
                     onClick={() =>
                       setOpen({ id: route.id, kind: 'certificate' })
@@ -324,8 +348,37 @@ export function ServiceDomains({
       {canDeploy && (
         <Section title="Add a domain">
           <Card>
-            <Form onSubmit={save} onChange={() => error && setError('')}>
+            <Form
+              ref={formRef}
+              onSubmit={submit}
+              onChange={() => error && setError('')}
+            >
               <FieldSet disabled={!!busy} className="flex flex-col gap-4">
+                {!cloudflare && !!wildcards.length && (
+                  <div className="flex flex-col gap-2">
+                    <GenerateName
+                      wildcards={wildcards}
+                      disabled={!!busy || !containers.length}
+                      onName={(generated) => {
+                        // Adds it right away, when the rest is filled in.
+                        setHostname(generated)
+                        const form = formRef.current
+                        const port = form?.elements.namedItem('port')
+                        if (
+                          form &&
+                          port instanceof HTMLInputElement &&
+                          port.reportValidity()
+                        )
+                          void save(form, generated)
+                      }}
+                    />
+                    <FieldDescription>
+                      Gives the app a random, unlisted name with the port below.
+                      Nobody finds it in public lists, but everyone who has the
+                      link can open it.
+                    </FieldDescription>
+                  </div>
+                )}
                 <FieldGroup className="grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_140px]">
                   <Field>
                     <FieldLabel>Domain</FieldLabel>
@@ -341,7 +394,9 @@ export function ServiceDomains({
                     <FieldDescription>
                       {cloudflare
                         ? 'Cloudflare passes visitors on, so the server needs no open port.'
-                        : 'HTTPS is set up for you. The server needs ports 80 and 443 open.'}
+                        : shared
+                          ? `Arrives at ${shared.server} and shares the certificate of all names there.`
+                          : 'HTTPS is set up for you. The server needs ports 80 and 443 open.'}
                     </FieldDescription>
                   </Field>
                   <Field>
@@ -357,7 +412,7 @@ export function ServiceDomains({
                     />
                   </Field>
                 </FieldGroup>
-                {!cloudflare && zone && (
+                {!cloudflare && !shared && zone && (
                   <Field orientation="horizontal">
                     <Checkbox
                       id="domain-record"
@@ -419,23 +474,28 @@ export function ServiceDomains({
                         </Field>
                       </FieldGroup>
                     )}
-                    {!cloudflare && hosts.filter((h) => h.mesh).length > 1 && (
-                      <Field>
-                        <FieldLabel>Visitors arrive at</FieldLabel>
-                        <SearchSelect name="entry">
-                          <option value="">The server that runs the app</option>
-                          {hosts
-                            .filter(
-                              (h) => h.mesh && h.capabilities.includes('proxy'),
-                            )
-                            .map((h) => (
-                              <option key={h.id} value={h.id}>
-                                {h.name}
-                              </option>
-                            ))}
-                        </SearchSelect>
-                      </Field>
-                    )}
+                    {!cloudflare &&
+                      !shared &&
+                      hosts.filter((h) => h.mesh).length > 1 && (
+                        <Field>
+                          <FieldLabel>Visitors arrive at</FieldLabel>
+                          <SearchSelect name="entry">
+                            <option value="">
+                              The server that runs the app
+                            </option>
+                            {hosts
+                              .filter(
+                                (h) =>
+                                  h.mesh && h.capabilities.includes('proxy'),
+                              )
+                              .map((h) => (
+                                <option key={h.id} value={h.id}>
+                                  {h.name}
+                                </option>
+                              ))}
+                          </SearchSelect>
+                        </Field>
+                      )}
                     <Field>
                       <FieldLabel>Docker network</FieldLabel>
                       <Input name="network" placeholder="Chosen for you" />

@@ -249,7 +249,9 @@ try {
                   ]
                 : []),
               ...(proxyEnabled ? ['proxy'] : []),
-              ...(proxyEnabled && newCapabilities ? ['certificates-v1'] : []),
+              ...(proxyEnabled && newCapabilities
+                ? ['certificates-v1', 'wildcards-v1']
+                : []),
               ...(meshEnabled && newCapabilities
                 ? ['mesh-v1', 'mesh-pq-v1']
                 : []),

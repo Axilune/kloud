@@ -128,8 +128,8 @@ use Cloud DNS separately with its existing permissions.
 HTTPS uses Certbot webroot HTTP-01 challenges. Public DNS must resolve to the proxy and
 port 80 must be reachable. Certificate material persists in the proxy directory. Renewal
 runs every twelve hours and reloads NGINX. Each domain is handled on its own, so one that
-fails does not hold up the others, and the page of the domain shows the reason. Wildcards and DNS-01
-remain deferred. A domain can point to a service on another server over the
+fails does not hold up the others, and the page of the domain shows the reason. Names below a
+[wildcard domain](WILDCARD_DOMAINS.md) share a certificate instead. A domain can point to a service on another server over the
 [private network](PRIVATE_CONNECTIVITY.md). Optional generic host-local TCP/UDP listeners are separate from
 HTTP routing; public PostgreSQL stays blocked pending verified native TLS/renewal. Proxy images are configurable via `PROXY_NGINX_IMAGE`
 and `PROXY_CERTBOT_IMAGE`; pin tested image digests for production.

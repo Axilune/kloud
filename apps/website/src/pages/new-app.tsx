@@ -40,6 +40,7 @@ import { effectiveAddresses } from '../server-addresses'
 import { newConfig, type Host } from '../service-configuration'
 import { readFolder, readZip, type SiteEntry } from '../site-upload'
 import { useAction } from '../use-action'
+import { GenerateName, useWildcards, wildcardOf } from '../wildcard-names'
 import { ownSpace, useWorkspace } from '../workspace'
 import {
   RepositoryLink,
@@ -281,6 +282,10 @@ function NewForm({
         ? `/apps/hosts${own ? '' : `?space=${space}`}`
         : null,
   )
+  const wildcards = useWildcards(
+    target ? `project=${target}` : own ? '' : `space=${space}`,
+  )
+  const shared = wildcardOf(wildcards, address.trim().toLowerCase())
   const needed =
     kind !== 'database'
       ? 'deploy'
@@ -382,7 +387,10 @@ function NewForm({
       await api<{ id: string; config: { hostname: string } }[]>(path)
     if (!existing.some((item) => item.config.hostname === hostname))
       await api(path, 'POST', {
-        connector_id: host!.id,
+        connector_id: shared?.connector_id ?? host!.id,
+        ...(shared && shared.connector_id !== host!.id
+          ? { target_connector: host!.id }
+          : {}),
         config: {
           hostname,
           path: '/',
@@ -393,6 +401,7 @@ function NewForm({
           redirect: !hostname.endsWith('.localhost'),
         },
       })
+    if (shared) return
     // Without a connected Cloudflare domain, the record is made by hand.
     const ipv4 = effectiveAddresses(host).ipv4
     if (!ipv4) return
@@ -748,10 +757,17 @@ function NewForm({
               onChange={(event) => setAddress(event.target.value)}
             />
             <FieldDescription>
-              {address
-                ? `HTTPS is set up for you. Kloud adds the DNS record if the domain is connected${ipv4 ? `, otherwise point it at ${ipv4}` : ''}.`
-                : 'Leave it empty for bots and anything private.'}
+              {shared
+                ? `An unlisted name on ${shared.server}, which shares its certificate with others.`
+                : address
+                  ? `HTTPS is set up for you. Kloud adds the DNS record if the domain is connected${ipv4 ? `, otherwise point it at ${ipv4}` : ''}.`
+                  : 'Leave it empty for bots and anything private.'}
             </FieldDescription>
+            <GenerateName
+              wildcards={wildcards}
+              label="Generate one"
+              onName={setAddress}
+            />
           </Field>
         )}
         {canAddress && address && !files && (

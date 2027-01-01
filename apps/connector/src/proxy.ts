@@ -37,6 +37,10 @@ export function renderNginx(
   }
   const challenge =
     'location ^~ /.well-known/acme-challenge/ { root /var/www/acme; }'
+  // Otherwise the first domain answers, and so shows its name to everyone who
+  // scans the address of this server.
+  const unknown =
+    'server { listen 443 ssl default_server; server_name _; ssl_reject_handshake on; }'
   const servers = [...hosts]
     .map(([hostname, targets]) => {
       const tls = targets.every((t) => t.certificate)
@@ -62,7 +66,7 @@ export function renderNginx(
     .join('\n')
   // Without `ssl_ecdh_curve`, NGINX offers what OpenSSL prefers. From 3.5 on
   // that is X25519MLKEM768 first, and X25519 for browsers without it.
-  return `worker_processes auto;\nerror_log /dev/stderr warn;\npid /var/run/nginx.pid;\nevents { worker_connections 4096; }\nhttp { access_log /dev/stdout; map $http_upgrade $connection_upgrade { default upgrade; '' close; } server { listen 8081; location = /revision { return 200 '${revision}'; } } server { listen 80 default_server; server_name _; ${challenge} location / { return 404; } } ${servers} }\n`
+  return `worker_processes auto;\nerror_log /dev/stderr warn;\npid /var/run/nginx.pid;\nevents { worker_connections 4096; }\nhttp { access_log /dev/stdout; map $http_upgrade $connection_upgrade { default upgrade; '' close; } server_names_hash_bucket_size 512; server { listen 8081; location = /revision { return 200 '${revision}'; } } server { listen 80 default_server; server_name _; ${challenge} location / { return 404; } } ${unknown} ${servers} }\n`
 }
 
 class RouteError extends Error {}
@@ -447,7 +451,14 @@ export async function proxyWorker(
           .filter((target) => target.config.https)
           .map((target) => [target.config.hostname, target.certificate]),
       )
+      // These share a certificate that the dashboard gets. One of their own
+      // would put the name into public lists.
+      const held = new Set<string>(state.held ?? [])
       for (const [hostname, certificate] of names) {
+        if (held.has(hostname)) {
+          failing.delete(hostname)
+          continue
+        }
         if (
           certificate &&
           (certificate.source === 'uploaded' || !certificate.due)

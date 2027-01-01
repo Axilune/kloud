@@ -1,4 +1,5 @@
 /** Public domains and ports for services that Kloud did not deploy. */
+import { demandWildcardServer } from './wildcards.js'
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -158,6 +159,7 @@ tunnels.post('/tunnels', async (c) => {
       )
       if (used.rowCount)
         throw new HTTPException(409, { message: 'This domain is already used' })
+      await demandWildcardServer(db, entry.hostname, body.entry_connector)
     } else if (entry.kind === 'port') {
       const used = await db.query(
         `SELECT 1 FROM tunnels WHERE entry_connector=$1 AND entry->>'protocol'=$2 AND (entry->>'port')::int=$3

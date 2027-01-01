@@ -325,19 +325,21 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
             ? `/deployments/${target.deployment}`
             : target.kloud
               ? '/backups'
-              : target.updates
-                ? '/manage'
-                : target.server
-                  ? `/servers/${target.server}`
-                  : target.app?.type === 'service'
-                    ? appHref(target.app)
-                    : target.app
-                      ? database
-                        ? appHref(database)
-                        : '/backups'
-                      : target.view === 'domains'
-                        ? '/domains'
-                        : '/servers'
+              : target.wildcards
+                ? '/domains'
+                : target.updates
+                  ? '/manage'
+                  : target.server
+                    ? `/servers/${target.server}`
+                    : target.app?.type === 'service'
+                      ? appHref(target.app)
+                      : target.app
+                        ? database
+                          ? appHref(database)
+                          : '/backups'
+                        : target.view === 'domains'
+                          ? '/domains'
+                          : '/servers'
           return (
             <Button key={fix.label} asChild variant={variant}>
               <Link
@@ -345,14 +347,16 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
                 search={
                   target.kloud
                     ? { tab: 'kloud' }
-                    : target.updates
-                      ? { tab: 'updates' }
-                      : target.server && target.view === 'storage'
-                        ? { tab: 'storage' }
-                        : (target.app?.type === 'service' || database) &&
-                            target.view
-                          ? { tab: views[target.view] }
-                          : {}
+                    : target.wildcards
+                      ? { tab: 'wildcards' }
+                      : target.updates
+                        ? { tab: 'updates' }
+                        : target.server && target.view === 'storage'
+                          ? { tab: 'storage' }
+                          : (target.app?.type === 'service' || database) &&
+                              target.view
+                            ? { tab: views[target.view] }
+                            : {}
                 }
               >
                 {fix.label}

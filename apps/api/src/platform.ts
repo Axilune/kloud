@@ -46,6 +46,11 @@ import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
 import { proxyRoutes } from './tunnels.js'
 import {
+  demandWildcardServer,
+  wildcardCertificateFor,
+  wildcardCertificates,
+} from './wildcards.js'
+import {
   certificateBody,
   certificateDetails,
   certificateFor,
@@ -995,6 +1000,8 @@ platform.get(`${base}/domains`, async (c) => {
           -- The server also knows the names of other people, so only this one.
           COALESCE(s.certificates->>(d.config->>'hostname'),'pending') AS certificate_state,s.certificate_details->(d.config->>'hostname') AS certificate,
           (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,
+          (SELECT json_build_object('name',w.name,'expires',w.expires,'issuer',w.issuer,'uploaded',w.uploaded,'error',w.error) FROM wildcard_domains w
+            WHERE w.connector_id=d.connector_id AND d.cloudflare_tunnel IS NULL AND w.name=substr(d.config->>'hostname',strpos(d.config->>'hostname','.')+1)) AS wildcard,
           (SELECT h.name FROM domain_paths p JOIN connectors h ON h.id=p.connector_id WHERE p.domain=d.id AND p.kind='entry') AS former_entry,
           CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (SELECT COALESCE(a.runtime_project,a.project_slug)||'/'||COALESCE(a.runtime_service,a.slug) FROM services a WHERE a.project_slug=d.project AND a.slug=d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
@@ -1150,6 +1157,7 @@ platform.post(`${base}/domains`, async (c) => {
       throw new HTTPException(409, {
         message: 'Routes for a hostname must share one host and HTTPS policy',
       })
+    await demandWildcardServer(db, body.config.hostname, body.connector_id)
     await ownsContainer(db, runsOn)
     const meshPort = remote
       ? await reserveRoutePort(db, body.connector_id, runsOn)
@@ -1561,10 +1569,25 @@ platformWorker.post('/connectors/platform/proxy', async (c) => {
       report.post_quantum ?? null,
     ],
   )
-  const uploaded = await uploadedCertificates(pool, secureNames(routes))
+  const names = secureNames(routes)
+  const own = await uploadedCertificates(pool, names)
+  const shared = await wildcardCertificates(pool, connector, names)
+  const uploaded = [
+    ...own,
+    ...shared.ready.filter(
+      (item) => !own.some((mine) => mine.hostname === item.hostname),
+    ),
+  ]
   // `partial` tells the connector that it may leave out a broken route and say
-  // so, `uploaded` that it may also report details of its certificates.
-  return c.json({ routes, desired, partial: true, uploaded })
+  // so, `uploaded` that it may also report details of its certificates. Names
+  // in `held` must never get a certificate of their own.
+  return c.json({
+    routes,
+    desired,
+    partial: true,
+    uploaded,
+    held: shared.held,
+  })
 })
 const secureNames = (routes: Awaited<ReturnType<typeof proxyRoutes>>) =>
   routes
@@ -1578,7 +1601,8 @@ platformWorker.post('/connectors/platform/certificate', async (c) => {
   // A server only gets the keys of names it receives visitors for.
   const names = secureNames(await proxyRoutes(pool, c.get('connector')))
   const found = names.includes(hostname)
-    ? await certificateFor(pool, hostname)
+    ? ((await certificateFor(pool, hostname)) ??
+      (await wildcardCertificateFor(pool, c.get('connector'), hostname)))
     : undefined
   if (!found) throw new HTTPException(404)
   c.header('Cache-Control', 'no-store')

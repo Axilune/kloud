@@ -32,6 +32,7 @@ import {
   type TunnelRow,
 } from '../tunnels-admin'
 import { useAction } from '../use-action'
+import { Wildcards } from './wildcards'
 import { appHref, useWorkspace } from '../workspace'
 
 interface Mesh {
@@ -537,6 +538,9 @@ export function DomainsPage({
   const tabs = [
     { id: 'addresses', label: 'Addresses' },
     ...(projects.length ? [{ id: 'records', label: 'DNS records' }] : []),
+    ...(hasServer(user, 'dns.manage')
+      ? [{ id: 'wildcards', label: 'Wildcard domains' }]
+      : []),
   ]
   const tab = activeTab(tabs, wanted)
   const rows = apps.flatMap((app) =>
@@ -588,6 +592,7 @@ export function DomainsPage({
             </Button>
           </Nothing>
         ))}
+      {tab === 'wildcards' && <Wildcards />}
       {tab === 'records' && project && (
         <>
           {projects.length > 1 && (

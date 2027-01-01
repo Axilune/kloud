@@ -77,6 +77,7 @@ export interface AttentionItem {
       server?: string
       kloud?: true
       updates?: true
+      wildcards?: true
       deployment?: string
       view?:
         | 'log'

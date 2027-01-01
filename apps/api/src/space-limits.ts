@@ -1,4 +1,5 @@
 /** What a friend's space may use. Projects outside any space have no limits. */
+import { spaceMayUse, wildcardAbove } from './wildcards.js'
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import type { PlatformConfig } from '@kloud/protocol/platform'
@@ -120,6 +121,16 @@ export async function demandHostnameAllowed(
     [hostname, space.id],
   )
   if (taken.rowCount) throw refuse('This domain is already used', 409)
+  const above = await wildcardAbove(db, hostname)
+  if (above) {
+    if (
+      !above.covers ||
+      hostname === new URL(publicOrigin).hostname ||
+      !(await spaceMayUse(db, above.id, space.id))
+    )
+      throw refuse(`Your space cannot use names below ${above.name}`)
+    return
+  }
   if (trusted) {
     const reserved = (
       await db.query<{ name: string }>(

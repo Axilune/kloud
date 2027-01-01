@@ -51,12 +51,15 @@ export function CertificateDialog({
   path,
   hostname,
   uploaded,
+  freeAgain = () => api(`${path}/certificate`, 'DELETE'),
   onClose,
   onSaved,
 }: {
   path: string
   hostname: string
   uploaded?: UploadedCertificate | null
+  /** Goes back to the free one. Null where Kloud cannot get one. */
+  freeAgain?: (() => Promise<unknown>) | null
   onClose: () => void
   onSaved: () => void
 }) {
@@ -108,8 +111,9 @@ export function CertificateDialog({
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
         <DialogTitle>Certificate of {hostname}</DialogTitle>
         <DialogDescription>
-          Kloud gets a free certificate from Let&apos;s Encrypt and renews it.
-          Upload one only if you bought it or your organization gave you one.
+          {freeAgain
+            ? "Kloud gets a free certificate from Let's Encrypt and renews it. Upload one only if you bought it or your organization gave you one."
+            : 'Upload a certificate that covers this name, and the next one before it ends.'}
         </DialogDescription>
         {warning ? (
           <>
@@ -163,7 +167,7 @@ export function CertificateDialog({
             )}
             <ErrorMessage message={error} />
             <DialogFooter>
-              {uploaded && (
+              {uploaded && freeAgain && (
                 <Button
                   type="button"
                   variant="destructive"
@@ -171,7 +175,7 @@ export function CertificateDialog({
                   className="sm:mr-auto"
                   onClick={() =>
                     void run('remove', async () => {
-                      await api(`${path}/certificate`, 'DELETE')
+                      await freeAgain()
                       onClose()
                     })
                   }
