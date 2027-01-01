@@ -55,15 +55,22 @@ const bodySchema = z
   .strict()
 // The proxy reports this digest back, and a release waits until it matches.
 export const routesDigest = (
-  routes: { project: string; service: string; config: unknown }[],
+  routes: {
+    project: string
+    service: string
+    config: unknown
+    mesh_port?: number
+  }[],
 ) =>
   createHash('sha256')
     .update(
       JSON.stringify(
-        routes.map(({ project, service, config }) => ({
+        routes.map(({ project, service, config, mesh_port }) => ({
           project,
           service,
           config,
+          // Where it leads, when that is another server.
+          mesh_port,
         })),
       ),
     )

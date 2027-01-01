@@ -50,7 +50,9 @@ export function renderNginx(
       const folder =
         typeof first === 'object' && first.source === 'uploaded'
           ? `/etc/kloud/uploaded/${hostname}`
-          : `/etc/letsencrypt/live/${hostname}`
+          : typeof first === 'object' && first.moved
+            ? `/etc/kloud/moved/${hostname}`
+            : `/etc/letsencrypt/live/${hostname}`
       const http =
         tls && targets.every((t) => t.config.redirect)
           ? 'location / { return 308 https://$host$request_uri; }'
@@ -343,18 +345,21 @@ export async function proxyWorker(
           networks.add(network)
           let certificate: CertificateFile | undefined
           if (domain.https)
-            for (const [source, folder] of [
+            for (const [source, folder, moved] of [
               ['uploaded', join(root, 'uploaded')],
               ['automatic', join(root, 'certificates', 'live')],
+              // From the server where this domain was before.
+              ['automatic', join(root, 'moved'), true],
             ] as const)
               try {
-                certificate ??= readCertificate(
+                const found = readCertificate(
                   await readFile(
                     join(folder, domain.hostname, 'fullchain.pem'),
                   ),
                   domain.hostname,
                   source,
                 )
+                if (found) certificate ??= moved ? { ...found, moved } : found
               } catch {}
           if (domain.https)
             nextCertificates[domain.hostname] = certificate

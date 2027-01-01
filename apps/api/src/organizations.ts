@@ -29,6 +29,7 @@ import {
   type OrganizationContext,
 } from './organization-context.js'
 import { finishMoves } from './moves.js'
+import { resumeServerMoves } from './server-moves.js'
 
 const slugSchema = z
   .string()
@@ -354,6 +355,10 @@ export async function cleanOrganizationExpirations() {
     await runWithOrganization(organization, async () => {
       await sweepCloudflare()
       await finishMoves()
+      // These wait for servers, so others do not wait for them.
+      void resumeServerMoves().catch((error) =>
+        console.error('Unfinished server moves:', error.message),
+      )
     })
   if (accountsEnabled())
     await withAccounts(() =>

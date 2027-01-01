@@ -71,6 +71,10 @@
     "./move": {
       "types": "./move.d.ts",
       "default": "./move.js"
+    },
+    "./ship": {
+      "types": "./ship.d.ts",
+      "default": "./ship.js"
     }
   },
   "dependencies": {

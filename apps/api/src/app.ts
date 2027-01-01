@@ -33,6 +33,8 @@ import { metrics } from './metrics.js'
 import { kloudBackup } from './kloud-backup.js'
 import { sites } from './sites.js'
 import { connectorWorkspace } from './connector-workspace.js'
+import { serverMoves } from './server-moves.js'
+import { shipWorker } from './ship-relay.js'
 
 export const app = new OpenAPIHono<Env>()
 app.use(
@@ -43,7 +45,7 @@ app.use(
 app.use('*', (c, next) =>
   bodyLimit({
     maxSize:
-      /\/databases\/[^/]+\/uploads\/[^/]+\/parts\/\d+$|^\/connectors\/recovery\/[^/]+\/parts\/\d+$/.test(
+      /\/databases\/[^/]+\/uploads\/[^/]+\/parts\/\d+$|^\/connectors\/(?:recovery|ship)\/[^/]+\/parts\/\d+$/.test(
         c.req.path,
       )
         ? partBytes
@@ -78,7 +80,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare|ship)\/(claim|proxy|certificate|sync|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
@@ -140,6 +142,8 @@ app.route('/', databaseFiles)
 app.route('/', kloudBackup)
 app.route('/', metrics)
 app.route('/', moves)
+app.route('/', serverMoves)
+app.route('/', shipWorker)
 app.route('/', attention)
 app.route('/', deployments)
 app.route('/', sites)

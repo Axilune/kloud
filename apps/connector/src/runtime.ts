@@ -10,6 +10,7 @@ import type { ConnectorConfig } from './config.js'
 import { openTerminal } from './terminal.js'
 import { removeApp } from './guest.js'
 import { moveApp } from './move.js'
+import { shipApp } from './ship.js'
 
 export function runtimeOperations(config: ConnectorConfig) {
   const sessions = new Map<
@@ -50,6 +51,7 @@ export function runtimeOperations(config: ConnectorConfig) {
         )
       }
       if (String(raw.action).startsWith('move-')) return moveApp(config, raw)
+      if (String(raw.action).startsWith('ship-')) return shipApp(config, raw)
       const request = runtimeRequestSchema.parse({
         action: raw.action,
         session: raw.session,

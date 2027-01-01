@@ -40,6 +40,8 @@ interface Route {
   cloudflare_tunnel?: string | null
   open?: boolean
   target_connector: string | null
+  /** Where visitors arrived before, and still can. */
+  former_entry: string | null
   config: Domain
   desired: string | null
   applied: string | null
@@ -192,6 +194,13 @@ export function ServiceDomains({
                         network.
                       </span>
                     )}
+                    {route.former_entry && (
+                      <span className="block">
+                        Visitors can arrive at {server?.name} now. Change the
+                        DNS record to its address. {route.former_entry} still
+                        passes on everyone who arrives there.
+                      </span>
+                    )}
                     {(route.error || route.certificate?.error) && (
                       <span className="block text-status-danger">
                         {route.error || route.certificate?.error}
@@ -212,6 +221,45 @@ export function ServiceDomains({
                     onClick={() => setOpen({ id: route.id, kind: 'dns' })}
                   >
                     DNS record
+                  </Button>
+                )}
+                {own && route.target_connector && (
+                  <Button
+                    disabled={!!busy}
+                    onClick={async () => {
+                      const next = hostOf(route.target_connector!)?.name
+                      if (
+                        await confirm({
+                          title: `Let visitors arrive at ${next}?`,
+                          description: `${next} needs ports 80 and 443 open. Both servers then work, so you can change the DNS record of ${config.hostname} afterwards without a gap.`,
+                          actionLabel: `Use ${next}`,
+                        })
+                      )
+                        void run('arrival', () =>
+                          api(`${path}/${route.id}/arrival`, 'POST', {}),
+                        )
+                    }}
+                  >
+                    Arrive at {hostOf(route.target_connector)?.name}
+                  </Button>
+                )}
+                {own && route.former_entry && (
+                  <Button
+                    disabled={!!busy}
+                    onClick={async () => {
+                      if (
+                        await confirm({
+                          title: `Stop using ${route.former_entry}?`,
+                          description: `Only do this after changing the DNS record of ${config.hostname}, and best a day later. Whoever still arrives at ${route.former_entry} gets an error.`,
+                          actionLabel: 'DNS has changed',
+                        })
+                      )
+                        void run('arrival', () =>
+                          api(`${path}/${route.id}/arrival`, 'DELETE'),
+                        )
+                    }}
+                  >
+                    DNS has changed
                   </Button>
                 )}
                 {own && config.https && (

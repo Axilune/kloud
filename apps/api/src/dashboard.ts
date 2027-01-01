@@ -69,7 +69,10 @@ export const inventoryQuery = `SELECT c.id AS connector_id,c.name AS connector_n
   LEFT JOIN services s ON COALESCE(s.runtime_project,s.project_slug)=i.data->>'project' AND COALESCE(s.runtime_service,s.slug)=i.data->>'application'
   LEFT JOIN database_resources r ON r.connector_id=i.connector_id AND i.data->>'name'='kloud-'||r.engine||'-'||r.id
   LEFT JOIN projects p ON p.slug=COALESCE(s.project_slug,r.project,i.data->>'project') AND i.data->>'application' IS NOT NULL
-  LEFT JOIN assignments a ON a.connector_id=i.connector_id AND a.container_id=i.container_id`
+  LEFT JOIN assignments a ON a.connector_id=i.connector_id AND a.container_id=i.container_id
+  -- During a move between servers only one of the two is the app.
+  WHERE NOT EXISTS(SELECT 1 FROM server_moves k WHERE (k.switched AND k.from_connector=i.connector_id AND k.kept->'containers' ? i.container_id)
+    OR (NOT k.switched AND k.to_connector=i.connector_id AND k.made->'containers' ? i.container_id))`
 
 dashboard.get('/projects', async (c) => {
   const u = c.get('user')

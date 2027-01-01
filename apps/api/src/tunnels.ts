@@ -64,7 +64,9 @@ export async function tunnelPorts(
 export async function proxyRoutes(db: Database, connector: string) {
   const services = (
     await db.query(
-      `SELECT ${startedAs},config,mesh_port FROM service_domains d WHERE connector_id=$1 AND cloudflare_tunnel IS NULL ORDER BY id`,
+      `SELECT project,service,config,mesh_port FROM (SELECT d.id,${startedAs},config,mesh_port FROM service_domains d WHERE connector_id=$1 AND cloudflare_tunnel IS NULL
+       -- Visitors who still arrive here after their domain went elsewhere.
+       UNION ALL SELECT p.id,${startedAs},d.config,p.mesh_port FROM domain_paths p JOIN service_domains d ON d.id=p.domain WHERE p.kind='entry' AND p.connector_id=$1) routes ORDER BY id`,
       [connector],
     )
   ).rows.map(({ mesh_port, ...route }) =>

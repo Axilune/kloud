@@ -120,7 +120,9 @@ services.put(`${base}/:service`, async (c) => {
 async function removeContainers(project: string, service: string) {
   const servers = await pool.query(
     `SELECT DISTINCT r.connector_id AS id FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id
-     WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked`,
+     WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked
+     UNION SELECT v.connector_id FROM service_revisions v JOIN connectors c ON c.id=v.connector_id JOIN server_moves m ON m.project=v.project AND m.service=v.service
+     WHERE v.project=$1 AND v.service=$2 AND NOT c.revoked`,
     [project, service],
   )
   const names = await startedNames(pool, project, service)
@@ -136,6 +138,17 @@ async function removeContainers(project: string, service: string) {
 services.delete(`${base}/:service`, async (c) => {
   const project = c.req.param('project')
   await demandService(c.get('user'), project, 'delete', c.req.param('service'))
+  if (
+    (
+      await pool.query(
+        'SELECT 1 FROM app_moves WHERE project=$1 AND service=$2',
+        [project, c.req.param('service')],
+      )
+    ).rowCount
+  )
+    throw new HTTPException(409, {
+      message: 'Wait until the app has finished moving',
+    })
   // Containers nobody can see any more would still use what a space has.
   if (c.req.query('containers') === 'remove' || (await spaceOf(pool, project)))
     await removeContainers(project, c.req.param('service'))

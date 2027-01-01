@@ -8,7 +8,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
 export interface CertificateFile {
   source: 'uploaded' | 'automatic'
@@ -17,6 +17,8 @@ export interface CertificateFile {
   issuer: string | null
   // Renewed when a third of its life is left, as Let's Encrypt recommends.
   due: boolean
+  /** From another server, until this one has its own. */
+  moved?: boolean
 }
 const organization = (issuer: string) =>
   issuer.match(/^O=(.+)$/m)?.[1] ?? issuer.match(/^CN=(.+)$/m)?.[1] ?? null
@@ -131,4 +133,53 @@ export function certificateProblem(output: string, hostname: string) {
   if (/Invalid response|unauthorized/i.test(text))
     return `${hostname} leads to another server or a proxy in front of it, so Let's Encrypt did not find Kloud there. Check the DNS record. ${retry}`
   return `Let's Encrypt did not give a certificate${detail ? `: ${detail.slice(0, 250)}` : ''}. ${retry}`
+}
+
+/**
+ * Passes on the certificate that this server got for a domain, or keeps one
+ * from a server where the domain was before. Certbot replaces it when it is due.
+ */
+export async function shipCertificate(
+  config: { deploymentsDir: string },
+  hostname: string,
+  files?: { certificate: string; private_key: string },
+) {
+  const root = resolve(config.deploymentsDir, 'proxy')
+  if (!files) {
+    for (const folder of [join('certificates', 'live'), 'moved'])
+      try {
+        const certificate = await readFile(
+          join(root, folder, hostname, 'fullchain.pem'),
+          'utf8',
+        )
+        if (!readCertificate(certificate, hostname, 'automatic')) continue
+        return {
+          files: {
+            certificate,
+            private_key: await readFile(
+              join(root, folder, hostname, 'privkey.pem'),
+              'utf8',
+            ),
+          },
+        }
+      } catch {}
+    return { files: null }
+  }
+  if (
+    !readCertificate(files.certificate, hostname, 'automatic') ||
+    !new X509Certificate(files.certificate).checkPrivateKey(
+      createPrivateKey(files.private_key),
+    )
+  )
+    throw new Error(`The certificate does not fit ${hostname}`)
+  const target = join(root, 'moved', hostname)
+  await rm(target, { recursive: true, force: true })
+  await mkdir(target, { recursive: true, mode: 0o700 })
+  await writeFile(join(target, 'fullchain.pem'), files.certificate, {
+    mode: 0o600,
+  })
+  await writeFile(join(target, 'privkey.pem'), files.private_key, {
+    mode: 0o600,
+  })
+  return { ok: true }
 }

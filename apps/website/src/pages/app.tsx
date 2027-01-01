@@ -52,6 +52,7 @@ import { useAction } from '../use-action'
 import { ago, duration, operateApp, useWorkspace } from '../workspace'
 import { AppLogs } from './logs'
 import { MoveApp } from './move-app'
+import { MoveServer } from './move-server'
 
 interface Run {
   id: string
@@ -612,6 +613,9 @@ export function AppPage({
             )}
           {home?.can_manage && (
             <MoveApp base={base} name={name} project={project} kind="app" />
+          )}
+          {home?.can_manage && (
+            <MoveServer base={base} name={name} kind="app" />
           )}
           {home?.can_manage && (
             <DeleteApp base={base} name={name} onDeleted={refreshApps} />

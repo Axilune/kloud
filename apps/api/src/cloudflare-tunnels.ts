@@ -265,6 +265,70 @@ export async function publishThroughCloudflare(
   return id
 }
 
+/** Points domains to the tunnel of another server, in the same DNS records. */
+export async function followToServer(
+  db: PoolClient,
+  domains: string[],
+  connector: string,
+) {
+  for (const id of domains) {
+    const route = (
+      await db.query(
+        'SELECT cloudflare_tunnel,cloudflare_record FROM service_domains WHERE id=$1 FOR UPDATE',
+        [id],
+      )
+    ).rows[0]
+    const old = (
+      await db.query('SELECT * FROM cloudflare_tunnels WHERE id=$1', [
+        route.cloudflare_tunnel,
+      ])
+    ).rows[0]
+    const provider = (await tunnelRow(db, old.id))!.provider_token
+    let next = (
+      await db.query(
+        'SELECT id FROM cloudflare_tunnels WHERE connector_id=$1 AND provider_id=$2 AND account_id=$3',
+        [connector, old.provider_id, old.account_id],
+      )
+    ).rows[0]?.id as string | undefined
+    if (!next) {
+      next = randomUUID()
+      const name = (
+        await db.query('SELECT name FROM connectors WHERE id=$1', [connector])
+      ).rows[0].name
+      const created = await client(provider).createTunnel(
+        old.account_id,
+        `kloud-${name}-${next.slice(0, 8)}`.slice(0, 100),
+      )
+      await db.query(
+        'INSERT INTO cloudflare_tunnels(id,external_id,account_id,connector_id,provider_id,encrypted_token) VALUES($1,$2,$3,$4,$5,$6)',
+        [
+          next,
+          created.id,
+          old.account_id,
+          connector,
+          old.provider_id,
+          encryptDnsToken(created.token),
+        ],
+      )
+    }
+    await db.query(
+      'UPDATE service_domains SET connector_id=$2,cloudflare_tunnel=$3 WHERE id=$1',
+      [id, connector, next],
+    )
+    const tunnel = (await tunnelRow(db, next))!
+    await publishRoutes(db, tunnel)
+    if (route.cloudflare_record)
+      await client(provider).followTunnel(
+        route.cloudflare_record.zone,
+        route.cloudflare_record.id,
+        tunnel.external_id,
+      )
+    await db.query('UPDATE cloudflare_tunnels SET stale=true WHERE id=$1', [
+      old.id,
+    ])
+  }
+}
+
 /** Removes public records of deleted routes. Retried until it succeeds. */
 export async function sweepCloudflare() {
   const pending = (

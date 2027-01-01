@@ -250,6 +250,12 @@ export class CloudflareDns implements DnsProvider {
       proxied: true,
     } as DnsRecord)
   }
+  /** Lead the same record to another tunnel, without a moment in between. */
+  async followTunnel(zone: string, id: string, tunnel: string) {
+    await this.update(zone, id, {
+      content: `${tunnel}.cfargotunnel.com`,
+    } as DnsRecord)
+  }
   /** Remove that record, unless someone pointed it elsewhere since. */
   async unpublishTunnel(zone: string, id: string, tunnel: string) {
     const record = await this.record(zone, id)

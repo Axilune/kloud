@@ -270,10 +270,28 @@ export async function enqueue(
       id,
     ])
   ).rows[0]
+  // A backup on a disk stays on that server when its database moves.
+  const place = ['export', 'delete-archive'].includes(kind)
+    ? (
+        await db.query(
+          "SELECT d.connector_id FROM database_archives a JOIN backup_destinations d ON d.id=a.destination WHERE a.id=$1 AND d.kind='disk'",
+          [(config as { archive?: string }).archive ?? null],
+        )
+      ).rows[0]
+    : undefined
   const job = randomUUID()
   const result = await db.query(
     'INSERT INTO database_jobs(id,resource,connector_id,actor,kind,request_key,config,policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(request_key) DO NOTHING RETURNING id',
-    [job, id, row.connector_id, user.id, kind, key, config, policy],
+    [
+      job,
+      id,
+      place?.connector_id ?? row.connector_id,
+      user.id,
+      kind,
+      key,
+      config,
+      policy,
+    ],
   )
   if (result.rowCount) return job
   const existing = (
@@ -399,7 +417,7 @@ recovery.get(`${base}/:id`, async (c) => {
   ).rows
   const archives = (
     await pool.query(
-      'SELECT a.id,a.policy,a.destination,a.state,a.metadata,a.created,d.name AS destination_name FROM database_archives a LEFT JOIN backup_destinations d ON d.id=a.destination WHERE a.resource=$1 ORDER BY a.created DESC LIMIT 100',
+      'SELECT a.id,a.policy,a.destination,a.state,a.metadata,a.created,CASE WHEN d.built_in AND d.connector_id<>r.connector_id THEN h.name ELSE d.name END AS destination_name FROM database_archives a JOIN database_resources r ON r.id=a.resource LEFT JOIN backup_destinations d ON d.id=a.destination LEFT JOIN connectors h ON h.id=d.connector_id WHERE a.resource=$1 ORDER BY a.created DESC LIMIT 100',
       [id],
     )
   ).rows

@@ -792,7 +792,7 @@ async function finish(id: string) {
 export async function finishMoves() {
   const rows = (
     await pool.query(
-      "SELECT id FROM app_moves WHERE updated<now()-interval '150 seconds' ORDER BY updated LIMIT 20",
+      "SELECT id FROM app_moves WHERE server_move IS NULL AND updated<now()-interval '150 seconds' ORDER BY updated LIMIT 20",
     )
   ).rows
   for (const { id } of rows)

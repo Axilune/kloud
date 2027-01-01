@@ -224,6 +224,7 @@ export function attachConnectors(server: Server) {
                     'databases-v1',
                     'kloud-backup-v1',
                     'move-v1',
+                    'ship-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.

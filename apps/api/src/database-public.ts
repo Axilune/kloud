@@ -29,7 +29,11 @@ export async function migrateDatabasePublic(db: Database) {
 }
 
 /** Ports of a server that something in Kloud already opens. */
-async function usedPorts(db: Database, connector: string, except: string) {
+export async function usedPorts(
+  db: Database,
+  connector: string,
+  except: string,
+) {
   const rows = (
     await db.query<{ port: number }>(
       `SELECT p.port FROM database_public p JOIN database_resources r ON r.id=p.resource WHERE r.connector_id=$1 AND p.resource<>$2

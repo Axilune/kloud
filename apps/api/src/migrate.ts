@@ -20,6 +20,7 @@ import { migrateRollouts } from './migrations-rollouts.js'
 import { migrateSites } from './sites.js'
 import { pool, transaction } from './db.js'
 import { rpID } from './security.js'
+import { migrateServerMoves } from './server-moves.js'
 import type { PoolClient } from 'pg'
 export const migration = `
 CREATE TABLE users (id uuid PRIMARY KEY, username text UNIQUE NOT NULL, password_hash text, admin boolean NOT NULL DEFAULT false, disabled boolean NOT NULL DEFAULT false);
@@ -355,9 +356,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateKloudBackup(db)
   await migrateMetrics(db)
   await migrateMoves(db)
+  await migrateServerMoves(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 50
+export const latestMigration = 51
 export async function migrate() {
   await transaction(migrateDatabase)
 }

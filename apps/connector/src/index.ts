@@ -118,7 +118,7 @@ try {
       const ws = new WebSocket(url, {
         headers: { authorization: `Bearer ${config.token}` },
         handshakeTimeout: 5000,
-        maxPayload: 65536,
+        maxPayload: 2 * 1024 * 1024,
       })
       current = ws
       let timer: NodeJS.Timeout | undefined,
@@ -222,7 +222,7 @@ try {
                 ? ['mesh-v1', 'mesh-pq-v1']
                 : []),
               ...(config.dockerEnabled && newCapabilities
-                ? ['cloudflare-v1', 'move-v1']
+                ? ['cloudflare-v1', 'move-v1', 'ship-v1']
                 : []),
               ...(databasesEnabled
                 ? [

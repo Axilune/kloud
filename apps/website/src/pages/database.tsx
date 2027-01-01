@@ -24,6 +24,7 @@ import { useAction } from '../use-action'
 import { ago, operateApp, useWorkspace } from '../workspace'
 import { connectionString, type Credentials } from './database-connect'
 import { MoveApp } from './move-app'
+import { MoveServer } from './move-server'
 
 const jobNames: Record<string, string> = {
   create: 'Create',
@@ -192,6 +193,14 @@ export function DatabasePage({
           name={resource.name}
           project={project}
           kind="database"
+        />
+      )}
+      {resource && tab === 'overview' && home?.can_manage && (
+        <MoveServer
+          base={path}
+          name={resource.name}
+          kind="database"
+          onMoved={refresh}
         />
       )}
       {resource && tab === 'connect' && (

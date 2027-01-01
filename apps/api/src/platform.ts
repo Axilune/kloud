@@ -995,6 +995,7 @@ platform.get(`${base}/domains`, async (c) => {
           -- The server also knows the names of other people, so only this one.
           COALESCE(s.certificates->>(d.config->>'hostname'),'pending') AS certificate_state,s.certificate_details->(d.config->>'hostname') AS certificate,
           (SELECT json_build_object('issuer',u.issuer,'expires',u.expires) FROM domain_certificates u WHERE u.hostname=d.config->>'hostname') AS uploaded,${cloudflareOpen('d', 'f')} AS open,
+          (SELECT h.name FROM domain_paths p JOIN connectors h ON h.id=p.connector_id WHERE p.domain=d.id AND p.kind='entry') AS former_entry,
           CASE WHEN d.cloudflare_tunnel IS NULL THEN COALESCE(s.error,CASE WHEN s.skipped ? (SELECT COALESCE(a.runtime_project,a.project_slug)||'/'||COALESCE(a.runtime_service,a.slug) FROM services a WHERE a.project_slug=d.project AND a.slug=d.service) THEN 'The app behind this domain is not running' END,n.status->>'error',n.status->'services'->>(d.id::text)) ELSE ${cloudflareError('d', 'f')} END AS error
          FROM service_domains d LEFT JOIN proxy_status s USING(connector_id) LEFT JOIN mesh_nodes n ON n.connector_id=d.target_connector LEFT JOIN cloudflare_status f ON f.connector_id=d.connector_id WHERE d.project=$1 AND d.service=$2 ORDER BY d.config->>'hostname'`,
         [c.req.param('project'), c.req.param('service')],

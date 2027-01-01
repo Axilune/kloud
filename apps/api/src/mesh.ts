@@ -195,7 +195,9 @@ async function served(db: Database, connector: string): Promise<MeshServe[]> {
   ).rows as { id: string; port: number; target: MeshSharedTarget }[]
   const routes = (
     await db.query(
-      `SELECT id,mesh_port,${startedAs},config FROM service_domains d WHERE target_connector=$1 ORDER BY id`,
+      `SELECT id,mesh_port,${startedAs},config FROM service_domains d WHERE target_connector=$1
+       UNION ALL SELECT CASE p.kind WHEN 'prepare' THEN d.id ELSE p.id END,p.mesh_port,${startedAs},d.config FROM domain_paths p JOIN service_domains d ON d.id=p.domain
+        WHERE $1=CASE p.kind WHEN 'prepare' THEN p.connector_id ELSE COALESCE(d.target_connector,d.connector_id) END ORDER BY id`,
       [connector],
     )
   ).rows
@@ -277,7 +279,7 @@ export async function reserveRoutePort(
 export async function nextRoutePort(db: Database) {
   const port = (
     await db.query(
-      'SELECT p FROM generate_series($1::int,$2::int) p WHERE NOT EXISTS (SELECT 1 FROM service_domains WHERE mesh_port=p) AND NOT EXISTS (SELECT 1 FROM tunnels WHERE mesh_port=p) ORDER BY p LIMIT 1',
+      'SELECT p FROM generate_series($1::int,$2::int) p WHERE NOT EXISTS (SELECT 1 FROM service_domains WHERE mesh_port=p) AND NOT EXISTS (SELECT 1 FROM tunnels WHERE mesh_port=p) AND NOT EXISTS (SELECT 1 FROM domain_paths WHERE mesh_port=p) ORDER BY p LIMIT 1',
       [meshRoutePorts.min, meshRoutePorts.max],
     )
   ).rows[0]?.p
@@ -647,7 +649,10 @@ meshWorker.post('/connectors/mesh/sync', async (c) => {
        UNION ALL SELECT t.mesh_port,n.number,COALESCE(t.entry->>'protocol','tcp') FROM tunnels t JOIN mesh_nodes n USING(connector_id)
         WHERE t.entry_connector=$1 AND t.connector_id<>$1
        UNION ALL SELECT d.mesh_port,n.number,'tcp' FROM service_domains d JOIN mesh_nodes n ON n.connector_id=d.target_connector
-        WHERE d.connector_id=$1 AND d.mesh_port IS NOT NULL ORDER BY 1`,
+        WHERE d.connector_id=$1 AND d.mesh_port IS NOT NULL
+       UNION ALL SELECT p.mesh_port,n.number,'tcp' FROM domain_paths p JOIN service_domains d ON d.id=p.domain
+        JOIN mesh_nodes n ON n.connector_id=CASE p.kind WHEN 'prepare' THEN p.connector_id ELSE COALESCE(d.target_connector,d.connector_id) END
+        WHERE $1=CASE p.kind WHEN 'prepare' THEN d.connector_id ELSE p.connector_id END ORDER BY 1`,
       [connector],
     )
   ).rows
