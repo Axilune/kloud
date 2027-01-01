@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/table'
 import { FieldSet, Field, FieldLabel } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
+import { cn } from '@/lib/utils'
 import { TableCard } from './ui/card'
 import { useRef, useState, type FormEvent } from 'react'
 import { KeyRound, Search, UserPen, UserPlus } from 'lucide-react'
@@ -103,7 +104,14 @@ export function Users({
           <TableHeader>
             <TableRow>
               {['User', 'Permissions', 'Projects', 'Status'].map((title) => (
-                <TableHead key={title} scope="col" className="p-4 font-medium">
+                <TableHead
+                  key={title}
+                  scope="col"
+                  className={cn(
+                    'p-4 font-medium',
+                    title !== 'User' && 'max-desk:hidden',
+                  )}
+                >
                   {title}
                 </TableHead>
               ))}
@@ -133,25 +141,34 @@ export function Users({
                           {user.email}
                         </p>
                       )}
+                      <p className="text-xs text-muted-foreground desk:hidden">
+                        {user.admin
+                          ? 'Organization Administrator'
+                          : user.capabilities?.length
+                            ? `${user.capabilities.length} permission${user.capabilities.length === 1 ? '' : 's'}`
+                            : 'Member'}
+                        {accountState(user) !== 'Active' &&
+                          `, ${accountState(user).toLowerCase()}`}
+                      </p>
                       {user.id === current.id && (
                         <p className="text-xs text-muted-foreground">You</p>
                       )}
                     </div>
                   </div>
                 </TableCell>
-                <TableCell className="p-4 text-muted-foreground">
+                <TableCell className="p-4 text-muted-foreground max-desk:hidden">
                   {user.admin
                     ? 'Organization Administrator'
                     : user.capabilities?.length
                       ? `${user.capabilities.length} permission${user.capabilities.length === 1 ? '' : 's'}`
                       : 'Member'}
                 </TableCell>
-                <TableCell className="p-4 text-muted-foreground">
+                <TableCell className="p-4 text-muted-foreground max-desk:hidden">
                   {hasServer(user, 'projects.manage')
                     ? 'All projects'
                     : `${user.projects.length} project${user.projects.length === 1 ? '' : 's'}`}
                 </TableCell>
-                <TableCell className="p-4">
+                <TableCell className="p-4 max-desk:hidden">
                   <Badge variant={user.disabled ? 'outline' : 'secondary'}>
                     {accountState(user)}
                   </Badge>
@@ -460,7 +477,7 @@ function UserForm({
         )}
       </FieldSet>
       <ErrorMessage message={error} />
-      <DialogFooter className="flex-wrap border-t pt-4">
+      <DialogFooter className="flex-wrap border-t border-border pt-4">
         <Button
           type="button"
           variant="outline"

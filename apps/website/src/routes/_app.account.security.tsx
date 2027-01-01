@@ -302,9 +302,7 @@ function AccountSecurity() {
               <CardTitle asChild>
                 <h2>
                   Email{' '}
-                  {security.methods.includes('email')
-                    ? '— enabled'
-                    : '— disabled'}
+                  {security.methods.includes('email') ? 'is on' : 'is off'}
                 </h2>
               </CardTitle>
             </CardHeader>
@@ -328,6 +326,7 @@ function AccountSecurity() {
                 />
               </Field>
               <Button
+                className="self-start"
                 disabled={disabled || !security.emailAvailable || !email}
                 onClick={() => void enroll('email')}
               >
@@ -360,9 +359,7 @@ function AccountSecurity() {
               <CardTitle asChild>
                 <h2>
                   Authenticator app{' '}
-                  {security.methods.includes('totp')
-                    ? '— enabled'
-                    : '— disabled'}
+                  {security.methods.includes('totp') ? 'is on' : 'is off'}
                 </h2>
               </CardTitle>
             </CardHeader>
@@ -457,9 +454,7 @@ function AccountSecurity() {
               <CardTitle asChild>
                 <h2>
                   Passkeys{' '}
-                  {security.methods.includes('passkey')
-                    ? '— enabled'
-                    : '— disabled'}
+                  {security.methods.includes('passkey') ? 'is on' : 'is off'}
                 </h2>
               </CardTitle>
             </CardHeader>

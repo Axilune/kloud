@@ -512,7 +512,7 @@ function NewForm({
   return (
     <Form
       onSubmit={(event) => void submit(event)}
-      className="flex min-w-0 flex-col gap-5 rounded-xl border border-border bg-card p-[22px]"
+      className="flex min-w-0 flex-col gap-5 rounded-xl border border-border bg-card p-6"
     >
       <h2>{titles[kind]}</h2>
       {kind === 'git' && (

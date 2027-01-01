@@ -5,6 +5,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { shareDomains } from './domain-sharing.js'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { slug } from '@kloud/protocol'
@@ -129,6 +130,7 @@ export async function createProject(
      SELECT user_id,$1,'admin' FROM space_members WHERE space=$2 UNION SELECT $3::uuid,$1,'admin' WHERE $2::uuid IS NULL`,
     [project, input.space ?? null, actor.id],
   )
+  await shareDomains(db, project)
   return project
 }
 

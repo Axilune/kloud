@@ -1,3 +1,4 @@
+import { copyText } from './copy-text'
 import { SearchSelect } from './components/ui/search-select'
 import { useEffect, useState } from 'react'
 import type { DeploymentConfig } from '@kloud/protocol'
@@ -62,7 +63,7 @@ export function DockerfileHelper({
   async function copy(text: string, done: string) {
     setError('')
     try {
-      await navigator.clipboard.writeText(text)
+      await copyText(text)
       setMessage(done)
     } catch {
       setError('Copying was blocked by the browser. Select the text instead.')

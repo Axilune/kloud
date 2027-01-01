@@ -66,6 +66,11 @@ const containerPermissionItems: CheckboxTreeItem[] = [
   })),
 ]
 
+const permissions = (member: ProjectMember) =>
+  member.role === 'admin'
+    ? 'Project Administrator'
+    : `${member.grants.length} container grants · ${member.service_grants?.length ?? 0} service grants · ${member.pm2_grants?.length ?? 0} PM2 grants`
+
 export function ProjectAccessPage({
   user,
   projects,
@@ -196,10 +201,16 @@ export function ProjectAccessPage({
                     <TableHead scope="col" className="p-4 font-medium">
                       Member
                     </TableHead>
-                    <TableHead scope="col" className="p-4 font-medium">
+                    <TableHead
+                      scope="col"
+                      className="p-4 font-medium max-desk:hidden"
+                    >
                       Permissions
                     </TableHead>
-                    <TableHead scope="col" className="p-4 font-medium">
+                    <TableHead
+                      scope="col"
+                      className="p-4 font-medium max-desk:hidden"
+                    >
                       Status
                     </TableHead>
                     <TableHead scope="col" className="p-4">
@@ -220,13 +231,15 @@ export function ProjectAccessPage({
                             {member.email}
                           </p>
                         )}
+                        <p className="text-xs font-normal text-muted-foreground desk:hidden">
+                          {permissions(member)}
+                          {member.disabled && ', disabled'}
+                        </p>
                       </TableCell>
-                      <TableCell className="p-4 text-muted-foreground">
-                        {member.role === 'admin'
-                          ? 'Project Administrator'
-                          : `${member.grants.length} container grants · ${member.service_grants?.length ?? 0} service grants · ${member.pm2_grants?.length ?? 0} PM2 grants`}
+                      <TableCell className="p-4 text-muted-foreground max-desk:hidden">
+                        {permissions(member)}
                       </TableCell>
-                      <TableCell className="p-4 text-muted-foreground">
+                      <TableCell className="p-4 text-muted-foreground max-desk:hidden">
                         <Badge
                           variant={member.disabled ? 'outline' : 'secondary'}
                         >
@@ -634,7 +647,7 @@ function MemberEditor({
           <AlertDescription>{saveError}</AlertDescription>
         </Alert>
       )}
-      <DialogFooter className="flex-wrap border-t pt-4">
+      <DialogFooter className="flex-wrap border-t border-border pt-4">
         <Button
           type="button"
           variant="outline"

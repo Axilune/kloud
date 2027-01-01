@@ -78,6 +78,27 @@ Unassigned containers are never returned to project members. CPU is a percentage
 of one CPU and may exceed 100 on multicore workloads. Memory values are bytes;
 unavailable metrics are `null`. The website hides all stale metrics.
 
+## Integrations
+
+Everyone signed in can use these. They only return and change what the person may use. Secrets are never returned.
+
+| Method/path | Input or behavior |
+| --- | --- |
+| `GET /integrations` | `{ can, projects, git, dns }`: connections with their last result, broken ones first |
+| `POST /integrations/git` | `{ kind: 'github', token, name, who }`, `{ kind: 'forgejo' \| 'http', host, username, token, name, who, repository? }` or `{ kind: 'ssh', host, private_key?, name, who }`. It is tested before it is saved, except for `ssh` and for `http` without a repository. `who` is `{ type: 'me' }`, `{ type: 'projects', projects }` or `{ type: 'all' }` |
+| `PUT /integrations/git/{id}` | `{ name?, who? }` |
+| `PUT /integrations/git/{id}/secret` | `{ token }` or `{ private_key }`; returns `{ tested }` |
+| `POST /integrations/git/{id}/test` | `{ repository?, trust? }`; returns `{ works, problem?, message?, host_keys?, old_host_keys? }`. `trust` lists the new SSH host key fingerprints to accept |
+| `DELETE /integrations/git/{id}` | Erases the secret. Apps keep running and cannot deploy from it |
+| `POST /integrations/github-app` | Starts connecting a GitHub App, like the route of a project |
+| `POST /integrations/cloudflare/domains` | `{ token }`; returns the domains that the token opens |
+| `POST /integrations/cloudflare` | `{ name, token, zones, who }`; `who` may also be `{ type: 'own', project }` |
+| `GET /integrations/cloudflare/{id}/domains` | Domains of the saved token, and which are used |
+| `PUT /integrations/cloudflare/{id}` | `{ name?, token?, zones?, who?, enabled? }` |
+| `POST /integrations/cloudflare/{id}/test`, `DELETE /integrations/cloudflare/{id}` | Tests or removes it |
+
+`problem` is `refused`, `repository`, `unreachable` or `host_key`.
+
 ## Administration
 
 Organization Administrators (`admin: true`, formerly super-admin) can use every route.

@@ -25,7 +25,7 @@ export function Card({
           ? 'gap-0 p-0'
           : size === 'compact'
             ? 'gap-4 p-4'
-            : 'px-[18px] py-4',
+            : 'px-4 py-4',
         className,
       )}
       {...props}
@@ -46,7 +46,7 @@ export function TableCard({ className, ...props }: ComponentProps<'div'>) {
 
 export function FormCard({ className, ...props }: ComponentProps<'form'>) {
   return (
-    <Card asChild>
+    <Card>
       <Form
         layout="inline"
         className={cn('inline-form', className)}

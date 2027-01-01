@@ -1,3 +1,4 @@
+import { copyText } from '../copy-text'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, X } from 'lucide-react'
 import { Alert, AlertTitle, AlertDescription } from './ui/alert'
@@ -53,7 +54,7 @@ export function ConnectorToken({
 
   async function copy(source: HTMLElement, pointer: boolean) {
     try {
-      await navigator.clipboard.writeText(token)
+      await copyText(token)
       input.current?.setSelectionRange(0, 0)
       if (pointer && document.activeElement === source) source.blur()
       setCopied(true)

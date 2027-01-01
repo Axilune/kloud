@@ -333,7 +333,7 @@ export function PublicAccessPage({
             .map((server) => (
               <div
                 key={server.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-dashed px-[18px] py-3.5"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-dashed px-4 py-3.5"
               >
                 <p className="text-[13px] text-muted-foreground">
                   {server.name} does not show containers that Kloud did not

@@ -48,11 +48,11 @@ export function DeploymentTable({
   const now = useNow()
   return (
     <TableCard>
-      <Table>
+      <Table className="max-sm:table-fixed">
         <TableHeader>
           <TableRow>
             <TableHead>App</TableHead>
-            <TableHead>Result</TableHead>
+            <TableHead className="max-sm:w-[46%]">Result</TableHead>
             <TableHead className="max-sm:hidden">Started by</TableHead>
             <TableHead className="max-desk:hidden">Server</TableHead>
             <TableHead className="max-sm:hidden">Took</TableHead>
@@ -75,7 +75,7 @@ export function DeploymentTable({
                 <TableCell>
                   <Link
                     // The link covers the whole row.
-                    className="font-semibold after:absolute after:inset-0 hover:underline"
+                    className="font-semibold max-sm:block max-sm:truncate after:absolute after:inset-0 hover:underline"
                     to="/deployments/$deploymentId"
                     params={{ deploymentId: row.id }}
                   >
@@ -86,8 +86,8 @@ export function DeploymentTable({
                       {about.join(', ')}
                     </span>
                   )}
-                  <span className="block text-[13px] text-dim sm:hidden">
-                    {ago(row.created, now)}
+                  <span className="block truncate text-[13px] text-dim sm:hidden">
+                    {ago(row.created, now)}, {startedBy(row)}
                   </span>
                 </TableCell>
                 <TableCell>
@@ -96,7 +96,7 @@ export function DeploymentTable({
                     label={row.status === 'succeeded' ? 'Deployed' : label}
                   />
                   {(row.commit || row.message) && (
-                    <span className="flex max-w-64 items-baseline gap-1.5 text-[13px] text-dim">
+                    <span className="flex max-w-64 min-w-0 items-baseline gap-1.5 text-[13px] text-dim">
                       {row.commit && (
                         <code className="text-[12.5px]">
                           {row.commit.slice(0, 7)}

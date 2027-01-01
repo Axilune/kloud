@@ -1,7 +1,13 @@
 import { AppSwitcher, ProjectArrows } from '../app-switcher'
 import type { Domain } from '@kloud/protocol/platform'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Globe, RotateCw, Upload } from 'lucide-react'
+import { Ellipsis, Globe, RotateCw, Upload } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu'
 import { useEffect, useState, type FormEvent } from 'react'
 import { environmentChanges } from '@kloud/protocol/environment'
 import {
@@ -178,6 +184,7 @@ export function AppPage({
     )
       await deploy(run.revision, { rollback: run.id })
   }
+  const restartable = !!app && ['running', 'failed'].includes(app.state)
   return (
     <Page
       title={name}
@@ -198,7 +205,7 @@ export function AppPage({
       actions={
         <>
           {address && (
-            <Button asChild>
+            <Button asChild className="max-desk:hidden">
               <a href={address.url!} target="_blank" rel="noreferrer">
                 <Globe aria-hidden="true" />
                 Open site
@@ -207,8 +214,9 @@ export function AppPage({
           )}
           {can &&
             app &&
-            (['running', 'failed'].includes(app.state) ? (
+            (restartable ? (
               <Button
+                className="max-desk:hidden"
                 disabled={!!action.busy}
                 onClick={() =>
                   void action.run('restart', () =>
@@ -231,6 +239,40 @@ export function AppPage({
                 Start
               </Button>
             ) : null)}
+          {(address || (can && app && restartable)) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="icon"
+                  className="desk:hidden"
+                  aria-label="More actions"
+                  disabled={!!action.busy}
+                >
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44 border-border">
+                {address && (
+                  <DropdownMenuItem asChild>
+                    <a href={address.url!} target="_blank" rel="noreferrer">
+                      Open site
+                    </a>
+                  </DropdownMenuItem>
+                )}
+                {can && app && restartable && (
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      void action.run('restart', () =>
+                        operateApp(project, app, 'restart'),
+                      )
+                    }
+                  >
+                    Restart
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {can && latest && (
             <Button
               variant="primary"
@@ -846,7 +888,7 @@ function DeployCommit({
   const [commit, setCommit] = useState('')
   return (
     <Form
-      className="flex flex-wrap items-end gap-2"
+      className="flex-row flex-wrap items-end gap-2"
       onSubmit={(event) => {
         event.preventDefault()
         onDeploy(commit)

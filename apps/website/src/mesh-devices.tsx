@@ -13,7 +13,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from './components/ui/dialog'
-import { Field, FieldDescription, FieldLabel } from './components/ui/field'
+import { Field, FieldLabel } from './components/ui/field'
 import { Form } from './components/ui/form'
 
 export interface MeshDevice {
@@ -222,14 +222,14 @@ export function DevicesCard({
                       </option>
                     ))}
                   </SearchSelect>
-                  <FieldDescription>
-                    Gives the dashboard an address that only your servers and
-                    devices can open.
-                  </FieldDescription>
                 </Field>
                 <Button variant="outline" disabled={busy}>
                   Share the dashboard
                 </Button>
+                <p className="text-[13px] text-muted-foreground md:col-span-2">
+                  Gives the dashboard an address that only your servers and
+                  devices can open.
+                </p>
               </Form>
             )
           )}

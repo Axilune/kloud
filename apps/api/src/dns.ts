@@ -69,7 +69,11 @@ type Zone = {
   owner_project: string | null
 }
 const provider = (row: Provider | Zone) =>
-  new CloudflareDns(decryptDnsToken(row.encrypted_token))
+  new CloudflareDns(
+    decryptDnsToken(row.encrypted_token),
+    undefined,
+    'provider_id' in row ? row.provider_id : row.id,
+  )
 const notFound = () =>
   new HTTPException(404, { message: 'DNS resource not found' })
 

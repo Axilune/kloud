@@ -10,13 +10,14 @@ export function Form({
   ...props
 }: ComponentProps<'form'> & { layout?: 'vertical' | 'inline' }) {
   return (
-    <form className={cn('min-w-0', className)} {...props}>
+    <form className="min-w-0" {...props}>
       <FieldGroup
-        className={
+        className={cn(
           layout === 'inline'
             ? 'flex-row flex-wrap items-end gap-4 max-[720px]:flex-col max-[720px]:items-stretch max-[720px]:[&>[data-slot=field]]:basis-auto'
-            : undefined
-        }
+            : undefined,
+          className,
+        )}
       >
         {children}
       </FieldGroup>

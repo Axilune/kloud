@@ -173,7 +173,7 @@ export function ProjectPage({
           <Form
             key={project.name}
             onSubmit={rename}
-            className="flex flex-wrap items-end gap-2"
+            className="flex-row flex-wrap items-end gap-2"
           >
             <Field className="max-w-sm">
               <FieldLabel>Name</FieldLabel>

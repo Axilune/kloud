@@ -69,7 +69,7 @@ export function MeshServerRow({
           : 'No other server connected yet'
   return (
     <Form
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-[18px] py-4"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4"
       onSubmit={(e) => {
         e.preventDefault()
         void act(path, 'PUT', { endpoint: endpoint.trim() || null })

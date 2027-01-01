@@ -12,7 +12,7 @@ import {
 } from './components/ui/field'
 import { ErrorMessage } from './components'
 
-function defaultGithubAppName() {
+export function defaultGithubAppName() {
   const now = new Date()
   const date = [
     now.getFullYear(),
@@ -39,28 +39,26 @@ function submitManifest(popup: Window, action: string, manifest: unknown) {
   form.remove()
 }
 
-export function GithubAppConnect({
-  project,
+interface GithubApp {
+  name: string
+  organization?: string
+  scope: string
+  project_access?: boolean
+  all_projects?: boolean
+  available_projects?: string[]
+}
+/** Creates and installs a GitHub App in a window of GitHub. */
+export function useGithubApp({
+  base,
   service,
   onConnected,
-  administration = false,
-  allowShared = false,
-  projectAccess = false,
-  allProjects,
-  availableProjects,
+  onFailed,
 }: {
-  project: string
+  base: string
   service?: string
-  administration?: boolean
-  allowShared?: boolean
-  projectAccess?: boolean
-  allProjects?: boolean
-  availableProjects?: string[]
   onConnected: (id: string) => Promise<void>
+  onFailed?: () => void
 }) {
-  const [name, setName] = useState(defaultGithubAppName)
-  const [organization, setOrganization] = useState('')
-  const [scope, setScope] = useState(administration ? 'shared' : 'personal')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
@@ -68,7 +66,7 @@ export function GithubAppConnect({
   const cleanup = useRef<() => void>(() => {})
   useEffect(() => () => cleanup.current(), [])
 
-  async function connect() {
+  async function connect(settings: GithubApp) {
     const popup = window.open(
       'about:blank',
       `kloud-github-${crypto.randomUUID()}`,
@@ -76,6 +74,7 @@ export function GithubAppConnect({
     )
     if (!popup) {
       setError('Allow popups to connect your GitHub App.')
+      onFailed?.()
       return
     }
     setError('')
@@ -84,7 +83,6 @@ export function GithubAppConnect({
     setStatus(
       'Create the app on GitHub, then install it for the repositories you want to use.',
     )
-    const base = `/projects/${project}/git-connections/github-app`
     let expectedState = '',
       callbackOrigin = '',
       processing = false,
@@ -103,11 +101,7 @@ export function GithubAppConnect({
       setBusy(false)
       setStatus('')
       setInstallUrl('')
-      setName((current) =>
-        /^Kloud-\d{4}-\d{2}-\d{2}-[a-z0-9]{6}$/.test(current)
-          ? defaultGithubAppName()
-          : current,
-      )
+      onFailed?.()
       setError(
         error instanceof Error ? error.message : 'Unable to connect GitHub.',
       )
@@ -162,11 +156,7 @@ export function GithubAppConnect({
           stop()
           setInstallUrl('')
           setBusy(false)
-          setStatus(
-            administration
-              ? 'GitHub connection saved. Select its repository when setting up a service.'
-              : 'GitHub connected. Select a repository below.',
-          )
+          setStatus('')
         } else throw new Error('GitHub setup returned an incomplete response.')
       })().catch(fail)
     }
@@ -220,16 +210,7 @@ export function GithubAppConnect({
         manifest: { redirect_url: string }
       }>(`${base}/start`, 'POST', {
         service,
-        name,
-        scope,
-        ...(administration ? { project_access: projectAccess } : {}),
-        ...(scope === 'shared' && allProjects !== undefined
-          ? { all_projects: allProjects }
-          : {}),
-        ...(scope === 'shared' && availableProjects !== undefined
-          ? { available_projects: availableProjects }
-          : {}),
-        ...(organization.trim() ? { organization: organization.trim() } : {}),
+        ...settings,
       })
       if (cancelled) return
       expectedState = result.state
@@ -240,6 +221,45 @@ export function GithubAppConnect({
     }
   }
 
+  const cancel = () => {
+    cleanup.current()
+    setBusy(false)
+    setStatus('')
+    setInstallUrl('')
+  }
+  return { connect, cancel, busy, error, setError, status, installUrl }
+}
+
+export function GithubAppConnect({
+  project,
+  service,
+  onConnected,
+  allowShared = false,
+}: {
+  project: string
+  service?: string
+  allowShared?: boolean
+  onConnected: (id: string) => Promise<void>
+}) {
+  const [name, setName] = useState(defaultGithubAppName)
+  const [organization, setOrganization] = useState('')
+  const [scope, setScope] = useState('personal')
+  const [done, setDone] = useState(false)
+  const { connect, cancel, busy, error, status, installUrl } = useGithubApp({
+    base: `/projects/${project}/git-connections/github-app`,
+    service,
+    onConnected: async (id) => {
+      await onConnected(id)
+      setDone(true)
+    },
+    // GitHub remembers a name, so another try needs another one.
+    onFailed: () =>
+      setName((current) =>
+        /^Kloud-\d{4}-\d{2}-\d{2}-[a-z0-9]{6}$/.test(current)
+          ? defaultGithubAppName()
+          : current,
+      ),
+  })
   return (
     <CardFieldset>
       <FieldLegend variant="label">GitHub App setup</FieldLegend>
@@ -264,29 +284,36 @@ export function GithubAppConnect({
           onChange={(e) => setOrganization(e.target.value)}
         />
       </Field>
-      {!administration && (
-        <Field>
-          <FieldLabel>Ownership</FieldLabel>
-          <SearchSelect
-            value={scope}
-            disabled={busy}
-            onChange={(e) => setScope(e.target.value)}
-          >
-            <option value="personal">Personal</option>
-            {allowShared && <option value="shared">Shared</option>}
-          </SearchSelect>
-        </Field>
-      )}
+      <Field>
+        <FieldLabel>Ownership</FieldLabel>
+        <SearchSelect
+          value={scope}
+          disabled={busy}
+          onChange={(e) => setScope(e.target.value)}
+        >
+          <option value="personal">Personal</option>
+          {allowShared && <option value="shared">Shared</option>}
+        </SearchSelect>
+      </Field>
       <ErrorMessage message={error} />
-      {status && (
+      {(status || done) && (
         <p role="status" className="text-sm text-muted-foreground">
-          {status}
+          {status || 'GitHub connected. Select a repository below.'}
         </p>
       )}
       <Button
         type="button"
         disabled={busy || !name.trim()}
-        onClick={() => void connect()}
+        onClick={() => {
+          setDone(false)
+          void connect({
+            name,
+            scope,
+            ...(organization.trim()
+              ? { organization: organization.trim() }
+              : {}),
+          })
+        }}
       >
         <GitBranch data-icon="inline-start" />
         {busy ? 'Waiting for GitHub…' : 'Create GitHub App'}
@@ -299,16 +326,7 @@ export function GithubAppConnect({
         </Button>
       )}
       {busy && (
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            cleanup.current()
-            setBusy(false)
-            setStatus('')
-            setInstallUrl('')
-          }}
-        >
+        <Button type="button" variant="outline" onClick={cancel}>
           Cancel GitHub setup
         </Button>
       )}

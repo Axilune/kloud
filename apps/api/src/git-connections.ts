@@ -297,7 +297,7 @@ export async function resolveGitSource(
     })
   const credentials = unseal(row.encrypted_credentials) as Credentials
   const token = await accessToken(row, credentials)
-  const repository = await getRepository(row, token, config.repository)
+  const repository = await getRepository(row, token, config.repository, true)
   if (
     repository.id !== config.repository_id ||
     (config.provider_url && config.provider_url !== row.origin)

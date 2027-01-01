@@ -4,13 +4,19 @@ Repository deployment uses a saved, encrypted connection and an app-specific rep
 
 Set a stable `PLATFORM_ENCRYPTION_KEY` in the API before creating connections, and back it up separately from PostgreSQL. Losing it makes saved source, registry, build, and runtime credentials unreadable. The application still requires one API instance for its process-local runtime broker.
 
-## Prepare and administer Git connections
+## Integrations
 
-Open **Administration / Git connections** to prepare a shared GitHub App, GitHub PAT, Forgejo, or Gitea connection before any service exists. Save credentials once and reuse that connection across projects and their teams. The selected **Setup project** provides context for creation, not an ownership or credential boundary. Saved connections survive deletion of that setup project. The page lists personal and shared connections, shows ownership and availability, and allows renaming, changing availability, and revoking them. Credentials are never returned by the administration API.
+**Integrations** lists every connection that Kloud uses: GitHub Apps and tokens, Forgejo or Gitea tokens, SSH keys, usernames with a password, and Cloudflare. Choose **Add connection**, pick a type and follow the window. Nothing is saved until the last step, except for a new SSH key, whose public half may already be on your server by then.
+
+- Each connection shows whether it works and when it was last used or tested. When a server stops accepting one, it moves to the top with what happened and how to fix it. Replacing a token or key keeps every app connected.
+- **Who can use it** is only you, chosen projects, or all projects, also new ones. Only Kloud administrators can choose the last one, and it does not include the spaces of friends. Cloudflare has no "only me", because domains are used through a project.
+- People see their own connections. Administrators with **Manage all Git connections** see all of them, and can rename, test and remove those of others, but not replace their keys or share them.
+- Tokens, passwords and private keys are stored encrypted and never returned. A pasted private key is read in the browser to show its public key and fingerprint, and sent to Kloud when you save it.
+- An SSH key belongs to one Git server. Kloud remembers the identity of that server. If it changes, Kloud stops using the key until someone compares the old and new fingerprints and accepts the new ones.
 
 In **Administration / Users**, Organization Administrators can grant or remove **Create Git connections** (`git.create`) independently from **Manage all Git connections** (`git.manage`). Non-administrators are denied creation by default, including existing users after migration. Organization Administrators retain all permissions. Managing connections does not itself grant creation permission. Creating a personal connection during service setup also requires deployment access to that service. Creating one in advance requires both Git permissions. Creation permission is checked again when completing GitHub setup, so removing it blocks an in-progress setup.
 
-For shared connections, **Project and team availability** selects any number of projects whose service deployers may browse and select repositories authorized by the saved connection. **All projects and teams, including future projects** is an explicit server-wide option. Both require Git management permission. The person who created a personal connection can share it with projects they belong to under **Connection access and revocation**, without Git management permission; only they can change that list, and never to all projects. Deployers in a shared project can use every repository the connection reaches. Changing broad availability does not revoke existing explicit service repository bindings; remove those separately when access must end. No sharing setting exposes credentials, grants deployment permission, or bypasses provider repository access. Revocation blocks subsequent credential use, including queued builds. Users denied creation can still select authorized prepared or delegated connections in service setup. Repository and branch selection remain in the service's **Source** screen.
+The person who created a personal connection can share it with projects they belong to; only they can change that list, and never to all projects. Deployers in a shared project can use every repository the connection reaches. Changing broad availability does not revoke existing explicit service repository bindings; remove those separately when access must end. No sharing setting exposes credentials, grants deployment permission, or bypasses provider repository access. Revocation blocks subsequent credential use, including queued builds. Users denied creation can still select authorized prepared or delegated connections in service setup. Repository and branch selection remain in the service's **Source** screen.
 
 ## Connect an app
 
@@ -43,7 +49,7 @@ Existing manually configured GitHub sources remain supported through compatibili
 
 Choose **SSH key or repository address** for any Git server, without an App or provider API:
 
-- **SSH**, such as `git@github.com:owner/repo.git`. Leave the key empty and Kloud creates one and shows its public half to register as a deploy key. You can also paste an existing private key without a passphrase. The server's SSH host key is saved when you add the connection. If it changes later, Kloud refuses to connect until you add the connection again.
+- **SSH**, such as `git@github.com:owner/repo.git`. Leave the key empty and Kloud creates one and shows its public half to register as a deploy key. You can also paste an existing private key without a passphrase. The server's SSH host key is saved when you add the connection. If it changes later, Kloud refuses to connect until you compare the new one under **Integrations**.
 - **HTTPS**, such as `https://username:token@github.com/owner/repo.git`. The username and token are removed from the address and stored encrypted. Public repositories need neither.
 
 These repositories are never deployed automatically. Start each deployment yourself. The same connection works for other repositories on that server that the key or token can read.

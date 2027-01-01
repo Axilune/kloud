@@ -169,13 +169,13 @@ export function AppTable({
 }) {
   return (
     <TableCard>
-      <Table className="table-fixed max-desk:table-auto">
+      <Table className="table-fixed">
         <TableHeader>
           <TableRow>
-            <TableHead className="desk:w-[22%]">App</TableHead>
-            <TableHead className="desk:w-[14%]">State</TableHead>
+            <TableHead className="desk:w-[28%]">App</TableHead>
+            <TableHead className="w-28 desk:w-[14%]">State</TableHead>
             <TableHead className="max-desk:hidden">Address</TableHead>
-            <TableHead className="w-[15%] max-desk:hidden">Server</TableHead>
+            <TableHead className="w-[13%] max-desk:hidden">Server</TableHead>
             <TableHead className="w-[190px] max-desk:hidden">
               Memory, last hour
             </TableHead>
@@ -190,7 +190,8 @@ export function AppTable({
               <TableCell>
                 <Link
                   to={appHref(app)}
-                  className="block min-w-0 font-semibold break-words hover:underline"
+                  className="block min-w-0 truncate font-semibold hover:underline"
+                  title={app.name}
                 >
                   {app.name}
                 </Link>

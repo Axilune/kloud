@@ -10,6 +10,7 @@ import {
 } from './organization-context.js'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { shareDomains } from './domain-sharing.js'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { slug } from '@kloud/protocol'
@@ -159,6 +160,7 @@ dashboard.post('/admin/projects', async (c) => {
       "INSERT INTO memberships(user_id,project_slug,role) VALUES($1,$2,'admin')",
       [actor.id, body.slug],
     )
+    await shareDomains(db, body.slug)
   })
   return c.json({ ok: true }, 201)
 })

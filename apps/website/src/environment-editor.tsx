@@ -210,7 +210,11 @@ export function EnvironmentEditor({
               </Button>
             </FieldGroup>
           ))}
-          <Button type="button" onClick={() => setRows([...rows, ['', '']])}>
+          <Button
+            type="button"
+            className="self-start"
+            onClick={() => setRows([...rows, ['', '']])}
+          >
             Add variable
           </Button>
         </>

@@ -1,6 +1,5 @@
-import { SearchSelect } from '../components/ui/search-select'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { api, hasServer, type Project } from '../api'
 import { AppearanceSettings } from '../appearance'
 import { ErrorMessage, useLive } from '../components'
@@ -9,15 +8,12 @@ import { Button, Input } from '../components/ui/controls'
 import { Form } from '../components/ui/form'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Inventory } from '../container-inventory'
-import { DnsProviders } from '../dns'
-import { GitConnectionsAdmin } from '../git-connections-admin'
 import { OrganizationSwitcher } from '../organization-switcher'
-import { activeTab, Nothing, Page, Row, RowList, Section } from '../page'
+import { activeTab, Page, Row, RowList, Section } from '../page'
 import { Pm2Inventory } from '../pm2'
 import { canManageKloud } from '../shell'
 import { useAction } from '../use-action'
 import { ownSpace, useWorkspace } from '../workspace'
-import { GitExceptions } from './git-exceptions'
 import { Accounts, SpaceCards, SpaceForm, type SpaceList } from './people'
 import { SpaceUsage } from './space-usage'
 
@@ -152,81 +148,6 @@ function SpaceName({ name, onSaved }: { name: string; onSaved: () => void }) {
       </Form>
       <ErrorMessage message={error} />
     </Section>
-  )
-}
-
-export function IntegrationsPage({ tab: wanted }: { tab?: string }) {
-  const { user, space, projects } = useWorkspace()
-  const own = space === ownSpace
-  const shared = own && hasServer(user, 'dns.manage')
-  const managed = projects.filter((item) => item.can_manage)
-  const tabs = [
-    { id: 'git', label: 'GitHub and Forgejo' },
-    ...(shared || managed.length
-      ? [{ id: 'cloudflare', label: 'Cloudflare' }]
-      : []),
-  ]
-  const tab = activeTab(tabs, wanted)
-  const { data: all } = useLive<Project[]>(shared ? '/projects' : null)
-  const [chosen, setChosen] = useState('')
-  useEffect(() => setChosen(''), [space])
-  const scope = chosen || (shared ? '' : managed[0]?.slug)
-  return (
-    <Page title="Integrations" tabs={tabs} tab={tab}>
-      {tab === 'git' &&
-        (own && hasServer(user, 'git.manage') ? (
-          <>
-            <GitConnectionsAdmin user={user} />
-            <GitExceptions />
-          </>
-        ) : (
-          <Nothing title="Connect GitHub or Forgejo while you add an app">
-            <p className="max-w-[60ch] text-[13px] text-muted-foreground">
-              Paste the link of the repository. Kloud checks whether it can read
-              it, and helps you connect when it cannot.
-            </p>
-            <Button asChild variant="primary">
-              <Link to="/apps/new" search={{ kind: 'git' }}>
-                Paste a repository link
-              </Link>
-            </Button>
-          </Nothing>
-        ))}
-      {tab === 'cloudflare' && (
-        <>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            {managed.length + (shared ? 1 : 0) > 1 ? (
-              <Field className="max-w-sm">
-                <FieldLabel>Accounts for</FieldLabel>
-                <SearchSelect
-                  value={scope}
-                  onChange={(event) => setChosen(event.target.value)}
-                >
-                  {shared && <option value="">All of Kloud</option>}
-                  {managed.map((item) => (
-                    <option key={item.slug} value={item.slug}>
-                      {item.name}
-                    </option>
-                  ))}
-                </SearchSelect>
-              </Field>
-            ) : (
-              <span />
-            )}
-            {!!managed.length && (
-              <Button asChild variant="primary">
-                <Link to="/connect/cloudflare">Connect Cloudflare</Link>
-              </Button>
-            )}
-          </div>
-          <DnsProviders
-            key={scope}
-            project={scope || undefined}
-            projects={all ?? (managed as unknown as Project[])}
-          />
-        </>
-      )}
-    </Page>
   )
 }
 

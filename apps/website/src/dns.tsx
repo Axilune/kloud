@@ -1,6 +1,5 @@
 import { SearchSelect } from './components/ui/search-select'
 import { useConfirmation } from './components/ui/confirmation-dialog'
-import { Empty, EmptyHeader, EmptyDescription } from './components/ui/empty'
 import { Separator } from '@/components/ui/separator'
 import {
   Table,
@@ -20,7 +19,7 @@ import {
 import { Form } from '@/components/ui/form'
 import { TableCard, Card } from './components/ui/card'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Globe, Plus, Trash2, Pencil, ExternalLink, Copy } from 'lucide-react'
+import { Plus, Trash2, Pencil } from 'lucide-react'
 import {
   dnsActions,
   dnsFields,
@@ -32,12 +31,8 @@ import {
   type DnsRecord,
   type DnsLiveRecord,
 } from '@kloud/protocol/dns'
-import { api, organizationPath, type Project, type User } from './api'
-import {
-  CloudflareZoneLinks,
-  cloudflareTokenUrl,
-  TunnelPermissionNote,
-} from './cloudflare-links'
+import { api, type Project, type User } from './api'
+import { CloudflareZoneLinks } from './cloudflare-links'
 import { ErrorMessage, usePolling } from './components'
 import { Button, Input, Checkbox } from './components/ui/controls'
 import {
@@ -55,7 +50,6 @@ type ZoneChoice = {
   account_id?: string | null
 }
 type ZoneRecords = { records: DnsLiveRecord[]; creation_scopes: DnsRule[] }
-type Provider = { id: string; name: string; enabled: boolean }
 type ManagedZone = {
   id: string
   name: string
@@ -266,223 +260,8 @@ export function DnsRuleEditor({
   )
 }
 
-export function DnsProviders({
-  projects,
-  project,
-}: {
-  projects: Project[]
-  project?: string
-}) {
-  const { confirm, confirmationDialog } = useConfirmation()
-  const base = project
-    ? `/projects/${project}/dns/providers`
-    : '/admin/dns/providers'
-  const [revision, setRevision] = useState(0),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState(''),
-    [busy, setBusy] = useState(false)
-  const { data, error: loadError } = usePolling<Provider[]>(base, revision)
-  const projectChoices = usePolling<Project[]>(
-    project ? null : '/admin/dns/projects',
-  )
-  const [selected, setSelected] = useState('')
-  async function action(path: string, method: string, body?: unknown) {
-    setBusy(true)
-    setError('')
-    setNotice('')
-    try {
-      await api(path, method, body)
-      setRevision((n) => n + 1)
-      setNotice('Changes saved.')
-      return true
-    } catch (e) {
-      setError(message(e))
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <div className="flex flex-col gap-5">
-      {confirmationDialog}
-      <ErrorMessage message={error || loadError || projectChoices.error} />
-      {notice && <p role="status">{notice}</p>}
-      <div className="flex flex-col gap-3">
-        <p className="text-muted-foreground">
-          Create a Cloudflare API token with Zone Read and DNS Edit (includes
-          read) preselected. The template includes all zones; you can limit it
-          to the zones you want to manage before creating the token. Copy the
-          token and paste it below. Discover zones, then explicitly grant
-          project access.
-        </p>
-        <TunnelPermissionNote />
-        <Button asChild>
-          <a
-            href={cloudflareTokenUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <ExternalLink data-icon="inline-start" aria-hidden="true" />
-            Create Cloudflare API token
-          </a>
-        </Button>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            setError('')
-            const link = `${location.origin}${organizationPath(`/connect/cloudflare${project ? `?project=${encodeURIComponent(project)}` : ''}`)}`
-            try {
-              await navigator.clipboard.writeText(link)
-              setNotice(
-                'Link copied. It guides someone through adding their own domains to a project they manage.',
-              )
-            } catch {
-              setNotice(`Send this link: ${link}`)
-            }
-          }}
-        >
-          <Copy data-icon="inline-start" aria-hidden="true" />
-          Copy link for someone else's domains
-        </Button>
-      </div>
-      <Form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          const form = e.currentTarget,
-            values = new FormData(form)
-          if (
-            await action(base, 'POST', {
-              name: values.get('name'),
-              token: values.get('token'),
-            })
-          )
-            form.reset()
-        }}
-      >
-        <Field>
-          <FieldLabel>Connection name</FieldLabel>
-          <Input required name="name" maxLength={100} />
-        </Field>
-        <Field>
-          <FieldLabel>API token</FieldLabel>
-          <Input
-            required
-            name="token"
-            type="password"
-            autoComplete="new-password"
-          />
-        </Field>
-        <Button disabled={busy}>Connect provider</Button>
-      </Form>
-      {!data && !loadError && <p>Loading providers…</p>}
-      {data?.length === 0 && (
-        <Empty className="border border-border">
-          <EmptyHeader>
-            <EmptyDescription>No DNS providers connected.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-      {data?.map((p) => (
-        <Card size="compact" className="flex flex-col gap-3" key={p.id}>
-          <div className="flex flex-wrap gap-3 items-center">
-            <Globe size={18} />
-            <strong>{p.name}</strong>
-            <span className="text-muted-foreground">
-              {p.enabled ? 'Enabled' : 'Disabled'}
-            </span>
-            <Button
-              disabled={busy}
-              onClick={() => void action(`${base}/${p.id}/test`, 'POST')}
-            >
-              Test connection
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={() => void action(`${base}/${p.id}/discover`, 'POST')}
-            >
-              Discover zones
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={() =>
-                void action(`${base}/${p.id}`, 'PUT', { enabled: !p.enabled })
-              }
-            >
-              {p.enabled ? 'Disable' : 'Enable'}
-            </Button>
-            <Button onClick={() => setSelected(selected === p.id ? '' : p.id)}>
-              {selected === p.id ? 'Close zones' : 'Manage zones'}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={busy}
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title: `Disconnect ${p.name}?`,
-                    description: 'Live DNS records will remain.',
-                    actionLabel: 'Disconnect provider',
-                    variant: 'destructive',
-                  })
-                )
-                  void action(`${base}/${p.id}`, 'DELETE')
-              }}
-            >
-              Disconnect
-            </Button>
-          </div>
-          <Form
-            className="flex flex-wrap items-end gap-3"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              const form = e.currentTarget,
-                values = new FormData(form),
-                token = String(values.get('token') ?? '')
-              if (
-                await action(`${base}/${p.id}`, 'PUT', {
-                  name: values.get('name'),
-                  ...(token ? { token } : {}),
-                })
-              )
-                form.reset()
-            }}
-          >
-            <Field>
-              <FieldLabel>Name</FieldLabel>
-              <Input name="name" required defaultValue={p.name} />
-            </Field>
-            <Field>
-              <FieldLabel>Replace token</FieldLabel>
-              <Input
-                name="token"
-                type="password"
-                autoComplete="new-password"
-                placeholder="Leave blank to keep token"
-              />
-            </Field>
-            <Button disabled={busy}>Save connection</Button>
-          </Form>
-          {selected === p.id && (
-            <ProviderZones
-              base={`${base}/${p.id}`}
-              projects={
-                project
-                  ? projects.filter((p) => p.slug === project)
-                  : (projectChoices.data ?? projects)
-              }
-              revision={revision}
-              action={action}
-              disabled={busy}
-            />
-          )}
-        </Card>
-      ))}
-    </div>
-  )
-}
-
-function ProviderZones({
+/** What each project may change in the domains of one connection. */
+export function ProviderZones({
   base,
   projects,
   revision,

@@ -21,7 +21,7 @@ function FieldSet({ className, ...props }: React.ComponentProps<'fieldset'>) {
       <fieldset
         data-slot="field-set"
         className={cn(
-          'flex flex-col gap-6',
+          'flex flex-col gap-6 [&:not(.grid,.flex-row)>[data-slot=button]]:self-start',
           'has-[>[data-slot=checkbox-group]]:gap-3 has-[>[data-slot=radio-group]]:gap-3',
           className,
         )}
@@ -56,7 +56,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="field-group"
       className={cn(
-        'group/field-group flex w-full flex-col gap-7 data-[slot=checkbox-group]:gap-3 [&>[data-slot=field-group]]:gap-4',
+        'group/field-group flex w-full flex-col gap-6 [&:not(.grid,.flex-row)>[data-slot=button]]:self-start data-[slot=checkbox-group]:gap-3 [&>[data-slot=field-group]]:gap-4',
         className,
       )}
       {...props}
@@ -65,13 +65,13 @@ function FieldGroup({ className, ...props }: React.ComponentProps<'div'>) {
 }
 
 const fieldVariants = cva(
-  'group/field flex w-full gap-3 data-[invalid=true]:text-destructive',
+  'group/field flex w-full gap-2 data-[invalid=true]:text-destructive',
   {
     variants: {
       orientation: {
         vertical: ['flex-col [&>*]:w-full [&>.sr-only]:w-auto'],
         horizontal: [
-          'flex-row items-center',
+          'flex-row items-center gap-3',
           '[&>[data-slot=field-label]]:flex-auto',
           'has-[>[data-slot=field-content]]:items-start has-[>[data-slot=field-content]]:[&>[role=checkbox],[role=radio]]:mt-px',
         ],
@@ -151,7 +151,7 @@ function FieldLabel({
       htmlFor={props.htmlFor ?? field?.id}
       data-slot="field-label"
       className={cn(
-        'group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50',
+        'group/field-label peer/field-label flex w-fit gap-2 leading-snug',
         'has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col has-[>[data-slot=field]]:rounded-md has-[>[data-slot=field]]:border [&>*]:data-[slot=field]:p-4',
         'has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5 ',
         className,
@@ -166,7 +166,7 @@ function FieldTitle({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="field-label"
       className={cn(
-        'flex w-fit items-center gap-2 text-sm leading-snug font-medium group-data-[disabled=true]/field:opacity-50',
+        'flex w-fit items-center gap-2 text-sm leading-snug font-medium',
         className,
       )}
       {...props}
@@ -187,7 +187,7 @@ function FieldDescription({ className, ...props }: React.ComponentProps<'p'>) {
       id={id}
       data-slot="field-description"
       className={cn(
-        'text-sm leading-normal font-normal text-muted-foreground group-has-[[data-orientation=horizontal]]/field:text-balance',
+        'max-w-[72ch] text-[13px] leading-normal font-normal text-muted-foreground group-has-[[data-orientation=horizontal]]/field:text-balance',
         'last:mt-0 nth-last-2:-mt-1 [[data-variant=legend]+&]:-mt-1.5',
         '[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary',
         className,

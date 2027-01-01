@@ -20,6 +20,7 @@ import { tags } from './tags.js'
 import { gitLink } from './git-link.js'
 import { githubAppSetup } from './github-app-setup.js'
 import { gitAdmin } from './git-admin.js'
+import { integrations } from './integrations.js'
 import { siteLimits } from '@kloud/protocol'
 import { OpenAPIHono, createRoute, z } from '@hono/zod-openapi'
 import { HTTPException } from 'hono/http-exception'
@@ -168,6 +169,7 @@ app.route('/', gitLink)
 app.route('/', appearance)
 app.route('/', tags)
 app.route('/', gitAdmin)
+app.route('/', integrations)
 app.route('/', registryConnections)
 app.route('/', pm2)
 app.route('/', connectorWorkspace)

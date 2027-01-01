@@ -1,16 +1,30 @@
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import type { User } from './auth.js'
-import { demandServer } from './permissions.js'
+import { demandServer, hasServer } from './permissions.js'
 import { demandService } from './service-permissions.js'
 import { spaceOf } from './space-limits.js'
+import { memberSpaces } from './spaces.js'
+
+/** Whether someone may save a connection of their own. */
+export const canConnectGit = async (
+  db: Pick<PoolClient, 'query'>,
+  actor: User,
+) => hasServer(actor, 'git.create') || !!(await memberSpaces(db, actor)).length
 
 export async function demandGitCreation(
   db: Pick<PoolClient, 'query'>,
   actor: User,
-  project: string,
+  project: string | null,
   service?: string,
 ) {
+  if (project === null) {
+    if (service || !(await canConnectGit(db, actor)))
+      throw new HTTPException(403, {
+        message: 'You may not connect Git accounts. Ask whoever runs Kloud.',
+      })
+    return
+  }
   // People in a space bring their own account, for their own apps.
   if (!(service && (await spaceOf(db, project))))
     demandServer(actor, 'git.create')

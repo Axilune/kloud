@@ -11,6 +11,7 @@ import { matchingZone } from './cloudflare-links'
 import { Button, Checkbox, Input } from './components/ui/controls'
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -354,7 +355,7 @@ export function TunnelForm({
               checked={proxyProtocol}
               onCheckedChange={(value) => setProxyProtocol(value === true)}
             />
-            <div>
+            <FieldContent>
               <FieldLabel htmlFor="tunnel-proxy">
                 Send visitor addresses (PROXY protocol)
               </FieldLabel>
@@ -364,7 +365,7 @@ export function TunnelForm({
                 the service, such as proxy-protocol in Paper. Vanilla Minecraft
                 does not support it.
               </FieldDescription>
-            </div>
+            </FieldContent>
           </Field>
         )}
         <ErrorMessage message={error} />

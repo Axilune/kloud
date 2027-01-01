@@ -728,6 +728,7 @@ export function RuntimeFields({
           ))}
           <Button
             type="button"
+            className="self-start"
             onClick={() =>
               onChange({
                 ...value,
@@ -753,9 +754,9 @@ export function RuntimeFields({
           {value.volumes.map((volume, i) => (
             <FieldGroup
               key={i}
-              className="flex flex-wrap items-end gap-2 flex-row"
+              className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_160px_auto]"
             >
-              <Field className="min-w-24 flex-1">
+              <Field className="min-w-0">
                 <FieldLabel>Volume name</FieldLabel>
                 <Input
                   required
@@ -770,7 +771,7 @@ export function RuntimeFields({
                   }
                 />
               </Field>
-              <Field className="min-w-24 flex-1">
+              <Field className="min-w-0">
                 <FieldLabel>Mount path</FieldLabel>
                 <Input
                   required
@@ -821,6 +822,7 @@ export function RuntimeFields({
           ))}
           <Button
             type="button"
+            className="self-start"
             onClick={() =>
               onChange({
                 ...value,
@@ -968,9 +970,9 @@ export function HostField({
           >
             {h.name}
             {!h.capabilities.includes('deploy')
-              ? ' — deployments disabled'
+              ? ' (deployments disabled)'
               : !h.seen || Date.now() - Date.parse(h.seen) > 20000
-                ? ' — disconnected'
+                ? ' (not connected)'
                 : ''}
           </option>
         ))}

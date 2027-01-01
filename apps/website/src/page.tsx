@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { ErrorMessage } from './components'
 import { cn } from '@/lib/utils'
 
@@ -36,19 +36,25 @@ export function Page({
   error?: string
   children: ReactNode
 }) {
+  const row = useRef<HTMLElement>(null)
+  const ids = tabs?.map((item) => item.id).join()
+  useEffect(() => showOpenTab(row.current), [tab, ids])
   return (
     <>
       <header className="border-b border-border px-4 pt-3 desk:px-8">
         <div className="mx-auto w-full max-w-(--content-width)">
           <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 max-desk:flex-[1_1_11rem]">
               {!!crumbs.length && (
                 <nav
                   aria-label="Breadcrumb"
-                  className="flex flex-wrap items-center gap-2 text-sm text-dim"
+                  className="flex flex-wrap items-center gap-2 text-sm text-dim max-desk:basis-full"
                 >
                   {crumbs.map((crumb) => (
-                    <span key={crumb.to} className="flex items-center gap-2">
+                    <span
+                      key={crumb.to}
+                      className="group/crumb flex items-center gap-2"
+                    >
                       <Link
                         to={crumb.to}
                         className="text-muted-foreground hover:text-foreground"
@@ -56,7 +62,12 @@ export function Page({
                         {crumb.label}
                       </Link>
                       {crumb.beside}
-                      <span aria-hidden="true">/</span>
+                      <span
+                        aria-hidden="true"
+                        className="max-desk:group-last/crumb:hidden"
+                      >
+                        /
+                      </span>
                     </span>
                   ))}
                 </nav>
@@ -73,7 +84,8 @@ export function Page({
           {tabs && tabs.length > 1 ? (
             <nav
               aria-label={`${title} sections`}
-              className="-mb-px flex [scrollbar-width:none] gap-5 overflow-x-auto pt-1.5"
+              className="-mb-px flex [scrollbar-width:none] gap-5 overflow-x-auto pt-1.5 max-desk:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-desk:pr-8"
+              ref={row}
             >
               {tabs.map((item) => (
                 <Link
@@ -86,6 +98,7 @@ export function Page({
                     })) as never
                   }
                   aria-current={item.id === tab ? 'page' : undefined}
+                  data-open={item.id === tab ? '' : undefined}
                   className={cn(
                     'flex h-10 shrink-0 items-center gap-1.5 border-b-2 text-sm whitespace-nowrap -outline-offset-2 pointer-coarse:h-11',
                     item.id === tab
@@ -113,6 +126,16 @@ export function Page({
       </div>
     </>
   )
+}
+
+/** On a phone, the open tab can lie past the edge of the row. */
+function showOpenTab(row: HTMLElement | null) {
+  const open = row?.querySelector<HTMLElement>('[data-open]')
+  if (!row || !open) return
+  const { left, right } = open.getBoundingClientRect()
+  const box = row.getBoundingClientRect()
+  if (left < box.left || right > box.right - 32)
+    row.scrollLeft += left - box.left - 24
 }
 
 export function Section({
@@ -176,7 +199,7 @@ export function Row({
   children?: ReactNode
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-[18px] py-3.5">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5">
       <div className="flex min-w-0 flex-[1_1_300px] items-baseline gap-2.5">
         {icon}
         <div className="min-w-0">

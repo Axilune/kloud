@@ -40,7 +40,10 @@ export function BuildInputsFields({
     setSecretError('')
   }
   return (
-    <Card size="compact" className="flex flex-col gap-4">
+    <Card
+      size="compact"
+      className="flex flex-col gap-4 border-0 bg-transparent p-0 shadow-none"
+    >
       <CardHeader>
         <CardTitle asChild>
           <h3 className="font-semibold">
@@ -188,6 +191,7 @@ export function BuildInputsFields({
         ))}
         <Button
           type="button"
+          className="self-start"
           onClick={() =>
             onChange({
               ...inputs,

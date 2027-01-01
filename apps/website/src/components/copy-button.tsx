@@ -1,5 +1,6 @@
 import { Check, Copy } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
+import { copyText } from '../copy-text'
 import { Button } from './ui/controls'
 
 /** `text` can also be looked up at the moment someone copies it. */
@@ -30,9 +31,7 @@ export function CopyButton({
       {...props}
       onClick={async () => {
         try {
-          await navigator.clipboard.writeText(
-            typeof text === 'string' ? text : await text(),
-          )
+          await copyText(typeof text === 'string' ? text : await text())
           setDone(true)
         } catch (e) {
           onError?.(

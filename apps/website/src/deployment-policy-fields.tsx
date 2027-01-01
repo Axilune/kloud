@@ -161,7 +161,7 @@ export function DeploymentPolicyFields({
     current: NonNullable<DeploymentPolicy['readiness']['http']>,
     set: (value: typeof current) => void,
   ) => (
-    <FieldGroup className="grid gap-4 sm:grid-cols-[140px_minmax(0,1fr)]">
+    <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-[140px_minmax(0,1fr)]">
       {number('Port of the app', current.port, [1, 65535], (next) =>
         set({ ...current, port: next }),
       )}
@@ -312,7 +312,7 @@ export function DeploymentPolicyFields({
           </>
         )}
         <CollapsibleSection title="Timing and shutdown">
-          <FieldGroup className="grid items-start gap-4 sm:grid-cols-2">
+          <FieldGroup className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
             {seamless &&
               number(
                 'Give up after (seconds)',
@@ -363,7 +363,10 @@ export function DeploymentPolicyFields({
               <code>apps/web/**</code>. Empty means every change.
             </p>
             {Object.entries(chosen).map(([name, rule]) => (
-              <FieldGroup key={name} className="grid gap-4 sm:grid-cols-2">
+              <FieldGroup
+                key={name}
+                className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+              >
                 <Field>
                   <FieldLabel>{name}: files that count</FieldLabel>
                   <Textarea

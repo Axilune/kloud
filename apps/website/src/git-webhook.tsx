@@ -82,7 +82,7 @@ export function GitWebhook({
         </Button>
         {secret && (
           <Field>
-            <FieldLabel>Webhook secret — copy now</FieldLabel>
+            <FieldLabel>Webhook secret, copy it now</FieldLabel>
             <Input readOnly value={secret} />
             <span className="text-xs">
               Update GitHub immediately. The previous secret is invalid.

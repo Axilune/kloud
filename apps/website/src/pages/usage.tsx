@@ -235,7 +235,7 @@ export function ServerStorage({
           <Card>
             <h2>Warning</h2>
             <Form
-              className="flex flex-wrap items-end gap-3"
+              className="flex-row flex-wrap items-end gap-3"
               onSubmit={(event) => {
                 event.preventDefault()
                 void action.run('save', () =>

@@ -13,7 +13,7 @@ import { Check, Minus } from 'lucide-react'
 // shadcn/ui's Radix composition, adapted to the dashboard's CSS theme.
 // https://ui.shadcn.com/docs/components/radix/button
 export const buttonVariants = cva(
-  "ui-button inline-flex min-h-9 min-w-0 max-w-full shrink-0 items-center justify-center gap-2 rounded-md border border-transparent px-[13px] py-1.5 text-[13px] font-medium whitespace-normal pointer-coarse:min-h-11 break-words transition-[color,background-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
+  "ui-button inline-flex min-h-9 min-w-0 max-w-full shrink-0 items-center justify-center gap-2 rounded-md border border-transparent px-3 py-1.5 text-[13px] font-medium whitespace-nowrap pointer-coarse:min-h-11 transition-[color,background-color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -30,8 +30,8 @@ export const buttonVariants = cva(
         ghost:
           'bg-transparent text-muted-foreground hover:bg-accent hover:text-accent-foreground',
         choice:
-          'h-auto justify-start rounded-xl border-border bg-card p-6 text-card-foreground hover:bg-accent aria-pressed:border-primary',
-        link: 'min-h-0 rounded-none bg-transparent p-0 text-primary underline-offset-4 hover:underline',
+          'h-auto justify-start whitespace-normal break-words rounded-xl border-border bg-card p-6 text-card-foreground hover:bg-accent aria-pressed:border-primary',
+        link: 'min-h-0 pointer-coarse:min-h-6 rounded-none bg-transparent p-0 text-primary underline-offset-4 hover:underline',
       },
       size: {
         default: '',
@@ -81,7 +81,7 @@ export function Input({
       data-slot="input"
       type={type}
       className={cn(
-        'ui-input flex h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base text-foreground md:text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20',
+        'ui-input flex h-9 pointer-coarse:h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base text-foreground md:text-sm outline-none transition-[color,box-shadow] placeholder:text-muted-foreground file:mr-3 file:rounded-sm file:border-0 file:bg-transparent file:text-sm file:font-medium file:text-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20',
         className,
       )}
       {...props}

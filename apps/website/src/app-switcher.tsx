@@ -65,11 +65,14 @@ function useTyped(page: string) {
 /** A searchable list of links that opens from `children`, a button. */
 function Switcher({
   label,
+  name,
   groups,
   page,
   children,
 }: {
   label: string
+  /** Shown in full above the list, as the page may have cut it off. */
+  name?: string
   groups: Group[]
   /** Changes when another page opens, which starts with nothing typed. */
   page: string
@@ -99,7 +102,12 @@ function Switcher({
       {confirmationDialog}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>{children}</PopoverTrigger>
-        <PopoverContent className="w-80 font-normal">
+        <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] font-normal">
+          {name && (
+            <p className="border-b border-border px-3 py-2.5 text-[13px] leading-normal font-semibold break-words">
+              {name}
+            </p>
+          )}
           <Command label={label} filter={matches}>
             <CommandInput autoFocus placeholder={label} />
             <CommandList>
@@ -216,6 +224,7 @@ export function AppSwitcher({
   return (
     <Switcher
       label="Find an app or database"
+      name={title}
       groups={groups}
       page={`${appHref(app)} ${tab}`}
     >
@@ -272,7 +281,12 @@ export function ProjectSwitcher({
   const groups = useProjects(project)
   if (groups[0]!.entries.length < 2) return title
   return (
-    <Switcher label="Find a project" groups={groups} page={project}>
+    <Switcher
+      name={title}
+      label="Find a project"
+      groups={groups}
+      page={project}
+    >
       <NameButton name={title} />
     </Switcher>
   )

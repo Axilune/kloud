@@ -12,18 +12,20 @@ import { join } from 'node:path'
 import { HTTPException } from 'hono/http-exception'
 import { isPublicIPv4, isPublicIPv6 } from '@kloud/protocol/addresses'
 import { unseal } from './platform-secrets.js'
+import { ConnectionProblem } from './connection-health.js'
 import type { Credentials, GitConnection, Repository } from './git-provider.js'
 
 const fail = (message: string, status: 400 | 409 | 422 = 400) =>
   new HTTPException(status, { message })
 
 /** The server answered, but does not show this repository. */
-export class RepositoryRefused extends HTTPException {
+export class RepositoryRefused extends ConnectionProblem {
   constructor() {
-    super(422, {
-      message:
-        'Git could not read this repository. Check the address, and that the SSH key or token has access to it.',
-    })
+    super(
+      'repository',
+      422,
+      'Git could not read this repository. Check the address, and that the SSH key or token has access to it.',
+    )
   }
 }
 
@@ -207,6 +209,76 @@ export async function sshKey(existing?: string) {
   })
 }
 
+/** The fingerprint that Git servers and ssh-keygen show for a public key. */
+export const fingerprint = (publicKey: string) =>
+  `SHA256:${createHash('sha256')
+    .update(Buffer.from(publicKey.split(' ')[1]!, 'base64'))
+    .digest('base64')
+    .replace(/=+$/, '')}`
+
+/**
+ * Signs in over SSH without naming a repository. Git servers then greet the
+ * person and hang up, so only a refusal counts as one.
+ */
+export async function sshSignIn(
+  connection: Pick<GitConnection, 'origin' | 'encrypted_credentials'>,
+) {
+  const credentials = unseal(connection.encrypted_credentials) as Credentials
+  const origin = new URL(connection.origin)
+  const address = await hostAddress(connection.origin)
+  await temporary(async (directory) => {
+    const key = join(directory, 'key'),
+      hosts = join(directory, 'known_hosts')
+    await writeFile(key, credentials.private_key!, { mode: 0o600 })
+    await chmod(key, 0o600)
+    await writeFile(hosts, credentials.known_hosts!)
+    const { stderr, stdout, code } = await execute('ssh', [
+      '-F',
+      '/dev/null',
+      '-T',
+      '-i',
+      key,
+      ...[
+        'IdentitiesOnly=yes',
+        'BatchMode=yes',
+        'ConnectTimeout=10',
+        'StrictHostKeyChecking=yes',
+        `UserKnownHostsFile=${hosts}`,
+        'HostKeyAlias=kloud',
+        `HostName=${address}`,
+      ].flatMap((option) => ['-o', option]),
+      '-p',
+      origin.port || '22',
+      `${origin.username}@${origin.hostname}`,
+    ])
+    if (/Host key verification failed/.test(stderr))
+      throw new ConnectionProblem(
+        'host_key',
+        422,
+        'The server now presents a different SSH host key.',
+      )
+    if (/Permission denied/.test(stderr))
+      throw new ConnectionProblem(
+        'refused',
+        422,
+        `${origin.hostname} does not accept this key. Add the public key there first.`,
+      )
+    if (
+      code &&
+      !stdout.trim() &&
+      (!stderr.trim() ||
+        /connect to host|timed out|Connection (?:refused|reset|closed)|No route|unreachable|kex_exchange/i.test(
+          stderr,
+        ))
+    )
+      throw new ConnectionProblem(
+        'unreachable',
+        422,
+        `${origin.hostname} did not answer. Try again in a moment.`,
+      )
+  })
+}
+
 type Git = (args: string[], input?: string) => Promise<string>
 async function withGit<T>(
   connection: Pick<GitConnection, 'origin' | 'encrypted_credentials'>,
@@ -270,9 +342,10 @@ async function withGit<T>(
       if (!result.code) return result.stdout
       // Git output can repeat the address, so only known causes are explained.
       if (/Host key verification failed/.test(result.stderr))
-        throw fail(
-          'The server now presents a different SSH host key. Verify the change, then add the connection again.',
+        throw new ConnectionProblem(
+          'host_key',
           422,
+          'The server now presents a different SSH host key. Open the connection under Integrations to compare it.',
         )
       if (/couldn't find remote ref/i.test(result.stderr))
         throw fail('That branch does not exist in the repository.', 422)
@@ -287,9 +360,10 @@ async function withGit<T>(
           result.stderr,
         )
       )
-        throw fail(
-          `${origin.hostname} did not answer. Check the address and try again.`,
+        throw new ConnectionProblem(
+          'unreachable',
           422,
+          `${origin.hostname} did not answer. Check the address and try again.`,
         )
       throw new RepositoryRefused()
     }

@@ -76,6 +76,7 @@
     font-variant-numeric: tabular-nums;
     text-rendering: optimizeLegibility;
     color-scheme: dark;
+    scrollbar-color: var(--color-control) transparent;
     font-size: 16px;
   }
   * {
@@ -321,23 +322,10 @@
     margin: 0;
     min-width: 0;
   }
-  .inline-form {
-    margin-bottom: 24px;
-  }
-  .inline-form > [data-slot='field-group'] {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    min-width: 0;
-    align-items: end;
-    gap: 16px;
-  }
   .inline-form .ui-input:not([type='checkbox']) {
     min-width: 0;
   }
-  .inline-form
-    > [data-slot='field-group']
-    > [data-slot='field']:not(.checkbox) {
+  .inline-form > [data-slot='field']:not(.checkbox) {
     flex: 1 1 200px;
   }
   .checkbox {
@@ -443,15 +431,9 @@
     align-items: flex-end;
     gap: 16px;
     border-top: 1px solid var(--color-border);
-    padding: 20px;
+    padding: 16px;
   }
-  .inventory-card-form > [data-slot='field-group'] {
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 16px;
-  }
-  .inventory-card-form > [data-slot='field-group'] > [data-slot='field'] {
+  .inventory-card-form > [data-slot='field'] {
     flex: 1 1 220px;
   }
   .inventory-card-actions {
@@ -492,13 +474,7 @@
       font-size: 12.5px;
       margin-top: 8px;
     }
-    .inline-form > [data-slot='field-group'] {
-      align-items: stretch;
-      flex-direction: column;
-    }
-    .inline-form
-      > [data-slot='field-group']
-      > [data-slot='field']:not(.checkbox) {
+    .inline-form > [data-slot='field']:not(.checkbox) {
       flex-basis: auto;
       width: 100%;
     }

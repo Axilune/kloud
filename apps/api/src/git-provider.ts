@@ -1,6 +1,7 @@
 import { createSign } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
+import { ConnectionProblem, noted } from './connection-health.js'
 import {
   parseRemote,
   remoteBranches,
@@ -76,8 +77,7 @@ export function providerOrigin(provider: Provider, raw?: string) {
     .filter(Boolean)
   if (url.origin !== 'https://codeberg.org' && !allowed.includes(url.origin))
     throw new HTTPException(400, {
-      message:
-        'An administrator must add this self-hosted origin to GIT_PROVIDER_ORIGINS before it can receive credentials.',
+      message: `Whoever runs Kloud must first add ${url.origin} to GIT_PROVIDER_ORIGINS in the settings file of the dashboard (.env) and restart it. Kloud only sends tokens to servers that are listed there.`,
     })
   return url.origin
 }
@@ -157,18 +157,33 @@ export async function providerRequest(
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     signal: AbortSignal.timeout(10000),
   }).catch(() => {
-    throw new HTTPException(502, {
-      message:
-        'Git provider is unreachable. Check the configured origin, TLS, and network access.',
-    })
+    throw new ConnectionProblem(
+      'unreachable',
+      502,
+      'The Git server did not answer. Check its address, and that Kloud can reach it.',
+    )
   })
   if (!response.ok) {
     const status = [401, 403, 404, 409, 422].includes(response.status)
       ? response.status
       : 502
-    throw new HTTPException(status as 401 | 403 | 404 | 409 | 422 | 502, {
-      message: `Git provider returned ${response.status}. Verify repository access, token expiration, installation access, and organization approval/SSO requirements.`,
-    })
+    const message =
+      response.status === 401
+        ? 'The Git server does not accept this token. It may have expired, or part of it is missing.'
+        : [403, 404].includes(response.status)
+          ? 'The Git server does not open this repository with this connection. Check the name, and which repositories and permissions the token or app has.'
+          : `The Git server answered with an error (${response.status}). Try again in a moment.`
+    const kind =
+      response.status === 401
+        ? 'refused'
+        : [403, 404].includes(response.status)
+          ? 'repository'
+          : response.status >= 500
+            ? 'unreachable'
+            : undefined
+    throw kind
+      ? new ConnectionProblem(kind, status as 401 | 403 | 404 | 502, message)
+      : new HTTPException(status as 409 | 422 | 502, { message })
   }
   if (response.status === 204) return null
   const size = Number(response.headers.get('content-length') ?? 0)
@@ -227,11 +242,22 @@ export async function accessToken(
 ) {
   if (connection.provider === 'git') return ''
   if (connection.provider !== 'github_app') return credentials.token!
-  const data = await providerRequest(
-    connection,
-    appJwt(credentials),
-    `/app/installations/${credentials.installation_id}/access_tokens`,
-    { method: 'POST' },
+  const data = await noted('git', connection.id, () =>
+    providerRequest(
+      connection,
+      appJwt(credentials),
+      `/app/installations/${credentials.installation_id}/access_tokens`,
+      { method: 'POST' },
+    ).catch((error) => {
+      // The app was uninstalled, or may no longer sign in.
+      if (error instanceof ConnectionProblem && error.kind === 'repository')
+        throw new ConnectionProblem(
+          'refused',
+          error.status as 403,
+          error.message,
+        )
+      throw error
+    }),
   )
   return z.string().min(1).parse(data.token)
 }
@@ -249,15 +275,24 @@ export async function getRepository(
   connection: GitConnection,
   token: string,
   name: string,
+  /** Set when it worked before, so that no access means it was taken away. */
+  known = false,
 ) {
-  if (connection.provider === 'git') return remoteRepository(connection, name)
-  return canonicalRepository(
-    await providerRequest(
-      connection,
-      token,
-      `/repos/${repositoryName.parse(name)}`,
-    ),
-    connection.origin,
+  return noted(
+    'git',
+    connection.id,
+    async () =>
+      connection.provider === 'git'
+        ? remoteRepository(connection, name)
+        : canonicalRepository(
+            await providerRequest(
+              connection,
+              token,
+              `/repos/${repositoryName.parse(name)}`,
+            ),
+            connection.origin,
+          ),
+    known ? [] : ['repository'],
   )
 }
 /** Current commit of a branch, or null when the name is not a branch. */

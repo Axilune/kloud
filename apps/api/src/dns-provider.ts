@@ -1,5 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
+import {
+  ConnectionProblem,
+  noteResult,
+  type ProblemKind,
+} from './connection-health.js'
 import type { DnsRecord, DnsLiveRecord } from '@kloud/protocol/dns'
 
 function encryptionKey() {
@@ -66,7 +71,21 @@ export class CloudflareDns implements DnsProvider {
   constructor(
     private token: string,
     private request: typeof fetch = fetch,
+    /** The saved connection, whose last result is remembered. */
+    private id?: string,
   ) {}
+  private problem(
+    kind: ProblemKind,
+    status: 502 | 503,
+    message: string,
+    about = true,
+  ) {
+    return (about ? noteResult('dns', this.id, kind) : Promise.resolve()).then(
+      () => {
+        throw new ConnectionProblem(kind, status, message)
+      },
+    )
+  }
   private async call<T>(
     path: string,
     method = 'GET',
@@ -91,21 +110,26 @@ export class CloudflareDns implements DnsProvider {
         },
       )
     } catch {
-      throw new HTTPException(503, {
-        message:
-          method === 'GET'
-            ? 'DNS provider unavailable'
-            : 'DNS provider did not confirm the change. Refresh records before retrying.',
-      })
+      return this.problem(
+        'unreachable',
+        503,
+        method === 'GET'
+          ? 'DNS provider unavailable'
+          : 'DNS provider did not confirm the change. Refresh records before retrying.',
+      )
     }
     if (response.status === 429)
       throw new HTTPException(429, {
         message: 'DNS provider rate limit reached; try again later',
       })
     if ([401, 403].includes(response.status))
-      throw new HTTPException(502, {
-        message: 'DNS provider denied access; check token permissions',
-      })
+      return this.problem(
+        'refused',
+        502,
+        'DNS provider denied access; check token permissions',
+        // Elsewhere it can also mean that one permission is missing.
+        response.status === 401 || path.startsWith('/zones?'),
+      )
     if (response.status === 404)
       throw new HTTPException(404, { message: 'DNS resource not found' })
     let result: {
@@ -125,6 +149,7 @@ export class CloudflareDns implements DnsProvider {
             ? 'DNS provider unavailable; refresh before retrying a change'
             : 'DNS provider rejected the request; check record values and zone restrictions',
       })
+    await noteResult('dns', this.id, null)
     return result
   }
   private async list<T>(path: string, perPage = 100): Promise<T[]> {

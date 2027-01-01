@@ -1,10 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { IntegrationsPage } from '../pages/settings'
+import { IntegrationsPage } from '../pages/integrations'
 
 export const Route = createFileRoute('/_app/integrations')({
-  component: Page,
+  component: IntegrationsPage,
 })
-function Page() {
-  const { tab } = Route.useSearch()
-  return <IntegrationsPage tab={tab} />
-}
