@@ -3,6 +3,7 @@ import { connectorStatusSchema } from '@kloud/protocol/connector'
 import type { Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import { snapshotSchema } from '@kloud/protocol'
+import { recordMetrics } from './metrics.js'
 import { pool, transaction } from './db.js'
 import { digest } from './security.js'
 import { registerRpc, acceptRpc } from './connector-rpc.js'
@@ -64,6 +65,12 @@ export async function acceptSnapshot(
       [connector],
     )
     await sampleMemory(db, connector)
+    if (snapshot.server)
+      await db.query('UPDATE connectors SET metrics=$2 WHERE id=$1', [
+        connector,
+        snapshot.server,
+      ])
+    await recordMetrics(db, connector, snapshot)
     return true
   })
 }

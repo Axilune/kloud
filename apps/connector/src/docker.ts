@@ -11,15 +11,27 @@ interface CPUStats {
   system_cpu_usage?: number
   online_cpus?: number
 }
+interface Sample extends CPUStats {
+  traffic?: { rx: number; tx: number; at: number }
+}
+/** Bytes in and out over all networks, or nothing for the host's network. */
+function trafficOf(stats: any) {
+  const networks = Object.values(stats.networks ?? {}) as any[]
+  if (!networks.length) return undefined
+  const sum = (field: string) =>
+    networks.reduce((total, item) => total + (Number(item[field]) || 0), 0)
+  return { rx: sum('rx_bytes'), tx: sum('tx_bytes'), at: Date.now() }
+}
 
 export function dockerGet(
   socketPath: string,
   path: string,
   signal?: AbortSignal,
+  timeout = 4000,
 ): Promise<any> {
   return new Promise((resolve, reject) => {
     const req = request(
-      { socketPath, path, signal, method: 'GET', timeout: 4000 },
+      { socketPath, path, signal, method: 'GET', timeout },
       (response) => {
         const chunks: Buffer[] = []
         let size = 0
@@ -96,7 +108,8 @@ export async function collect(
   socket: string,
   host: string,
   get = dockerGet,
-  previous = new Map<string, CPUStats>(),
+  previous = new Map<string, Sample>(),
+  volumes: () => Map<string, number> = () => new Map(),
 ): Promise<Snapshot> {
   const signal = AbortSignal.timeout(10000)
   const list = await get(socket, '/containers/json?all=true', signal)
@@ -107,7 +120,8 @@ export async function collect(
     .then((info) => Number(info?.MemTotal) || Infinity)
     .catch(() => Infinity)
   const output: Container[] = []
-  const samples = new Map<string, CPUStats>()
+  const samples = new Map<string, Sample>()
+  const sizes = volumes()
   const eligible = list.filter(
     (item) => item.Labels?.['kloud.internal'] !== 'true',
   )
@@ -117,7 +131,10 @@ export async function collect(
       while (cursor < eligible.length) {
         signal.throwIfAborted()
         const item = eligible[cursor++]
-        let usage: Pick<Container, 'cpu' | 'memory' | 'memoryLimit'> = {
+        let usage: Pick<
+          Container,
+          'cpu' | 'memory' | 'memoryLimit' | 'rx' | 'tx'
+        > = {
           cpu: null,
           memory: null,
           memoryLimit: null,
@@ -132,13 +149,27 @@ export async function collect(
             usage = metrics(stats, previous.get(item.Id))
             if (usage.memoryLimit && usage.memoryLimit >= total)
               usage.memoryLimit = null
-            if (stats.cpu_stats) samples.set(item.Id, stats.cpu_stats)
+            const traffic = trafficOf(stats)
+            const before = previous.get(item.Id)?.traffic
+            if (traffic && before && traffic.at > before.at) {
+              const seconds = (traffic.at - before.at) / 1000
+              // Counters start again with the container.
+              usage.rx = Math.max(0, traffic.rx - before.rx) / seconds
+              usage.tx = Math.max(0, traffic.tx - before.tx) / seconds
+            }
+            if (stats.cpu_stats)
+              samples.set(item.Id, { ...stats.cpu_stats, traffic })
           } catch {
             /* Container may disappear during collection. */
           }
         }
         const project = slug.safeParse(item.Labels?.['kloud.project']),
           application = slug.safeParse(item.Labels?.['kloud.application'])
+        const disk = (item.Mounts ?? []).flatMap((mount: any) =>
+          mount.Type === 'volume' && sizes.has(mount.Name)
+            ? [sizes.get(mount.Name)!]
+            : [],
+        )
         output.push({
           id: item.Id,
           name: item.Names?.[0]?.replace(/^\//, '') ?? item.Id.slice(0, 12),
@@ -159,6 +190,11 @@ export async function collect(
           application: application.success ? application.data : null,
           ...usage,
           ports: containerPorts(item.Ports),
+          ...(disk.length
+            ? {
+                disk: disk.reduce((sum: number, size: number) => sum + size, 0),
+              }
+            : {}),
         })
       }
     }),
@@ -176,7 +212,12 @@ export async function collect(
 }
 
 /** One-shot responses omit precpu_stats; retain samples per host between polls. */
-export function createCollector(socket: string, host: string, get = dockerGet) {
-  const previous = new Map<string, CPUStats>()
-  return () => collect(socket, host, get, previous)
+export function createCollector(
+  socket: string,
+  host: string,
+  get = dockerGet,
+  volumes?: () => Map<string, number>,
+) {
+  const previous = new Map<string, Sample>()
+  return () => collect(socket, host, get, previous, volumes)
 }

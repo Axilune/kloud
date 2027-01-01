@@ -184,6 +184,23 @@ export const containerSchema = z
       )
       .max(100)
       .optional(),
+    // Bytes a second since the last snapshot.
+    rx: z.number().finite().nonnegative().optional(),
+    tx: z.number().finite().nonnegative().optional(),
+    // Bytes in its volumes, measured a few times a day.
+    disk: z.number().int().nonnegative().optional(),
+  })
+  .strict()
+const amount = z.number().int().nonnegative()
+/** What the whole server uses, Kloud or not. */
+export const serverMetricsSchema = z
+  .object({
+    cpu: z.number().finite().min(0).max(100).nullable(),
+    cores: z.number().int().min(1).max(4096),
+    memory: amount,
+    memory_total: amount,
+    disk: amount,
+    disk_total: amount,
   })
   .strict()
 export const snapshotSchema = z
@@ -193,6 +210,7 @@ export const snapshotSchema = z
     public_addresses: publicAddressesSchema.optional(),
     host: z.string().min(1).max(256),
     containers: z.array(containerSchema).max(5000),
+    server: serverMetricsSchema.optional(),
   })
   .strict()
   .refine(

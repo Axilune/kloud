@@ -72,6 +72,18 @@ export interface Container {
   memory: number | null
   memoryLimit: number | null
   ports?: { port: number; protocol: 'tcp' | 'udp'; published?: number }[]
+  rx?: number
+  tx?: number
+  disk?: number
+}
+export interface ServerMetrics {
+  /** Percent of all cores together. */
+  cpu: number | null
+  cores: number
+  memory: number
+  memory_total: number
+  disk: number
+  disk_total: number
 }
 export interface Snapshot {
   version: 1
@@ -79,6 +91,7 @@ export interface Snapshot {
   public_addresses?: import('./addresses.js').PublicAddresses
   host: string
   containers: Container[]
+  server?: ServerMetrics
 }
 export const slug: z.ZodString
 export const containerSchema: z.ZodType<Container>

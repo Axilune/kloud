@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { hybridLink } from './api-link.js'
 import { connectorUpdater } from './updates.js'
 import { forwardingWorker } from './forwarding.js'
@@ -10,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { readConfig } from './config.js'
 import { createCollector } from './docker.js'
+import { serverMetrics, volumeSizes } from './server-metrics.js'
 import { deploymentWorker } from './deployments.js'
 import { serviceWorker } from './platform.js'
 import { runtimeOperations } from './runtime.js'
@@ -21,7 +23,15 @@ const config = readConfig()
 const pm2 = config.pm2Enabled
   ? pm2Operations(socketTransport(config.pm2Home))
   : undefined
-const collectSnapshot = createCollector(config.dockerSocket, config.host)
+const collectSnapshot = createCollector(
+  config.dockerSocket,
+  config.host,
+  undefined,
+  volumeSizes(config.dockerSocket),
+)
+const measureServer = serverMetrics(
+  existsSync(config.deploymentsDir) ? config.deploymentsDir : '/',
+)
 if (!/^[A-Za-z0-9_-]{43}$/.test(config.token))
   throw new Error(
     'CONNECTOR_TOKEN must be a credential created in the dashboard',
@@ -157,10 +167,10 @@ try {
               ...snapshot,
               // An API from before this feature refuses the extra field.
               ...(newCapabilities
-                ? {}
+                ? { server: await measureServer() }
                 : {
                     containers: snapshot.containers.map(
-                      ({ ports: _, ...container }) => container,
+                      ({ ports, rx, tx, disk, ...container }) => container,
                     ),
                   }),
               public_addresses: addresses.snapshot(),

@@ -72,6 +72,8 @@
     background: var(--color-background);
     line-height: 1.45;
     font-synthesis: none;
+    /* Every digit is equally wide, so live numbers stay in place. */
+    font-variant-numeric: tabular-nums;
     text-rendering: optimizeLegibility;
     color-scheme: dark;
     font-size: 16px;

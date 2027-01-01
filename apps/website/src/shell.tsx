@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import {
   Activity,
+  ChartLine,
   ArrowRightToLine,
   ChevronsUpDown,
   Database,
@@ -93,6 +94,12 @@ export function navigation(
           Server,
           own && canBrowseConnectors(user),
           /^\/connectors\//,
+        ),
+        ...item(
+          'Metrics',
+          '/metrics',
+          ChartLine,
+          projects.length || (own && canBrowseConnectors(user)),
         ),
         ...item(
           'Backups',
