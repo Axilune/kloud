@@ -1,3 +1,4 @@
+import { migrateDeployMessages } from './deploy-history.js'
 import {
   migrateClickhouseSettings,
   migrateDatabaseVersions,
@@ -368,9 +369,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateUsageLimits(db)
   await migrateClickhouseSettings(db)
   await migrateDatabaseVersions(db)
+  await migrateDeployMessages(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 56
+export const latestMigration = 57
 export async function migrate() {
   await transaction(migrateDatabase)
 }

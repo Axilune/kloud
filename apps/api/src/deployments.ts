@@ -17,6 +17,7 @@ import { permissionTransaction, projectAccess } from './permissions.js'
 import { token, digest, publicOrigin } from './security.js'
 import { seal, unseal } from './platform-secrets.js'
 import { resolveGitSource, validateGitSource } from './git-connections.js'
+import { firstLine } from './deploy-history.js'
 import { demandService } from './service-permissions.js'
 import { containerName, startedNames } from './runtime-names.js'
 function deliveryKey(deployment: string, delivery: string) {
@@ -70,6 +71,11 @@ deploymentHooks.post('/hooks/github/:id', async (c) => {
       ref: z.string(),
       after: z.string().regex(/^[a-f0-9]{40}$/),
       deleted: z.boolean().optional(),
+      // Only for reading, so a strange one never stops a deployment.
+      head_commit: z
+        .object({ message: z.string().optional() })
+        .nullish()
+        .catch(null),
       repository: z.object({
         full_name: z.string(),
         id: z.union([z.string(), z.number()]).optional(),
@@ -117,7 +123,7 @@ deploymentHooks.post('/hooks/github/:id', async (c) => {
       )
     if (current.service_revision) {
       await db.query(
-        `INSERT INTO service_runs(id,revision,connector_id,request_key,commit,requested_by) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(request_key) DO NOTHING`,
+        `INSERT INTO service_runs(id,revision,connector_id,request_key,commit,requested_by,message) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(request_key) DO NOTHING`,
         [
           randomUUID(),
           current.service_revision,
@@ -125,6 +131,7 @@ deploymentHooks.post('/hooks/github/:id', async (c) => {
           deliveryKey(id, delivery),
           payload.after,
           current.configured_by,
+          firstLine(payload.head_commit?.message),
         ],
       )
       return true

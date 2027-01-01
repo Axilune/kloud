@@ -1,6 +1,5 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import {
-  Activity,
   ChartLine,
   ArrowRightToLine,
   ChevronsUpDown,
@@ -13,6 +12,7 @@ import {
   Network,
   Plug,
   Plus,
+  Rocket,
   Search,
   Server,
   SlidersHorizontal,
@@ -22,7 +22,8 @@ import {
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, canBrowseConnectors, hasServer, type User } from './api'
 import { CommandMenu } from './command-menu'
-import { ErrorMessage } from './components'
+import { ErrorMessage, useLive } from './components'
+import { StateIcon } from './components/state-mark'
 import { Button } from './components/ui/controls'
 import {
   Dialog,
@@ -37,6 +38,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu'
+import {
+  DeployIndicator,
+  deploySummary,
+  useDeploying,
+} from './deploy-indicator'
+import type { DeploymentNow } from './deployments'
 import { attentionOf, ownSpace, useWorkspace } from './workspace'
 import { cn } from '@/lib/utils'
 
@@ -69,7 +76,7 @@ export function navigation(
       items: [
         ...item('Home', '/', House),
         ...item('Apps', '/apps', LayoutGrid, true, /^\/projects\//),
-        ...item('Activity', '/activity', Activity),
+        ...item('Deployments', '/deployments', Rocket),
       ],
     },
     {
@@ -147,7 +154,14 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = useLocation({ select: (location) => location.pathname })
   const [more, setMore] = useState(false),
     [search, setSearch] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    [turn, setTurn] = useState(0)
+  const { data: now } = useLive<DeploymentNow[]>(
+    user.organization_member !== false ? '/deployments/now' : null,
+    turn,
+  )
+  const deploying = useDeploying(now)
+  const deployState = deploySummary(deploying)?.state
   useEffect(() => {
     setMore(false)
     setSearch(false)
@@ -238,7 +252,8 @@ export function Shell({ children }: { children: ReactNode }) {
     </DropdownMenu>
   )
   const account = (
-    <div className="mt-auto pt-3">
+    <div className="mt-auto flex flex-col gap-1 pt-3">
+      <DeployIndicator rows={deploying} onDone={() => setTurn((n) => n + 1)} />
       <ErrorMessage message={error} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -381,8 +396,36 @@ export function Shell({ children }: { children: ReactNode }) {
                 : 'text-muted-foreground',
             )}
           >
-            <item.icon className="size-[18px]" aria-hidden="true" />
-            {item.label}
+            {item.to === '/deployments' && deployState ? (
+              <span
+                role="status"
+                className={cn(
+                  'flex flex-col items-center gap-1',
+                  deployState === 'deploying' && 'text-status-warning',
+                  deployState === 'failed' && 'text-status-danger',
+                )}
+              >
+                <span className="flex size-[18px] items-center justify-center">
+                  <StateIcon
+                    state={deployState}
+                    className={cn(
+                      'size-3.5',
+                      deployState === 'deploying' && 'text-status-warning',
+                    )}
+                  />
+                </span>
+                {deployState === 'deploying'
+                  ? 'Deploying'
+                  : deployState === 'failed'
+                    ? 'Failed'
+                    : 'Deployed'}
+              </span>
+            ) : (
+              <>
+                <item.icon className="size-[18px]" aria-hidden="true" />
+                {item.label}
+              </>
+            )}
             {item.to === '/' && !!waiting && (
               <span
                 aria-hidden="true"

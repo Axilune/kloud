@@ -1,10 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { ErrorMessage, useLive } from './components'
-import { StateIcon } from './components/state-mark'
-import { Button } from './components/ui/controls'
-import { appHref, useWorkspace } from './workspace'
-import { shownSteps, type RunStep } from './deploy-progress'
+import { ErrorMessage } from './components'
 import { cn } from '@/lib/utils'
 
 export interface Tab {
@@ -15,36 +11,6 @@ export interface Tab {
 /** Chooses a tab from the address, so that it can be linked and reloaded. */
 export function activeTab(tabs: Tab[], wanted: string | undefined) {
   return tabs.find((tab) => tab.id === wanted)?.id ?? tabs[0]!.id
-}
-
-/** What is being deployed right now, on every page. */
-function DeployChip() {
-  const { apps } = useWorkspace()
-  const busy = apps.filter((app) => app.state === 'deploying')
-  const first = busy[0]
-  const { data } = useLive<{ runs: { status: string; steps?: RunStep[] }[] }>(
-    busy.length === 1 && first!.type === 'service'
-      ? `/projects/${first!.project}/services/${first!.slug}/configuration`
-      : null,
-  )
-  if (!first) return null
-  const steps = shownSteps(
-    data?.runs.find((run) => run.status === 'running')?.steps,
-  )
-  const at = steps.findIndex((step) => step.state === 'active')
-  const detail =
-    busy.length > 1 ? '' : at >= 0 ? `${at + 1} of ${steps.length}` : 'Waiting'
-  return (
-    <Button asChild variant="outline" className="bg-card">
-      <Link to={busy.length > 1 ? '/activity' : appHref(first)}>
-        <StateIcon state="deploying" />
-        <span className="text-status-info">
-          {busy.length > 1 ? `${busy.length} deploying` : first.name}
-        </span>
-        {detail && <span className="text-dim">{detail}</span>}
-      </Link>
-    </Button>
-  )
 }
 
 export function Page({
@@ -101,7 +67,6 @@ export function Page({
               {status}
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              <DeployChip />
               {actions}
             </div>
           </div>

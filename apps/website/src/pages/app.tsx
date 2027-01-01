@@ -118,7 +118,6 @@ export function AppPage({
   const draft = useDraft(base, history, !!service.can_deploy)
   const action = useAction(refresh)
   const { confirm, confirmationDialog } = useConfirmation()
-  const [shown, setShown] = useState<string>()
   const app = apps.find(
     (item) =>
       item.type === 'service' && item.project === project && item.slug === slug,
@@ -158,7 +157,6 @@ export function AppPage({
   const { data: routes } = useLive<{ config: Domain }[]>(
     tab === 'settings' && service.type ? `${base}/domains` : null,
   )
-  const openRun = runs.find((run) => run.id === shown)
   const address = app?.addresses.find((item) => item.url)
 
   const deploy = (revision: string, more: object = {}) =>
@@ -258,7 +256,6 @@ export function AppPage({
               run={current}
               replaces={!!live}
               busy={!!action.busy}
-              onLog={() => setShown(current.id)}
               onCancel={
                 can && current.status === 'queued'
                   ? () =>
@@ -285,8 +282,8 @@ export function AppPage({
                     Try again
                   </Button>
                 )}
-                <Button variant="ghost" onClick={() => setShown(failed.id)}>
-                  See the log
+                <Button asChild variant="ghost">
+                  <RunLink id={failed.id}>See the log</RunLink>
                 </Button>
               </div>
             </section>
@@ -404,7 +401,6 @@ export function AppPage({
                 runs={runs.slice(0, 4)}
                 live={live?.id}
                 busy={!!action.busy}
-                onShow={setShown}
                 onRollBack={can ? rollBack : undefined}
               />
             </Section>
@@ -419,14 +415,12 @@ export function AppPage({
                 run={current}
                 replaces={!!live}
                 busy={!!action.busy}
-                onLog={() => setShown(current.id)}
               />
             )}
             <RunTable
               runs={runs}
               live={live?.id}
               busy={!!action.busy}
-              onShow={setShown}
               onRollBack={can ? rollBack : undefined}
             />
             {can &&
@@ -632,28 +626,6 @@ export function AppPage({
           )}
         </>
       )}
-      <Dialog
-        open={!!openRun}
-        onOpenChange={(open) => !open && setShown(undefined)}
-      >
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-4xl">
-          <DialogTitle>Deployment log</DialogTitle>
-          <DialogDescription>
-            {openRun &&
-              `${runState(openRun.status).label}, ${ago(openRun.created)}`}
-          </DialogDescription>
-          {openRun?.reason && (
-            <p className="text-status-danger">{openRun.reason}</p>
-          )}
-          <pre
-            tabIndex={0}
-            aria-label="Deployment log"
-            className="max-h-[60dvh] min-h-32 overflow-auto rounded-lg border border-border bg-background p-4 font-mono text-[12.5px] leading-relaxed break-all whitespace-pre-wrap"
-          >
-            {openRun?.log || 'Waiting for the server…'}
-          </pre>
-        </DialogContent>
-      </Dialog>
     </Page>
   )
 }
@@ -721,17 +693,25 @@ function Measure({
   )
 }
 
+/** One deployment with its log, which has its own page. */
+function RunLink({ id, ...props }: { id: string; children: string }) {
+  return (
+    <Link
+      {...props}
+      to="/deployments/$deploymentId"
+      params={{ deploymentId: id }}
+    />
+  )
+}
 function DeployCard({
   run,
   replaces,
   busy,
-  onLog,
   onCancel,
 }: {
   run: Run
   replaces: boolean
   busy: boolean
-  onLog: () => void
   onCancel?: () => void
 }) {
   const active = shownSteps(run.steps).find((step) => step.state === 'active')
@@ -749,7 +729,9 @@ function DeployCard({
           </p>
         </div>
         <div className="flex gap-2">
-          <Button onClick={onLog}>Watch log</Button>
+          <Button asChild>
+            <RunLink id={run.id}>Watch log</RunLink>
+          </Button>
           {onCancel && (
             <Button variant="destructive" disabled={busy} onClick={onCancel}>
               Cancel
@@ -766,13 +748,11 @@ function RunTable({
   runs,
   live,
   busy,
-  onShow,
   onRollBack,
 }: {
   runs: Run[]
   live?: string
   busy: boolean
-  onShow: (id: string) => void
   onRollBack?: (run: Run) => void
 }) {
   return (
@@ -835,12 +815,14 @@ function RunTable({
                         Roll back
                       </Button>
                     )}
-                    <Button variant="ghost" onClick={() => onShow(run.id)}>
-                      {working
-                        ? 'Watch'
-                        : run.status === 'failed'
-                          ? 'Why'
-                          : 'View'}
+                    <Button asChild variant="ghost">
+                      <RunLink id={run.id}>
+                        {working
+                          ? 'Watch'
+                          : run.status === 'failed'
+                            ? 'Why'
+                            : 'View'}
+                      </RunLink>
                     </Button>
                   </div>
                 </TableCell>

@@ -6,7 +6,7 @@ import { cloudflareError } from './cloudflare-provider.js'
 import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
-import { failureReason } from './deploy-steps.js'
+import { failureReason, wasCancelled } from './deploy-steps.js'
 import { demandServer, hasServer } from './permissions.js'
 import { volumesOn } from './usage-limits.js'
 
@@ -22,6 +22,8 @@ export interface Fix {
     server?: string
     /** The backups of Kloud itself. */
     kloud?: true
+    /** The page of one deployment. */
+    deployment?: string
     view?:
       | 'log'
       | 'output'
@@ -187,7 +189,7 @@ async function listAttention(user: User): Promise<Attention[]> {
     const base = `/projects/${app.project}/services/${app.slug}`
     const run = mine(runs)[0]
     const busy = app.state === 'deploying'
-    if (run?.status === 'failed' && !busy)
+    if (run?.status === 'failed' && !wasCancelled(run.log) && !busy)
       add(
         'deploy',
         app.state === 'running' ? 'warning' : 'problem',
@@ -210,7 +212,7 @@ async function listAttention(user: User): Promise<Attention[]> {
                 },
               ]
             : []),
-          open('See the log', 'log'),
+          { label: 'See the log', open: { deployment: run.id } },
         ],
         run.finished,
       )

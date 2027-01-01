@@ -115,6 +115,8 @@ export function runState(status: string): { state: State; label: string } {
       return { state: 'deploying', label: 'Deploying' }
     case 'failed':
       return { state: 'failed', label: 'Failed' }
+    case 'skipped':
+      return { state: 'stopped', label: 'Skipped' }
     case 'cancelled':
       return { state: 'stopped', label: 'Cancelled' }
     default:

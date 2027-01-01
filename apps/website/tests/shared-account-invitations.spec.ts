@@ -38,7 +38,7 @@ async function fixtures(
         : path === '/projects'
           ? [{ slug: 'demo', name: 'Demo project', can_manage_access: true }]
           : path === '/attention' ||
-              path === '/activity' ||
+              path === '/deployments/now' ||
               path === '/connectors'
             ? []
             : path === '/apps'

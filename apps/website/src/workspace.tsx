@@ -76,6 +76,7 @@ export interface AttentionItem {
       app?: { project: string; slug: string; type: 'service' | 'database' }
       server?: string
       kloud?: true
+      deployment?: string
       view?:
         | 'log'
         | 'output'

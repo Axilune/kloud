@@ -168,8 +168,14 @@ test(
       assert.deepEqual(web.addresses, [{ label: 'Port 25565', url: null }])
       assert.deepEqual(web.trend, [1000])
       assert.equal(web.memory_limit, 4000)
-      assert.equal((await request('member', '/activity')).body.length, 1)
-      assert.equal((await request('maker', '/activity')).body.length, 0)
+      assert.equal(
+        (await request('member', '/deployments')).body.deployments.length,
+        1,
+      )
+      assert.equal(
+        (await request('maker', '/deployments')).body.deployments.length,
+        0,
+      )
 
       // While a deployment runs, its steps and log can be followed.
       const agent = token(),
@@ -223,6 +229,32 @@ test(
         ],
       )
       assert.equal((await latest()).steps.at(-1).state, 'failed')
+      // The same deployment on its own page, and only for who may see the app.
+      const own = await request('member', `/deployments/${run}`)
+      assert.equal(own.body.reason, 'Port 25565 is taken')
+      assert.equal(own.body.can_deploy, false)
+      assert.equal(own.body.server_name, 'cloud')
+      assert.equal((await request('maker', `/deployments/${run}`)).status, 404)
+      const listed = async (who: 'admin' | 'member' | 'maker', query = '') =>
+        (await request(who, `/deployments${query}`)).body
+      assert.equal((await listed('maker')).deployments.length, 0)
+      assert.deepEqual((await listed('maker')).servers, [])
+      assert.ok(
+        (await listed('member', '?result=failed')).deployments.some(
+          (item: any) => item.id === run,
+        ),
+      )
+      assert.equal(
+        (await listed('member', '?result=working')).deployments.length,
+        0,
+      )
+      assert.deepEqual(
+        (await request('admin', '/deployments/now')).body.map(
+          (item: any) => item.id,
+        ),
+        [run],
+      )
+      assert.deepEqual((await request('maker', '/deployments/now')).body, [])
       const [failed] = (await request('member', '/attention')).body
       assert.equal(failed.detail, 'Port 25565 is taken')
       assert.equal(failed.level, 'warning', 'the previous version still runs')

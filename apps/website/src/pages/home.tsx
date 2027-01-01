@@ -1,3 +1,4 @@
+import type { Deployment } from '../deployments'
 import { Link } from '@tanstack/react-router'
 import {
   Database,
@@ -26,7 +27,7 @@ import {
   type AppRow,
   type AttentionItem,
 } from '../workspace'
-import { ActivityTable, type ActivityRow } from './activity'
+import { DeploymentTable } from './deployments'
 import { connectionString, type Credentials } from './database-connect'
 import { SpaceUsage, type SpaceRow } from './space-usage'
 import { cn } from '@/lib/utils'
@@ -61,7 +62,9 @@ export function HomePage() {
     nodes: { enabled: boolean }[]
     devices?: unknown[]
   }>(mesh ? '/mesh' : null)
-  const { data: activity } = useLive<ActivityRow[]>('/activity')
+  const { data: activity } = useLive<{ deployments: Deployment[] }>(
+    `/deployments?space=${space}&limit=30`,
+  )
   const { data: spaces } = useLive<{ spaces: SpaceRow[] }>(
     own ? null : '/spaces',
   )
@@ -81,8 +84,7 @@ export function HomePage() {
   const members =
     (network?.nodes.filter((node) => node.enabled).length ?? 0) +
     (network?.devices?.length ?? 0)
-  const slugs = new Set(apps.map((app) => app.project))
-  const latest = activity?.filter((row) => slugs.has(row.project)) ?? []
+  const latest = activity?.deployments ?? []
   const recent = [
     ...new Set(latest.map((row) => `${row.project}/${row.service}`)),
   ]
@@ -203,14 +205,14 @@ export function HomePage() {
       )}
       {!!latest.length && (
         <Section
-          title="Latest"
+          title="Latest deployments"
           action={
             <Button asChild variant="link" className="text-[13px]">
-              <Link to="/activity">All activity</Link>
+              <Link to="/deployments">All deployments</Link>
             </Button>
           }
         >
-          <ActivityTable rows={latest.slice(0, 5)} />
+          <DeploymentTable rows={latest.slice(0, 5)} />
         </Section>
       )}
     </Page>
@@ -319,19 +321,21 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
                     app.slug === target.app!.slug,
                 )
               : undefined
-          const to = target.kloud
-            ? '/backups'
-            : target.server
-              ? `/servers/${target.server}`
-              : target.app?.type === 'service'
-                ? appHref(target.app)
-                : target.app
-                  ? database
-                    ? appHref(database)
-                    : '/backups'
-                  : target.view === 'domains'
-                    ? '/domains'
-                    : '/servers'
+          const to = target.deployment
+            ? `/deployments/${target.deployment}`
+            : target.kloud
+              ? '/backups'
+              : target.server
+                ? `/servers/${target.server}`
+                : target.app?.type === 'service'
+                  ? appHref(target.app)
+                  : target.app
+                    ? database
+                      ? appHref(database)
+                      : '/backups'
+                    : target.view === 'domains'
+                      ? '/domains'
+                      : '/servers'
           return (
             <Button key={fix.label} asChild variant={variant}>
               <Link

@@ -72,7 +72,6 @@ function describe(encrypted: string | null, type: string) {
 
 export const apps = new Hono<Env>()
 apps.use('/apps', requireUser)
-apps.use('/activity', requireUser)
 
 async function visibleProjects(user: Env['Variables']['user']) {
   return (
@@ -352,28 +351,6 @@ apps.get('/apps/hosts', async (c) => {
       )
     ).rows,
   )
-})
-
-apps.get('/activity', async (c) => {
-  const user = c.get('user')
-  const projects = await visibleProjects(user)
-  const slugs = projects.map((project) => project.slug)
-  const rows = (
-    await pool.query(
-      `SELECT * FROM (
-        SELECT r.id,v.project,v.service,s.name,r.status,r.created,r.started,r.finished,r.commit,r.manual,u.username AS actor
-          FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN services s ON s.project_slug=v.project AND s.slug=v.service LEFT JOIN users u ON u.id=r.requested_by
-        UNION ALL
-        SELECT b.id,d.project,d.application,s.name,b.status,b.created,b.started,b.finished,b.commit,false,u.username
-          FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id JOIN services s ON s.project_slug=d.project AND s.slug=d.application LEFT JOIN users u ON u.id=b.requested_by
-       ) activity WHERE project=ANY($1) AND ($2::boolean
-         OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=activity.project AND m.role='admin')
-         OR EXISTS(SELECT 1 FROM service_grants g WHERE g.user_id=$3 AND g.project_slug=activity.project AND g.capability='read' AND (g.service IS NULL OR g.service=activity.service)))
-       ORDER BY created DESC LIMIT 100`,
-      [slugs, hasServer(user, 'projects.manage'), user.id],
-    )
-  ).rows
-  return c.json(rows)
 })
 
 /** Keeps one memory value a minute for the last hour of each app. */

@@ -72,6 +72,10 @@ export function describeSteps(
   ]
 }
 
+/** Somebody stopped it on purpose, which is nothing to fix. */
+export const cancelledLog = 'Cancelled explicitly before execution'
+export const wasCancelled = (log: string | null) => log === cancelledLog
+
 /** The line of a log that says why a deployment failed. */
 export function failureReason(log: string) {
   const lines = log

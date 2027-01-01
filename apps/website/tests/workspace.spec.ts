@@ -611,7 +611,7 @@ for (const width of [360, 1280, 2560])
     await page.setViewportSize({ width, height: 800 })
     await workspace(page)
     for (const path of [
-      ...['/', '/apps', '/apps/new', '/activity', '/domains', '/servers'],
+      ...['/', '/apps', '/apps/new', '/deployments', '/domains', '/servers'],
       ...['/people', '/people/new-space', '/settings', '/projects/shop'],
       ...[settings, data],
     ]) {
@@ -638,6 +638,13 @@ test('the name of an app opens a list to hop to another one', async ({
         type: 'application',
         can_update: true,
         can_deploy: true,
+      },
+      'GET /projects/shop/services/worker/configuration': {
+        compose_targets: {},
+        revisions: [],
+        runs: [],
+        can_reveal: false,
+        needs_deployment: false,
       },
     },
   })
