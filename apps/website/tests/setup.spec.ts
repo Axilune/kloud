@@ -38,7 +38,7 @@ test('first Organization Administrator can set a password and sign in', async ({
         exact: false,
       }),
     ).toBeVisible()
-    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(page.getByText('Nothing is running here yet')).toBeVisible()
     const user = await db.query('SELECT admin FROM users WHERE username=$1', [
       username,
@@ -89,5 +89,7 @@ test('populated installations show normal sign-in', async ({ page }) => {
     page.getByRole('heading', { name: 'Welcome back' }),
   ).toBeVisible()
   await expect(page.getByLabel('Confirm password')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Sign in', exact: true }),
+  ).toBeVisible()
 })

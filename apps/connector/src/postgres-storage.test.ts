@@ -67,7 +67,7 @@ test('PostgreSQL archive preflight derives actual versions and extensions from a
     },
   )
   assert.match(
-    restoreProblem('postgres', { engine: 'postgres', version: '18.1' })!,
+    restoreProblem('postgres', { engine: 'postgres', version: '19.1' })!,
     /newer/,
   )
   assert.throws(

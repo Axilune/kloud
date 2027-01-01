@@ -41,6 +41,7 @@ function fixture(t: TestContext) {
   })
   t.mock.method(pool, 'query', async (sql: string, params: unknown[] = []) => {
     if (sql.includes('FROM sessions')) return { rows: [state.user] }
+    if (sql.includes('FROM space_members')) return { rows: [] }
     if (sql.includes('FROM (SELECT')) {
       assert.match(sql, /WHERE connector_id=[$]1/)
       if (

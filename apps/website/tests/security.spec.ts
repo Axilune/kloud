@@ -174,6 +174,8 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
       `UPDATE ${await accountSchema(db)}.users SET disabled=true WHERE id=$1`,
       [id],
     )
+    // An open page would go to the login by itself at the same moment.
+    await page.goto('about:blank')
     await context.clearCookies()
     await page.goto('/login')
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click()

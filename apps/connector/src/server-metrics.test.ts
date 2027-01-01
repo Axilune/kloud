@@ -36,7 +36,8 @@ test('traffic is the difference between two snapshots, and disk counts volumes',
     }
   }
   const previous = new Map()
-  const sizes = () => new Map([['data', 42]])
+  const sizes = () =>
+    new Map([['data', { name: 'data', size: 42, used: true }]])
   const first = await collect('', 'h', get, previous, sizes)
   assert.equal(first.containers[0]!.rx, undefined)
   assert.equal(first.containers[0]!.disk, 42)

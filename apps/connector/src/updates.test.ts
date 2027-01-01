@@ -49,7 +49,7 @@ test('running build reports version/revision and normalizes missing or invalid r
       CONNECTOR_VERSION: 'v2',
       CONNECTOR_REVISION: 'f'.repeat(40),
     }),
-    { version: 'v2', revision: 'f'.repeat(40) },
+    { version: '2', revision: 'f'.repeat(40) },
   )
   assert.equal(
     runningVersion({ CONNECTOR_REVISION: '<script>' }).revision,

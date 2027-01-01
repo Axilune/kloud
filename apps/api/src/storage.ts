@@ -38,6 +38,18 @@ export async function migrateStorage(db: Database) {
   `)
 }
 
+/** The right existed in Kloud, but the database refused to store it. */
+export async function migrateVolumeRight(db: Database) {
+  if ((await db.query('SELECT 1 FROM migrations WHERE version=65')).rowCount)
+    return
+  await db.query(`
+    ALTER TABLE users DROP CONSTRAINT users_capabilities_check;
+    ALTER TABLE users ADD CONSTRAINT users_capabilities_check CHECK
+      (capabilities <@ ARRAY['dns.manage','users.manage','projects.create','projects.manage','connectors.manage','connectors.operate','inventory.manage','volumes.delete','git.create','git.manage']::text[]);
+    INSERT INTO migrations(version) VALUES(65);
+  `)
+}
+
 /** Runs every minute, so that it still knows after an app was deleted. */
 export async function rememberVolumes() {
   await pool.query(`

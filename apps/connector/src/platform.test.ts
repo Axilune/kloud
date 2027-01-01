@@ -43,7 +43,9 @@ test('NGINX renders validated routes, challenge paths, WebSockets and a private 
     [{ config, address: '172.20.0.2', certificate: true }],
     'a'.repeat(64),
   )
-  assert.match(text, /listen 443 ssl/)
+  assert.match(text, /listen 443 ssl; server_name app\.example\.com/)
+  // An unknown name does not show which domains are here.
+  assert.match(text, /listen 443 ssl default_server; .*ssl_reject_handshake on/)
   assert.match(text, /proxy_pass http:\/\/172.20.0.2:3000/)
   assert.match(text, /\.well-known\/acme-challenge/)
   assert.match(text, /proxy_set_header Upgrade/)
@@ -58,6 +60,6 @@ test('NGINX renders validated routes, challenge paths, WebSockets and a private 
     !renderNginx(
       [{ config, address: '172.20.0.2', certificate: false }],
       'a'.repeat(64),
-    ).includes('listen 443 ssl'),
+    ).includes('listen 443 ssl; server_name app.example.com'),
   )
 })

@@ -7,7 +7,7 @@ export const space = '30000000-0000-4000-8000-000000000001'
 export const database = '40000000-0000-4000-8000-000000000001'
 export const password = 'made-up-password-of-a-test'
 const invited = '10000000-0000-4000-8000-000000000002'
-const revision = '50000000-0000-4000-8000-000000000001'
+export const revision = '50000000-0000-4000-8000-000000000001'
 const now = new Date().toISOString()
 const capabilities = [
   ...['runtime', 'deploy', 'rollout-v1', 'static-v1', 'restricted-v1'],
@@ -233,6 +233,33 @@ export async function workspace(
       port: 5432,
       network: 'kloud-db-shop',
       public: null,
+    },
+    'GET /deployments': {
+      deployments: [
+        {
+          id: '60000000-0000-4000-8000-000000000001',
+          kind: 'run',
+          project: 'shop',
+          service: 'web',
+          name: 'Web',
+          project_name: 'Shop',
+          standalone: false,
+          space: null,
+          server: cloud,
+          server_name: 'Cloud VPS',
+          status: 'succeeded',
+          created: now,
+          started: now,
+          finished: now,
+          commit: null,
+          message: null,
+          manual: true,
+          actor: 'owner',
+          can_deploy: true,
+        },
+      ],
+      more: false,
+      servers: [{ id: cloud, name: 'Cloud VPS' }],
     },
     'GET /projects/shop/ended': {
       kept: { count: 20, days: 14 },

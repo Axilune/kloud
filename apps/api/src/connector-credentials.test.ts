@@ -66,6 +66,7 @@ test('credential rotation requires current management authority, hashes a new se
   const query = async (sql: string, params: unknown[] = []) => {
     statements.push(sql)
     if (sql.includes('FROM sessions')) return { rows: [user] }
+    if (sql.includes('FROM space_members')) return { rows: [] }
     if (sql.includes('FROM users'))
       return {
         rows: [{ ...user, capabilities: authorized ? user.capabilities : [] }],

@@ -26,6 +26,7 @@ test('host terminal requires connector administration and rechecks access after 
           },
         ],
       }
+    if (sql.includes('FROM space_members')) return { rows: [] }
     if (sql.includes('FROM connectors'))
       return { rows: enabled ? [{ capabilities: ['host-terminal'] }] : [] }
     throw new Error('Unexpected query')

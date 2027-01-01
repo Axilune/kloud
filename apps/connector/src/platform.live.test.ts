@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import WebSocket from 'ws'
-import { request as httpRequest } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { executeServiceRun } from './platform.js'
 import { readConfig } from './config.js'
 import { renderNginx } from './proxy.js'
@@ -46,7 +47,18 @@ test(
       volume = `kloud-platform-test-${suffix}`,
       stack = `stack-${suffix}`
     const root = await mkdtemp(join(tmpdir(), 'kloud-platform-test-'))
-    const config = readConfig({ ...process.env, DEPLOYMENTS_DIR: root })
+    // Each step of a deployment is reported to the API.
+    const api = createServer((request, response) => {
+      request.resume()
+      response.setHeader('content-type', 'application/json')
+      response.end('{"applied":true,"ok":true}')
+    })
+    await new Promise<void>((resolve) => api.listen(0, '127.0.0.1', resolve))
+    const config = readConfig({
+      ...process.env,
+      DEPLOYMENTS_DIR: root,
+      API_URL: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
+    })
     const job: any = {
       id: randomUUID(),
       revision: randomUUID(),
@@ -56,6 +68,7 @@ test(
         connector_id: randomUUID(),
         source: { type: 'image', image: 'nginx:stable-alpine' },
         runtime: { volumes: [{ source: volume, target: '/data' }] },
+        deployment: { strategy: 'stop-first', allowDowntime: true },
       },
     }
     const signal = AbortSignal.timeout(150000)
@@ -188,6 +201,7 @@ test(
         signal,
       )
     } finally {
+      api.close()
       try {
         docker('rm', '--force', name)
       } catch {}

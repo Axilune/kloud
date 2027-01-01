@@ -3,7 +3,7 @@ import { migrateServerAccess } from './server-setup.js'
 import { migrateGates } from './gates.js'
 import { migrateWildcards } from './wildcards.js'
 import { migrateServerAdmins } from './server-admins.js'
-import { migrateStorage } from './storage.js'
+import { migrateStorage, migrateVolumeRight } from './storage.js'
 import { migrateKloudUpdates } from './kloud-updates.js'
 import { migrateIntegrations } from './connection-health.js'
 import {
@@ -384,9 +384,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateWildcards(db)
   await migrateGates(db)
   await migrateServerAccess(db)
+  await migrateVolumeRight(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 64
+export const latestMigration = 65
 export async function migrate() {
   await transaction(migrateDatabase)
 }

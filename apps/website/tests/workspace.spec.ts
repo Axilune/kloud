@@ -1,5 +1,12 @@
 import { test, expect } from '@playwright/test'
-import { cloud, home, password, workspace } from './fixtures/workspace'
+import { s3App } from '@kloud/protocol/buckets'
+import {
+  cloud,
+  home,
+  password,
+  revision,
+  workspace,
+} from './fixtures/workspace'
 
 const data =
   '/projects/shop/databases/40000000-0000-4000-8000-000000000001?tab=connect'
@@ -611,6 +618,8 @@ for (const width of [360, 1280, 2560])
   test(`pages fit at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 })
     await workspace(page)
+    const crashes: string[] = []
+    page.on('pageerror', (error) => crashes.push(error.message))
     for (const path of [
       ...['/', '/apps', '/apps/new', '/deployments', '/domains', '/servers'],
       ...['/people', '/people/new-space', '/settings', '/projects/shop'],
@@ -618,7 +627,10 @@ for (const width of [360, 1280, 2560])
     ]) {
       await page.goto(path)
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      // A page can also break once its data is there.
+      await page.waitForLoadState('networkidle')
       await expect(page.getByText('Unable to open this page')).toHaveCount(0)
+      expect(crashes, path).toEqual([])
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth - innerWidth,
@@ -726,4 +738,59 @@ test('a database is updated only after a question', async ({ page }) => {
   await question.getByRole('button', { name: 'Update now' }).click()
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]!.path).toBe(`${database}/update`)
+})
+
+test('a key of S3 storage is limited to buckets and shown once', async ({
+  page,
+}) => {
+  const path = '/projects/shop/services/web'
+  const secret = 'a-secret-key-that-is-shown-once'
+  const { calls } = await workspace(page, {
+    answers: {
+      [`GET ${path}/configuration/${revision}`]: s3App(
+        cloud,
+        'web',
+        password,
+        'abc123',
+        false,
+      ),
+      [`GET ${path}/s3`]: {
+        version: null,
+        buckets: ['music', 'photos'].map((name) => ({
+          name,
+          bytes: 2048,
+          files: 2,
+          access: name === 'photos' ? 'public' : 'private',
+          deleting: false,
+        })),
+        keys: [],
+        disk: { free: 1, total: 2 },
+      },
+      [`POST ${path}/s3/keys`]: { id: 'KEY', secret },
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=buckets')
+  await page.getByRole('button', { name: 'New key' }).click()
+  const dialog = page.getByRole('dialog')
+  const create = dialog.getByRole('button', { name: 'Create key' })
+  await dialog.getByLabel('What is it for?').fill('My site')
+  await expect(create).toBeDisabled()
+  await dialog.getByLabel('photos').click()
+  await create.click()
+  await expect(dialog).toContainText('KEY')
+  await expect(dialog).not.toContainText(secret)
+  expect(calls.at(-1)).toMatchObject({
+    method: 'POST',
+    body: { name: 'My site', buckets: ['photos'], write: true },
+  })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  // A bucket with files only goes after its name was typed.
+  await page.getByRole('button', { name: 'Delete music' }).click()
+  const remove = dialog.getByRole('button', { name: 'Delete bucket and files' })
+  await expect(remove).toBeDisabled()
+  await dialog.getByLabel('Type music to delete it').fill('music')
+  await remove.click()
+  await expect
+    .poll(() => calls.at(-1))
+    .toMatchObject({ method: 'DELETE', path: `${path}/s3/buckets/music` })
 })
