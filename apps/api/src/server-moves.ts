@@ -298,6 +298,8 @@ async function plan(db: PoolClient, actor: User, item: Item, to: string) {
     )
     if (busy.rowCount)
       problems.push('Wait until the current deployment is done')
+    if (found.config?.runtime.command && !next.capabilities.includes('s3-v1'))
+      problems.push(`Update the connector on ${next.name} first`)
     const routes = await routesTo(db, item, found.connector)
     for (const route of routes)
       if (!route.cloudflare_tunnel && route.connector_id !== to)

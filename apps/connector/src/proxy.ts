@@ -66,7 +66,7 @@ export function renderNginx(
         match: string,
         open = false,
       ) =>
-        `location ${match} { ${!gate ? '' : open ? `${plainPath} proxy_set_header Cookie $kloud_cookie; ` : `auth_request ${gatePath}/check; proxy_set_header Cookie $kloud_cookie; ${gate.mode === 'form' ? 'error_page 401 = @kloud_login;' : 'proxy_set_header Authorization "";'} `}proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s; client_max_body_size 0;${external ? ' proxy_send_timeout 3600s; proxy_buffering off; proxy_request_buffering off;' : ''} }`
+        `location ${match} { ${!gate ? '' : open ? `${plainPath} proxy_set_header Cookie $kloud_cookie; ` : `auth_request ${gatePath}/check; proxy_set_header Cookie $kloud_cookie; ${gate.mode === 'form' ? 'error_page 401 = @kloud_login;' : 'proxy_set_header Authorization "";'} `}proxy_pass http://${address}:${config.port}; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s; client_max_body_size 0; proxy_request_buffering off;${external ? ' proxy_send_timeout 3600s; proxy_buffering off;' : ''} }`
       const isOpen = (path: string) =>
         !!gate?.open.some((item) => path.startsWith(`${item}/`))
       const locations = [

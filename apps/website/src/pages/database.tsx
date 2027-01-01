@@ -554,7 +554,7 @@ function Secrets({
   )
 }
 /** All of it stays hidden, also its length, in case someone shares a screen. */
-function Secret({
+export function Secret({
   value,
   what = 'connection address',
 }: {

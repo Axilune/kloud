@@ -238,6 +238,7 @@ export function attachConnectors(server: Server) {
                     'clickhouse-settings-v1',
                     'database-versions-v1',
                     'libsql-v1',
+                    's3-v1',
                   ]
                   // Connectors update on their own schedule, so a newer one may
                   // offer features this API does not know. Ignore only those.

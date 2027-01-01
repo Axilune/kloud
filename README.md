@@ -36,6 +36,7 @@ See [implementation status and remaining release gates](docs/FEATURE_IMPLEMENTAT
 - [Readiness-gated rollouts, FIFO queues and selective Compose deployment](docs/ROLLOUTS.md)
 - [Normal and developer variable editors](docs/VARIABLES.md)
 - [Databases, backups and restores](docs/DATABASES.md)
+- [S3 storage](docs/S3_STORAGE.md)
 - [Back up Kloud itself and bring it back](docs/KLOUD_BACKUP.md)
 - [Move apps between projects, spaces and servers](docs/MOVING.md)
 - [Private connectivity and optional TCP/UDP listeners](docs/PRIVATE_CONNECTIVITY.md)

@@ -238,7 +238,9 @@ try {
               ...(runtimeEnabled
                 ? [
                     'runtime',
-                    ...(newCapabilities ? ['ended-v1', 'volumes-v1'] : []),
+                    ...(newCapabilities
+                      ? ['ended-v1', 'volumes-v1', 's3-v1']
+                      : []),
                   ]
                 : []),
               ...(config.dockerEnabled && config.deploymentsEnabled

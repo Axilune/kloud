@@ -578,13 +578,33 @@ recovery.post(`${base}/:id/reconcile`, async (c) => {
 })
 recovery.get(`${base}/destinations/list`, async (c) => {
   await projectAccess(c.get('user'), c.req.param('project'))
+  const rows = (
+    await pool.query(
+      'SELECT id,name,connector_id,kind,built_in,encrypted_config FROM backup_destinations WHERE project=$1 ORDER BY name',
+      [c.req.param('project')],
+    )
+  ).rows
+  const hostnames = rows.map((row) =>
+    row.kind === 's3'
+      ? new URL(unseal(row.encrypted_config).endpoint).hostname
+      : null,
+  )
+  const here = (
+    await pool.query(
+      "SELECT config->>'hostname' AS hostname,COALESCE(target_connector,connector_id) AS connector FROM service_domains WHERE config->>'hostname'=ANY($1)",
+      [hostnames.filter(Boolean)],
+    )
+  ).rows
   return c.json(
-    (
-      await pool.query(
-        'SELECT id,name,connector_id,kind,built_in FROM backup_destinations WHERE project=$1 ORDER BY name',
-        [c.req.param('project')],
-      )
-    ).rows,
+    rows.map(({ encrypted_config: _, ...row }, index) => ({
+      ...row,
+      /** It is an app on the server whose databases it should protect. */
+      same_server: here.some(
+        (item) =>
+          item.hostname === hostnames[index] &&
+          item.connector === row.connector_id,
+      ),
+    })),
   )
 })
 recovery.post(`${base}/destinations`, async (c) => {

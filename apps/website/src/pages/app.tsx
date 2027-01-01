@@ -58,6 +58,8 @@ import { useAction } from '../use-action'
 import { ago, duration, operateApp, useWorkspace } from '../workspace'
 import { EndedContainers } from './ended-containers'
 import { AppLogs } from './logs'
+import { Buckets, S3Connect } from './buckets'
+import { isS3, s3Ports } from '@kloud/protocol/buckets'
 import { MemoryUse, VolumeUse } from './usage'
 import { MoveApp } from './move-app'
 import { MoveServer } from './move-server'
@@ -92,6 +94,10 @@ export interface Service {
   can_deploy?: boolean
 }
 
+const storagePorts = [
+  { port: s3Ports.files, label: 'Files (S3)' },
+  { port: s3Ports.console, label: 'Web console' },
+]
 export function AppPage({
   project,
   service,
@@ -138,9 +144,16 @@ export function AppPage({
     (config?.source.type === 'github' &&
       config.source.config.kind === 'compose')
   const can = !!service.can_deploy
+  const storage = can && !!history?.revisions.length && isS3(config?.source)
   const tabs = [
     { id: 'overview', label: 'Overview' },
     ...(service.type ? [{ id: 'deployments', label: 'Deployments' }] : []),
+    ...(storage
+      ? [
+          { id: 'buckets', label: 'Buckets' },
+          { id: 'connect', label: 'Connect' },
+        ]
+      : []),
     { id: 'logs', label: 'Logs' },
     ...(service.type ? [{ id: 'domains', label: 'Domains' }] : []),
     ...(can && config?.source.type === 'static'
@@ -163,7 +176,11 @@ export function AppPage({
   const { data: routes } = useLive<{ config: Domain }[]>(
     tab === 'settings' && service.type ? `${base}/domains` : null,
   )
-  const address = app?.addresses.find((item) => item.url)
+  // The address of S3 storage is for programs, a browser only sees an error.
+  const address =
+    app?.kind === 'S3 storage'
+      ? undefined
+      : app?.addresses.find((item) => item.url)
 
   const deploy = (revision: string, more: object = {}) =>
     action.run('deploy', () =>
@@ -479,6 +496,22 @@ export function AppPage({
         ) : (
           history && <Nothing title="Not deployed yet" />
         ))}
+      {tab === 'buckets' && (
+        <Buckets
+          base={base}
+          source={config?.source}
+          reveal={!!history?.can_reveal}
+        />
+      )}
+      {tab === 'connect' && config && latest && (
+        <S3Connect
+          base={base}
+          container={history?.container ?? `kloud-${project}-${slug}`}
+          networks={config.runtime.networks}
+          revision={latest}
+          reveal={!!history?.can_reveal}
+        />
+      )}
       {tab === 'logs' && (
         <>
           <AppLogs project={project} containers={containers} name={name} />
@@ -514,6 +547,7 @@ export function AppPage({
             canDeploy={can}
             containers={containers}
             hosts={hosts ?? []}
+            ports={storage ? storagePorts : undefined}
           />
           <Section
             title="Ports"

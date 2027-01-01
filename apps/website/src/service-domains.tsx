@@ -84,10 +84,13 @@ export function ServiceDomains({
   canDeploy,
   containers,
   hosts,
+  ports,
 }: {
   project: string
   slug: string
   canDeploy: boolean
+  /** What listens where, when Kloud knows it. */
+  ports?: { port: number; label: string }[]
   hosts: Host[]
   containers: ContainerRow[]
 }) {
@@ -212,6 +215,12 @@ export function ServiceDomains({
                           ) ||
                           "Kloud gets a free certificate from Let's Encrypt."
                         : 'Without HTTPS.'}
+                    {ports && (
+                      <span className="block">
+                        {ports.find((item) => item.port === config.port)
+                          ?.label ?? `Port ${config.port}`}
+                      </span>
+                    )}
                     {route.gate && (
                       <span className="block">{describeGate(route.gate)}</span>
                     )}
@@ -388,16 +397,17 @@ export function ServiceDomains({
                         const port = form?.elements.namedItem('port')
                         if (
                           form &&
-                          port instanceof HTMLInputElement &&
-                          port.reportValidity()
+                          (ports ||
+                            (port instanceof HTMLInputElement &&
+                              port.reportValidity()))
                         )
                           void save(form, generated)
                       }}
                     />
                     <FieldDescription>
-                      Gives the app a random, unlisted name with the port below.
-                      Nobody finds it in public lists, but everyone who has the
-                      link can open it.
+                      Gives the app a random, unlisted name with the{' '}
+                      {ports ? 'choice' : 'port'} below. Nobody finds it in
+                      public lists, but everyone who has the link can open it.
                     </FieldDescription>
                   </div>
                 )}
@@ -422,16 +432,28 @@ export function ServiceDomains({
                     </FieldDescription>
                   </Field>
                   <Field>
-                    <FieldLabel>Port of the app</FieldLabel>
-                    <Input
-                      name="port"
-                      type="number"
-                      min={1}
-                      max={65535}
-                      required
-                      defaultValue={data?.[0]?.config.port ?? 80}
-                      key={data?.[0]?.config.port ?? 80}
-                    />
+                    <FieldLabel>
+                      {ports ? 'Opens' : 'Port of the app'}
+                    </FieldLabel>
+                    {ports ? (
+                      <SearchSelect name="port">
+                        {ports.map((item) => (
+                          <option key={item.port} value={item.port}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </SearchSelect>
+                    ) : (
+                      <Input
+                        name="port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        required
+                        defaultValue={data?.[0]?.config.port ?? 80}
+                        key={data?.[0]?.config.port ?? 80}
+                      />
+                    )}
                   </Field>
                 </FieldGroup>
                 {!cloudflare && !shared && zone && (

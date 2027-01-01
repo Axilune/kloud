@@ -35,6 +35,8 @@ export const runtimeSchema = z
       .max(100)
       .default([]),
     networks: z.array(name).max(20).default([]),
+    // In place of what the image starts with.
+    command: z.array(z.string().max(1000)).min(1).max(50).optional(),
     restart: z
       .enum(['no', 'always', 'unless-stopped', 'on-failure'])
       .default('unless-stopped'),

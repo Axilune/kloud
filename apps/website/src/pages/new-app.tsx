@@ -1,5 +1,6 @@
 import { SearchSelect } from '../components/ui/search-select'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { s3App, s3Ports } from '@kloud/protocol/buckets'
 import {
   ArrowRightToLine,
   Box,
@@ -7,6 +8,7 @@ import {
   Database,
   FileText,
   GitBranch,
+  HardDrive,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
@@ -51,7 +53,7 @@ import {
 } from './git-source'
 import { cn } from '@/lib/utils'
 
-type Kind = 'git' | 'compose' | 'site' | 'image' | 'database'
+type Kind = 'git' | 'compose' | 'site' | 'image' | 'database' | 's3'
 const groups: {
   title: string
   items: { id: Kind; label: string; detail: string; icon: LucideIcon }[]
@@ -93,6 +95,12 @@ const groups: {
         label: 'Database',
         detail: 'PostgreSQL, MySQL, MongoDB, Redis and more',
         icon: Database,
+      },
+      {
+        id: 's3',
+        label: 'S3 storage',
+        detail: 'Buckets for uploads, media and backups',
+        icon: HardDrive,
       },
     ],
   },
@@ -219,6 +227,7 @@ const titles: Record<Kind, string> = {
   site: 'Upload a site',
   image: 'Run a Docker image',
   database: 'Create a database',
+  s3: 'Create S3 storage',
 }
 /** A name for the app, from what the person already entered. */
 function suggestName(kind: Kind, source: string) {
@@ -235,6 +244,17 @@ function suggestName(kind: Kind, source: string) {
     return parts[1] ?? ''
   }
   return kind === 'image' ? (last.at(-1)?.split(/[:@]/)[0] ?? '') : ''
+}
+
+/** Letters and digits only, so that it fits in every address. */
+function randomText(length: number) {
+  const letters =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let text = ''
+  while (text.length < length)
+    for (const byte of crypto.getRandomValues(new Uint8Array(length)))
+      if (byte < 248 && text.length < length) text += letters[byte % 62]
+  return text
 }
 
 function NewForm({
@@ -272,6 +292,8 @@ function NewForm({
     [made, setMade] = useState<Place>()
   const revision = useRef<string>(undefined)
   const request = useRef(crypto.randomUUID())
+  // The password and volume of S3 storage, the same when it is tried again.
+  const kept = useRef<string[]>(undefined)
   const { busy, error, setError, run } = useAction(refresh)
   // Without the right to add standalone apps, a project has to be chosen.
   const target =
@@ -289,13 +311,15 @@ function NewForm({
   )
   const shared = wildcardOf(wildcards, address.trim().toLowerCase())
   const needed =
-    kind !== 'database'
-      ? 'deploy'
-      : engine === 'postgres'
-        ? 'database-versions-v1'
-        : engine === 'libsql'
-          ? 'libsql-v1'
-          : 'databases-v1'
+    kind === 's3'
+      ? 's3-v1'
+      : kind !== 'database'
+        ? 'deploy'
+        : engine === 'postgres'
+          ? 'database-versions-v1'
+          : engine === 'libsql'
+            ? 'libsql-v1'
+            : 'databases-v1'
   const usable = hosts?.filter((host) => host.capabilities.includes(needed))
   const host =
     usable?.find((item) => item.id === server) ??
@@ -350,6 +374,14 @@ function NewForm({
     refresh()
     return place
   }
+  const storage = (connector: string, slug: string) => {
+    kept.current ??= [randomText(32), randomText(6).toLowerCase()]
+    const [password, suffix] = kept.current
+    const friend = target
+      ? targets.find((item) => item.slug === target)?.space
+      : !own
+    return s3App(connector, slug, password!, suffix!, !!friend)
+  }
   async function cancel() {
     // Nothing was deployed, so the app only existed to hold its connection.
     if (made && !revision.current)
@@ -398,7 +430,7 @@ function NewForm({
         config: {
           hostname,
           path: '/',
-          port: files ? 80 : Number(port),
+          port: files ? 80 : kind === 's3' ? s3Ports.files : Number(port),
           container: `kloud-${place.project}-${place.slug}`,
           // Nobody gives out certificates for names of this computer.
           https: !hostname.endsWith('.localhost'),
@@ -476,25 +508,31 @@ function NewForm({
         throw new Error('Choose the folder or ZIP file of your site.')
       const place = await create()
       const base = `/projects/${place.project}/services/${place.slug}`
-      const config: PlatformConfig = {
-        ...newConfig(),
-        connector_id: host.id,
-        source:
-          kind === 'git'
-            ? { type: 'github', config: { ...source!, connector_id: host.id } }
-            : kind === 'compose'
-              ? { type: 'compose', content: compose }
-              : kind === 'site'
-                ? { type: 'static', release: await upload(base), spa }
-                : {
-                    type: 'image',
-                    image: image.trim(),
-                    ...(registry.server ? { registry } : {}),
-                  },
-      }
+      const config: PlatformConfig =
+        kind === 's3'
+          ? storage(host.id, place.slug)
+          : {
+              ...newConfig(),
+              connector_id: host.id,
+              source:
+                kind === 'git'
+                  ? {
+                      type: 'github',
+                      config: { ...source!, connector_id: host.id },
+                    }
+                  : kind === 'compose'
+                    ? { type: 'compose', content: compose }
+                    : kind === 'site'
+                      ? { type: 'static', release: await upload(base), spa }
+                      : {
+                          type: 'image',
+                          image: image.trim(),
+                          ...(registry.server ? { registry } : {}),
+                        },
+            }
       config.runtime = {
         ...config.runtime,
-        environment,
+        environment: { ...config.runtime.environment, ...environment },
         ...(memory && !stack ? { memoryMb: Number(memory) } : {}),
       }
       const parsed = platformConfigSchema.safeParse(config)
@@ -668,6 +706,21 @@ function NewForm({
           </p>
         </>
       )}
+      {kind === 's3' && (
+        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+          For programs that speak S3, the way Amazon stores files. It runs{' '}
+          <a
+            href="https://silo.pgsty.com"
+            target="_blank"
+            rel="noreferrer"
+            className="text-primary hover:underline"
+          >
+            Silo
+          </a>
+          , a community version of MinIO, with its own random password. The
+          files stay on the server you choose, and Kloud does not back them up.
+        </p>
+      )}
       {kind === 'database' && (
         <Field>
           <FieldLabel>Type</FieldLabel>
@@ -758,7 +811,7 @@ function NewForm({
             <Input
               autoComplete="off"
               spellCheck={false}
-              placeholder="app.example.com"
+              placeholder={kind === 's3' ? 's3.example.com' : 'app.example.com'}
               value={address}
               onChange={(event) => setAddress(event.target.value)}
             />
@@ -767,7 +820,9 @@ function NewForm({
                 ? `An unlisted name on ${shared.server}, which shares its certificate with others.`
                 : address
                   ? `HTTPS is set up for you. Kloud adds the DNS record if the domain is connected${ipv4 ? `, otherwise point it at ${ipv4}` : ''}.`
-                  : 'Leave it empty for bots and anything private.'}
+                  : kind === 's3'
+                    ? 'To use it from the internet.'
+                    : 'Leave it empty for bots and anything private.'}
             </FieldDescription>
             <GenerateName
               wildcards={wildcards}
@@ -776,7 +831,7 @@ function NewForm({
             />
           </Field>
         )}
-        {canAddress && address && !files && (
+        {canAddress && address && !files && kind !== 's3' && (
           <Field>
             <FieldLabel>Port the app listens on</FieldLabel>
             <Input
@@ -811,7 +866,7 @@ function NewForm({
                 </FieldLabel>
               </Field>
             )}
-            {kind !== 'site' && (
+            {kind !== 'site' && kind !== 's3' && (
               <div className="flex flex-col gap-2">
                 <h3 className="text-sm font-semibold">Variables</h3>
                 <EnvironmentEditor
@@ -872,7 +927,9 @@ function NewForm({
             ? hosts?.some((item) => item.capabilities.includes('postgres'))
               ? `Update the connector on your server to run ${databaseEngines[engine].label}.`
               : 'No connected server can run databases yet.'
-            : 'No server is connected yet, and apps need one to run on.'}
+            : kind === 's3' && hosts?.length
+              ? 'Update the connector on your server to run S3 storage.'
+              : 'No server is connected yet, and apps need one to run on.'}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
@@ -890,7 +947,7 @@ function NewForm({
         >
           {busy === 'create'
             ? 'Working…'
-            : kind === 'database'
+            : kind === 'database' || kind === 's3'
               ? 'Create'
               : 'Deploy'}
         </Button>

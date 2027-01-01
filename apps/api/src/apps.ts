@@ -20,6 +20,7 @@ import {
   databaseUpdate,
   type DatabaseEngine,
 } from '@kloud/protocol/databases'
+import { isS3 } from '@kloud/protocol/buckets'
 import { createBody, createDatabase } from './recovery.js'
 import { currentOrganization } from './organization-context.js'
 import { findOrganization } from './organizations.js'
@@ -60,8 +61,9 @@ function describe(encrypted: string | null, type: string) {
     static: 'Static site',
   }
   return {
-    kind:
-      source.type === 'image'
+    kind: isS3(source)
+      ? 'S3 storage'
+      : source.type === 'image'
         ? 'Docker image'
         : source.type === 'github'
           ? `${kinds[source.config.kind]} from Git`

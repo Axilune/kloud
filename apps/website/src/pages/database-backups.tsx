@@ -54,6 +54,8 @@ export interface Destination {
   kind: 'disk' | 's3'
   connector_id: string
   built_in?: boolean
+  /** S3 storage that runs on the server of these databases. */
+  same_server?: boolean
 }
 interface Item {
   name: string
@@ -240,6 +242,16 @@ export function DatabaseBackups({
                       )
                       .join(' and ')}
                     .{' '}
+                    {policy.config.destinations?.some(
+                      (item) =>
+                        destinations?.find((d) => d.id === item.destination)
+                          ?.same_server,
+                    ) && (
+                      <span className="block text-status-warning">
+                        That storage runs on the same server as this database.
+                        If the server is lost, both are.
+                      </span>
+                    )}
                     {policy.enabled
                       ? `Next one ${new Date(policy.next_run).toLocaleString()}.`
                       : 'Paused.'}

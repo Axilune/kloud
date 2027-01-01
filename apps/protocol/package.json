@@ -20,6 +20,10 @@
       "types": "./libsql.d.ts",
       "default": "./libsql.js"
     },
+    "./buckets": {
+      "types": "./buckets.d.ts",
+      "default": "./buckets.js"
+    },
     "./gate": {
       "types": "./gate.d.ts",
       "default": "./gate.js"

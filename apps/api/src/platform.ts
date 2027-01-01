@@ -80,6 +80,14 @@ const needsNewConnector = (source: PlatformConfig['source']) =>
       !!source.config.provider_url?.startsWith('ssh:') ||
       source.config.repository.split('/').length > 2))
 
+/** An older connector does not know that an app can have its own command. */
+function demandCommand(config: PlatformConfig, capabilities: string[]) {
+  if (config.runtime.command && !capabilities.includes('s3-v1'))
+    throw new HTTPException(409, {
+      message: 'Update the connector on this server first',
+    })
+}
+
 async function requireSingleQueuedHost(
   db: Pick<import('pg').PoolClient, 'query'>,
   project: string,
@@ -282,6 +290,7 @@ platform.put(`${base}/configuration`, async (c) => {
         message:
           'Update the connector on this host before deploying this source.',
       })
+    demandCommand(body.config, connector.capabilities)
     if (body.config.source.type === 'static')
       await requireSiteRelease(
         db,
@@ -674,6 +683,7 @@ platform.post(`${base}/deploy`, async (c) => {
         message:
           'Update the connector on this host before deploying this source.',
       })
+    demandCommand(config, activeHost.capabilities)
     if (config.source.type === 'static' && !body.rollback)
       await requireSiteRelease(
         db,

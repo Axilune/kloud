@@ -17,6 +17,7 @@ import { recovery, recoveryWorker } from './recovery.js'
 import { gitConnections } from './git-connections.js'
 import { appearance } from './appearance.js'
 import { tags } from './tags.js'
+import { s3 } from './s3.js'
 import { gitLink } from './git-link.js'
 import { githubAppSetup } from './github-app-setup.js'
 import { gitAdmin } from './git-admin.js'
@@ -177,6 +178,7 @@ app.route('/', gitConnections)
 app.route('/', gitLink)
 app.route('/', appearance)
 app.route('/', tags)
+app.route('/', s3)
 app.route('/', gitAdmin)
 app.route('/', integrations)
 app.route('/', registryConnections)

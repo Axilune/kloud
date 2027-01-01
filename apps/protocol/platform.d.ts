@@ -5,6 +5,7 @@ export interface RuntimeConfig {
   ports: { host: number; container: number; protocol: 'tcp' | 'udp' }[]
   volumes: { source: string; target: string; readOnly: boolean }[]
   networks: string[]
+  command?: string[]
   restart: 'no' | 'always' | 'unless-stopped' | 'on-failure'
   memoryMb?: number
   cpus?: number

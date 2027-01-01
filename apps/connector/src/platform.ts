@@ -1,3 +1,4 @@
+import { isS3, s3Networks } from '@kloud/protocol/buckets'
 import type { DeployStep } from '@kloud/protocol/platform'
 import { mayWork, resting } from './activity.js'
 import { deploySteps, step, stepOfStage } from './deploy-step.js'
@@ -67,6 +68,7 @@ export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
   return {
     ...spec,
     Env: [...defaults.values()],
+    ...(runtime.command ? { Cmd: runtime.command } : {}),
     ExposedPorts: Object.fromEntries(
       runtime.ports.map((p) => [`${p.container}/${p.protocol}`, {}]),
     ),
@@ -106,6 +108,19 @@ export function applyRuntime(spec: any, runtime: RuntimeConfig, guest?: Guest) {
       EndpointsConfig: Object.fromEntries(runtime.networks.map((n) => [n, {}])),
     },
   }
+}
+
+/** S3 storage brings the network that other apps join to reach it. */
+async function ownNetworks(config: ConnectorConfig, names: string[]) {
+  const existing = (await engine(config.dockerSocket, 'GET', '/networks')) as {
+    Name: string
+  }[]
+  for (const name of names)
+    if (!existing.some((item) => item.Name === name))
+      await engine(config.dockerSocket, 'POST', '/networks/create', {
+        Name: name,
+        Driver: 'bridge',
+      })
 }
 
 export async function executeServiceRun(
@@ -306,6 +321,8 @@ export async function executeServiceRun(
         `/images/${encodeURIComponent(image)}/json`,
       )
       if (guest) await demandGuestImage(config, inspected.Id)
+      if (isS3(desired.source) && !guest)
+        await ownNetworks(config, s3Networks(desired.runtime.networks))
       const jobSpec: DeploymentJob = {
         id: job.id,
         deployment_id: job.revision,

@@ -12,6 +12,7 @@ import { removeApp } from './guest.js'
 import { moveApp } from './move.js'
 import { shipApp } from './ship.js'
 import { removeVolume } from './volumes.js'
+import { s3Operation } from './s3.js'
 
 export function runtimeOperations(config: ConnectorConfig) {
   const sessions = new Map<
@@ -51,6 +52,7 @@ export function runtimeOperations(config: ConnectorConfig) {
           typeof raw.network === 'string' ? raw.network : undefined,
         )
       }
+      if (raw.action === 's3') return s3Operation(config, raw)
       if (raw.action === 'remove-volume') return removeVolume(config, raw.name)
       if (String(raw.action).startsWith('move-')) return moveApp(config, raw)
       if (String(raw.action).startsWith('ship-')) return shipApp(config, raw)
