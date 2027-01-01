@@ -5,6 +5,8 @@ export interface Credentials {
   username: string
   database: string
   password: string
+  /** What libSQL takes in place of a username and password. */
+  token?: string
   hostname: string
   port: number
   network?: string
@@ -25,6 +27,9 @@ export function connectionString(
       return `mysql://${at}/${database}`
     case 'mongodb':
       return `mongodb://${at}/${database}`
+    // Programs take the token apart from the address.
+    case 'libsql':
+      return `http://${place.hostname}:${place.port}`
     case 'clickhouse':
       return `http://${at}/?database=${database}`
     // Programs know this scheme for all three.

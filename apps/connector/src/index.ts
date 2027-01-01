@@ -275,6 +275,7 @@ try {
                           'kloud-backup-v1',
                           'clickhouse-settings-v1',
                           'database-versions-v1',
+                          'libsql-v1',
                         ]
                       : []),
                   ]

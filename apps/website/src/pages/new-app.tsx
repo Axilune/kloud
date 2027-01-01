@@ -203,6 +203,8 @@ const engineNotes: Record<DatabaseEngine, string> = {
   mongodb: 'Stores documents instead of tables.',
   clickhouse:
     'For statistics over very many rows. Needs about 400 MB of memory even when idle.',
+  libsql:
+    'SQLite as a server, for apps that use Turso or libSQL. Small, and needs very little memory.',
   redis: 'A fast store for caches, queues and sessions.',
   valkey: 'The open source successor of Redis, used the same way.',
   keydb:
@@ -291,7 +293,9 @@ function NewForm({
       ? 'deploy'
       : engine === 'postgres'
         ? 'database-versions-v1'
-        : 'databases-v1'
+        : engine === 'libsql'
+          ? 'libsql-v1'
+          : 'databases-v1'
   const usable = hosts?.filter((host) => host.capabilities.includes(needed))
   const host =
     usable?.find((item) => item.id === server) ??
@@ -681,8 +685,10 @@ function NewForm({
             ))}
           </SearchSelect>
           <FieldDescription>
-            {engineNotes[engine]} It gets its own username and a random
-            password.
+            {engineNotes[engine]} It gets{' '}
+            {engine === 'libsql'
+              ? 'its own address and token.'
+              : 'its own username and a random password.'}
           </FieldDescription>
         </Field>
       )}

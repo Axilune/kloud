@@ -47,11 +47,13 @@ export async function usedPorts(
 
 /** What others on the way can read, which depends on how each type signs in. */
 const noteOf = (engine: DatabaseEngine) =>
-  ['redis', 'valkey', 'keydb', 'clickhouse'].includes(engine)
-    ? `${databaseEngines[engine].label} also sends the password itself without encryption, so only open it for IP addresses you trust.`
-    : ['mysql', 'mariadb'].includes(engine)
-      ? 'Most programs encrypt the connection by themselves, but they cannot check that they reached the right server.'
-      : 'Connections are not encrypted. The password itself is never sent, but the data is readable along the way.'
+  engine === 'libsql'
+    ? 'libSQL sends the token without encryption, so only open it for IP addresses you trust.'
+    : ['redis', 'valkey', 'keydb', 'clickhouse'].includes(engine)
+      ? `${databaseEngines[engine].label} also sends the password itself without encryption, so only open it for IP addresses you trust.`
+      : ['mysql', 'mariadb'].includes(engine)
+        ? 'Most programs encrypt the connection by themselves, but they cannot check that they reached the right server.'
+        : 'Connections are not encrypted. The password itself is never sent, but the data is readable along the way.'
 
 export async function publicAccess(db: Database, id: string) {
   const row = (

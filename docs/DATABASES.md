@@ -1,6 +1,6 @@
 # Databases and their backups
 
-Kloud runs PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, Redis, Valkey and KeyDB. Choose
+Kloud runs PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, libSQL, Redis, Valkey and KeyDB. Choose
 **New app / Database**. The server needs a connector with `DATABASES_ENABLED=true`, which
 `compose.connector.yaml` has by default. Versions are fixed in
 `apps/protocol/databases.js`.
@@ -24,7 +24,7 @@ Under **Backups** of a database you can:
 - download a backup and upload it to another database, up to 2 GB through the dashboard
 - restore into this database, another one, or a new one
 
-ClickHouse, PostgreSQL, MySQL, MariaDB and MongoDB can back up chosen parts. Redis, Valkey and
+ClickHouse, PostgreSQL, MySQL, MariaDB, MongoDB and libSQL can back up chosen parts. Redis, Valkey and
 KeyDB are always backed up and restored as a whole. Before a restore replaces something,
 Kloud shows what it replaces and makes a backup that undoes it.
 
@@ -68,6 +68,15 @@ A ClickHouse has a Settings tab for people who manage it:
 - **Your own configuration** as YAML or XML, used like a file in `config.d`.
 
 ClickHouse restarts for new settings, and the screen says so first. When it does not start with them, Kloud puts the old settings back, restarts it again and shows the reason. Settings are stored encrypted, because your own configuration can hold passwords.
+
+## libSQL
+
+libSQL is SQLite as a server. Apps connect with an address and a token, for example with `@libsql/client`, and Kloud shows both under Connect. The token belongs to that database only and does not expire.
+
+- A backup is a compressed SQL file. You can also upload SQL files made with `sqlite3 app.db .dump` or the file of an SQLite database itself. Close the program that uses that file first, so that nothing is left in a `-wal` file beside it.
+- During a restore the database restarts and apps cannot reach it. When the restore fails, everything is as it was before.
+- Tables for text search and vector indexes are restored too. Backing up chosen tables leaves out views.
+- Programs that insist on `https://` or `libsql://` without `tls=0` need a domain with HTTPS in front, which Kloud does not set up for databases.
 
 ## PostgreSQL versions
 

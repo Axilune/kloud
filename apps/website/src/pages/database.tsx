@@ -412,6 +412,7 @@ function Connect({
     onChanged()
   })
   const open = access?.public ?? null
+  const login = credentials?.token ? 'token' : 'username and password'
   const [port, setPort] = useState(''),
     [sources, setSources] = useState('')
   const saved = open && `${open.port}/${open.sources.join()}`
@@ -434,7 +435,7 @@ function Connect({
         title="From your other apps"
         description="For apps on the same server that use the network of this database."
       >
-        {credentials && <Secret value={connectionString(credentials)} />}
+        {credentials && <Secrets credentials={credentials} from="apps" />}
         {credentials?.network && (
           <p className="text-[13px] text-muted-foreground">
             Add the network <code>{credentials.network}</code> under Settings of
@@ -474,16 +475,14 @@ function Connect({
               />
             )}
             {credentials && (
-              <Secret
-                value={connectionString(
-                  { ...credentials, public: open },
-                  'internet',
-                )}
+              <Secrets
+                credentials={{ ...credentials, public: open }}
+                from="internet"
               />
             )}
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-              Anyone with the username and password can connect, so leave it
-              open only for as long as you need it. {open.note}
+              Anyone with the {login} can connect, so leave it open only for as
+              long as you need it. {open.note}
             </p>
             {manage && (
               <Form
@@ -518,16 +517,50 @@ function Connect({
           </>
         ) : (
           <p className="text-[13px] text-muted-foreground">
-            Closed. Turn it on to connect from your own computer with the
-            username and password.
+            Closed. Turn it on to connect from your own computer with the{' '}
+            {login}.
           </p>
         )}
       </Section>
     </>
   )
 }
+/** One address for most types. libSQL takes an address and a token. */
+function Secrets({
+  credentials,
+  from,
+}: {
+  credentials: Credentials
+  from: 'apps' | 'internet'
+}) {
+  const address = connectionString(credentials, from)
+  if (!credentials.token) return <Secret value={address} />
+  return (
+    <>
+      {[
+        ['Address', address],
+        ['Token', credentials.token],
+      ].map(([label, value]) => (
+        <Field key={label}>
+          <span className="text-sm font-medium">{label}</span>
+          <Secret value={value!} what={label!.toLowerCase()} />
+        </Field>
+      ))}
+      <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+        Most apps call them <code>TURSO_DATABASE_URL</code> and{' '}
+        <code>TURSO_AUTH_TOKEN</code>. The token does not expire.
+      </p>
+    </>
+  )
+}
 /** All of it stays hidden, also its length, in case someone shares a screen. */
-function Secret({ value }: { value: string }) {
+function Secret({
+  value,
+  what = 'connection address',
+}: {
+  value: string
+  what?: string
+}) {
   const [shown, setShown] = useState(false),
     [error, setError] = useState('')
   return (
@@ -539,7 +572,7 @@ function Secret({ value }: { value: string }) {
           ) : (
             <>
               <span aria-hidden="true">{'\u2022'.repeat(24)}</span>
-              <span className="sr-only">Hidden connection address</span>
+              <span className="sr-only">Hidden {what}</span>
             </>
           )}
         </code>
@@ -549,7 +582,7 @@ function Secret({ value }: { value: string }) {
         <CopyButton
           variant="secondary"
           text={value}
-          label="Copy connection address"
+          label={`Copy ${what}`}
           onError={setError}
         >
           Copy

@@ -11,6 +11,8 @@ import {
   databaseEngines,
   type DatabaseEngine,
 } from '@kloud/protocol/databases'
+import { libsqlToken } from '@kloud/protocol/libsql'
+import { libsqlCommand } from './database-engines.js'
 import { readConfig } from './config.js'
 import { executeDatabaseJob } from './database-jobs.js'
 
@@ -166,6 +168,65 @@ const fixtures: Record<DatabaseEngine, Fixture> = {
     count: (name) => click(`SELECT count() FROM \`${name}\``),
     env: (password) => ({ CLICKHOUSE_PASSWORD: password }),
     garbage: Buffer.from('PK and then nothing that makes sense'),
+  },
+  libsql: {
+    seed: libsqlCommand([
+      'CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT UNIQUE,pic BLOB,score REAL)',
+      "INSERT INTO users(name,pic,score) VALUES('Zoë 🎉; it''s',x'00ff27',1.5),('line\nbreak; END; -- no\n/*',NULL,9e999),('inf',NULL,-2.0)",
+      'CREATE TABLE "odd name"(a INTEGER REFERENCES users(id))',
+      'INSERT INTO "odd name" VALUES(1)',
+      'CREATE VIEW names AS SELECT name FROM users',
+      "CREATE TRIGGER loud AFTER INSERT ON users BEGIN UPDATE users SET name=upper(name) WHERE id=new.id; SELECT CASE WHEN 1 THEN ';' END; END",
+      'CREATE VIRTUAL TABLE search USING fts5(text)',
+      "INSERT INTO search VALUES('hello world')",
+      'CREATE TABLE points(id INTEGER PRIMARY KEY,at F32_BLOB(3))',
+      "INSERT INTO points VALUES(1,vector('[1,2,3]')),(2,vector('[3,2,1]'))",
+      'CREATE INDEX near ON points(libsql_vector_idx(at))',
+    ]),
+    other: libsqlCommand([
+      'CREATE TABLE leftover(a INT)',
+      'CREATE TABLE users(b INT)',
+      'CREATE VIEW names AS SELECT 1 AS other',
+    ]),
+    check: [
+      'bash',
+      '-o',
+      'pipefail',
+      '-c',
+      `"$@" | sed -E 's/"(baton|base_url|last_insert_rowid|replication_index)":("[^"]*"|null)//g;s/"(affected_row_count|rows_read|rows_written|query_duration_ms)":[0-9.]+//g'`,
+      '-',
+      ...libsqlCommand([
+        'SELECT id,name,hex(pic),score,typeof(score) FROM users ORDER BY id',
+        'SELECT * FROM "odd name"',
+        'SELECT count(*) FROM names',
+        'SELECT seq FROM sqlite_sequence',
+        "SELECT * FROM search WHERE search MATCH 'hello'",
+        "SELECT id FROM vector_top_k('near',vector('[3,2,1]'),1)",
+        'SELECT type,name FROM sqlite_schema ORDER BY 1,2',
+      ]),
+    ],
+    table: 'users',
+    rest: 'odd name',
+    spoil: libsqlCommand([
+      'PRAGMA foreign_keys=OFF',
+      'DELETE FROM users',
+      'INSERT INTO "odd name" VALUES(8)',
+    ]),
+    count: (name) => [
+      'bash',
+      '-o',
+      'pipefail',
+      '-c',
+      `"$@" | grep -oE '"rows":\\[\\[\\{"type":"integer","value":"[0-9]+' | grep -oE '[0-9]+$'`,
+      '-',
+      ...libsqlCommand([`SELECT count(*) FROM "${name}"`]),
+    ],
+    env: (password) => ({
+      LIBSQL_TOKEN: password === 'wrong' ? password : libsqlToken(password),
+    }),
+    garbage: Buffer.from(
+      'BEGIN TRANSACTION;\nCREATE TABLE x(a);\nINSERT INTO nowhere VALUES(1);\nCOMMIT;\n',
+    ),
   },
   redis: keyValue('redis'),
   valkey: keyValue('valkey'),

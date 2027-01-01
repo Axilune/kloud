@@ -1057,7 +1057,10 @@ function RestoreDialog({
               onChange={(event) => setFile(event.target.files?.[0])}
             />
             <FieldDescription>
-              A download from another {engine.label} in Kloud, up to 2 GB.
+              A download from another {engine.label} in Kloud
+              {resource.engine === 'libsql' &&
+                ', or the file of an SQLite database'}
+              , up to 2 GB.
             </FieldDescription>
           </Field>
         )}
@@ -1066,8 +1069,8 @@ function RestoreDialog({
             <div>
               <h3 className="font-semibold">In the backup</h3>
               <p className="break-words text-muted-foreground">
-                {databaseEngines[review.source.engine].label}{' '}
-                {review.source.version}
+                {databaseEngines[review.source.engine].label}
+                {review.source.version && ` ${review.source.version}`}
                 {incoming &&
                   engine.items &&
                   `, ${incoming.length} ${incoming.length === 1 ? one(engine.items) : engine.items}: ${few(incoming, 12)}`}

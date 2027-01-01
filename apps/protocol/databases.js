@@ -50,6 +50,16 @@ export const databaseEngines = {
     accept: '.zip',
     memory_mb: 2048,
   },
+  libsql: {
+    label: 'libSQL',
+    version: '0.24.33',
+    image: 'ghcr.io/tursodatabase/libsql-server:v0.24.33',
+    port: 8080,
+    items: 'tables',
+    extension: 'sql.gz',
+    accept: '.sql,.gz,.db,.sqlite,.sqlite3',
+    memory_mb: 256,
+  },
   redis: {
     label: 'Redis',
     version: '8.12.2',

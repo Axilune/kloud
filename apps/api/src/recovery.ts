@@ -1,3 +1,4 @@
+import { libsqlToken } from '@kloud/protocol/libsql'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
@@ -148,7 +149,9 @@ async function activeHost(
   if (
     engine &&
     engine !== 'postgres' &&
-    !host.capabilities.includes('databases-v1')
+    !host.capabilities.includes(
+      engine === 'libsql' ? 'libsql-v1' : 'databases-v1',
+    )
   )
     throw new HTTPException(409, {
       message: `Update the connector on this server to run ${databaseEngines[engine].label}`,
@@ -479,6 +482,9 @@ recovery.get(`${base}/:id/credentials`, async (c) => {
       )
       return {
         ...credentials,
+        ...(row.engine === 'libsql'
+          ? { token: libsqlToken(credentials.password) }
+          : {}),
         engine: row.engine as DatabaseEngine,
         hostname: databaseContainer(row.engine, id),
         port: databaseEngines[row.engine as DatabaseEngine].port,

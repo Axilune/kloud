@@ -13,6 +13,15 @@ import {
   type BackupOrigin,
   type DatabaseEngine,
 } from '@kloud/protocol/databases'
+import { libsqlPublicKey, libsqlToken } from '@kloud/protocol/libsql'
+import {
+  belongings,
+  outline,
+  quoteName,
+  readStatements,
+  restoreStatements,
+  tablesOf,
+} from './libsql.js'
 
 export interface Credentials {
   username: string
@@ -888,6 +897,220 @@ const clickhouse: Driver = {
   },
 }
 
+// --- libSQL
+
+const libsqlMark = '/var/lib/sqld/data/.kloud-restore'
+const libsqlScript = `#!/bin/bash
+# Made by Kloud. During a restore nothing else can reach the server, and only
+# until it starts the next time.
+if rm ${libsqlMark} 2>/dev/null; then
+  exec timeout 24h /bin/sqld --db-path /var/lib/sqld/data --http-listen-addr 127.0.0.1:8081
+fi
+exec /bin/sqld --db-path /var/lib/sqld/data --http-listen-addr 0.0.0.0:8080
+`
+// The image has no program that talks HTTP. Each line on its input is the list
+// of requests for one call, and all of them belong to one connection.
+const libsqlCalls = String.raw`use strict; use IO::Socket::INET; $|=1; my $baton='null';
+while(my $list=<STDIN>){ chomp $list; my $body='{"baton":'.$baton.',"requests":'.$list.'}';
+my $s=IO::Socket::INET->new(PeerAddr=>'127.0.0.1',PeerPort=>$ARGV[0]) or die "libSQL does not answer\n";
+binmode $s; print $s "POST /v2/pipeline HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $ENV{LIBSQL_TOKEN}\r\nContent-Type: application/json\r\nContent-Length: ".length($body)."\r\n\r\n".$body;
+local $/; my $answer=<$s>; my ($top,$text)=split /\r\n\r\n/,$answer,2;
+die "libSQL answered: ".substr($text||$top,0,500)."\n" unless $top=~m{^HTTP/1.. 200};
+die "$1\n" if $text=~/"type":"error","error":\{"message":"((?:[^"\\]|\\.)*)"/;
+$baton=$text=~/"baton":("[^"]*")/?$1:'null'; print $text if $ARGV[1]; }`
+const libsqlDump = String.raw`use strict; use IO::Socket::INET; binmode STDOUT;
+my $s=IO::Socket::INET->new(PeerAddr=>'127.0.0.1',PeerPort=>8080) or die "libSQL does not answer\n"; binmode $s;
+print $s "GET /dump HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer $ENV{LIBSQL_TOKEN}\r\n\r\n";
+my $first=<$s>; die "libSQL answered: $first" unless $first=~m{^HTTP/1.. 200}; while(<$s>){ last if /^\r\n$/ } my $part; while(read $s,$part,65536){ print $part }`
+const libsqlEnv = (context: Context) => ({
+  LIBSQL_TOKEN: libsqlToken(context.credentials.password),
+})
+/** Runs each statement and prints the answers, for a `LIBSQL_TOKEN`. */
+export const libsqlCommand = (statements: string[], port = 8080) => [
+  'bash',
+  '-c',
+  'printf "%s\\n" "$2" | perl -e "$0" "$1" 1',
+  libsqlCalls,
+  String(port),
+  JSON.stringify([
+    ...statements.map((sql) => ({ type: 'execute', stmt: { sql } })),
+    { type: 'close' },
+  ]),
+]
+async function libsqlQuery(context: Context, sql: string, port = 8080) {
+  const answer = JSON.parse(
+    await context.exec(libsqlCommand([sql], port), {
+      env: libsqlEnv(context),
+    }),
+  )
+  return answer.results[0].response.result.rows.map(
+    (row: { value?: string | number }[]) => row.map((cell) => cell.value),
+  ) as (string | number | undefined)[][]
+}
+async function libsqlSchema(context: Context, port = 8080) {
+  const rows = await libsqlQuery(
+    context,
+    `SELECT CASE WHEN sql LIKE 'CREATE VIRTUAL%' THEN 'virtual' ELSE type END,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite\\_%' ESCAPE '\\'`,
+    port,
+  )
+  return rows.map(([kind, name, sql]) => ({
+    kind: String(kind),
+    name: String(name),
+    sql: String(sql ?? ''),
+  }))
+}
+const libsql: Driver = {
+  env: (credentials) => [
+    'SQLD_NODE=standalone',
+    'SQLD_DB_PATH=/var/lib/sqld/data',
+    `SQLD_AUTH_JWT_KEY=${libsqlPublicKey(credentials.password)}`,
+  ],
+  command: ['bash', '/etc/kloud-libsql.sh'],
+  settings: { path: '/etc/kloud-libsql.sh', text: () => libsqlScript },
+  data: '/var/lib/sqld',
+  health: `bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080'`,
+  ready: (context) =>
+    libsqlQuery(context, 'SELECT 1').then(
+      () => true,
+      () => false,
+    ),
+  atomic: true,
+  async items(context) {
+    const found = await libsqlSchema(context)
+    const { skip, owner } = belongings(found)
+    const sizes = new Map<string, number>()
+    for (const [name, bytes] of await libsqlQuery(
+      context,
+      'SELECT s.tbl_name,sum(d.pgsize) FROM dbstat d JOIN sqlite_schema s ON s.name=d.name WHERE d.aggregate=1 GROUP BY 1',
+    )) {
+      if (skip(String(name))) continue
+      const table = owner(String(name)) ?? String(name)
+      sizes.set(table, (sizes.get(table) ?? 0) + Number(bytes))
+    }
+    return tablesOf(found)
+      .sort((a, b) => a.localeCompare(b))
+      .map((name) => ({ name, bytes: sizes.get(name) ?? 0 }))
+  },
+  size: async (context) =>
+    Number(
+      (
+        await libsqlQuery(
+          context,
+          'SELECT page_count*page_size FROM pragma_page_count,pragma_page_size',
+        )
+      )[0]![0],
+    ),
+  async dump(context, path, items) {
+    const whole = `${path}.sql`
+    await context.exec(['perl', '-e', libsqlDump], {
+      env: libsqlEnv(context),
+      output: whole,
+    })
+    // Also finds out whether it is complete.
+    const found = await outline(whole)
+    const { owner } = belongings(found)
+    const text = items
+      ? (async function* () {
+          yield 'PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\n'
+          for await (const { kind, table, sql } of readStatements(whole)) {
+            const sequence =
+              table === 'sqlite_sequence' &&
+              /VALUES\s*\(\s*'((?:[^']|'')*)'/i.exec(sql)?.[1]
+            const of = sequence
+              ? sequence.replaceAll("''", "'")
+              : (owner(table) ?? table)
+            if (kind !== 'view' && items.includes(of)) yield `${sql};\n`
+          }
+          yield 'COMMIT;\n'
+        })()
+      : createReadStream(whole)
+    await pipeline(
+      text,
+      createGzip(),
+      createWriteStream(path, { flags: 'wx', mode: 0o600 }),
+    )
+  },
+  async inspect(_context, path) {
+    const top = (await start(path, 400)).toString('latin1')
+    if (/-- (?:MySQL|MariaDB|PostgreSQL)\b|^PGDMP/.test(top))
+      throw new Error('This backup comes from another type of database')
+    const found = await outline(path).catch((error: Error) => {
+      throw /^(?:This|A single)/.test(error.message)
+        ? error
+        : unreadable('libSQL or SQLite backup')
+    })
+    if (!found.length && (await start(path, 1)).length === 0)
+      throw unreadable('libSQL or SQLite backup')
+    return { engine: 'libsql', version: null, items: tablesOf(found) }
+  },
+  async restore(context, path, { all, contents }) {
+    const load = `${path}.calls`
+    const sequence = (sql: string) => ({ type: 'sequence', sql })
+    const line = (requests: unknown[]) => JSON.stringify(requests) + '\n'
+    await context.exec(['gosu', 'sqld', 'touch', libsqlMark])
+    await context.act('stop')
+    await context.act('start')
+    try {
+      const deadline = Date.now() + 120000
+      let now: Awaited<ReturnType<typeof libsqlSchema>> | undefined
+      while (!now)
+        now = await libsqlSchema(context, 8081).catch(async (error) => {
+          if (Date.now() > deadline) throw error
+          await delay(1000, undefined, { signal: context.signal })
+          return undefined
+        })
+      const views = now.filter((item) => item.kind === 'view')
+      const coming = await outline(path)
+      const drop = [
+        ...views
+          .filter(
+            ({ name }) =>
+              all ||
+              coming.some((item) => item.kind === 'view' && item.name === name),
+          )
+          .map(({ name }) => `DROP VIEW IF EXISTS ${quoteName(name)}`),
+        ...tablesOf(now)
+          .filter((name) => all || contents.items?.includes(name))
+          .map((name) => `DROP TABLE IF EXISTS ${quoteName(name)}`),
+      ]
+      await pipeline(
+        (async function* () {
+          yield line([
+            sequence('PRAGMA foreign_keys=OFF'),
+            sequence('BEGIN IMMEDIATE'),
+            ...drop.map(sequence),
+          ])
+          let part: string[] = []
+          let length = 0
+          for await (const sql of restoreStatements(path)) {
+            part.push(sql)
+            length += sql.length
+            if (length < 1024 * 1024) continue
+            yield line([sequence(part.join(';\n') + ';')])
+            part = []
+            length = 0
+          }
+          if (part.length) yield line([sequence(part.join(';\n') + ';')])
+          yield line([sequence('COMMIT'), { type: 'close' }])
+        })(),
+        createWriteStream(load, { flags: 'wx', mode: 0o600 }),
+      )
+      await context.exec(['perl', '-e', libsqlCalls, '8081'], {
+        env: libsqlEnv(context),
+        input: load,
+      })
+    } finally {
+      await context.act('stop')
+      await context.act('start')
+    }
+    const deadline = Date.now() + 120000
+    while (!(await libsql.ready!(context))) {
+      if (Date.now() > deadline) throw new Error('libSQL did not start again')
+      await delay(500, undefined, { signal: context.signal })
+    }
+  },
+}
+
 // --- Redis, Valkey and KeyDB
 
 export async function keyValueHead(path: string): Promise<Contents> {
@@ -1007,6 +1230,7 @@ export const drivers: Record<DatabaseEngine, Driver> = {
   }),
   mongodb,
   clickhouse,
+  libsql,
   redis: keyValue('redis'),
   valkey: keyValue('valkey'),
   keydb: keyValue('keydb'),

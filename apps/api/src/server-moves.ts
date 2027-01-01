@@ -245,6 +245,16 @@ async function plan(db: PoolClient, actor: User, item: Item, to: string) {
       problems.push('Wait until the current work on this database is done')
     if (!next.capabilities.includes('databases-v1'))
       problems.push(`${next.name} is not set up for databases`)
+    else if (
+      !next.capabilities.includes('libsql-v1') &&
+      (
+        await db.query(
+          "SELECT 1 FROM database_resources WHERE id=$1 AND engine='libsql'",
+          [item.id],
+        )
+      ).rowCount
+    )
+      problems.push(`Update the connector on ${next.name} first`)
     // An older connector only knows the version that was there before these.
     else if (!next.capabilities.includes('database-versions-v1')) {
       const { version } = (

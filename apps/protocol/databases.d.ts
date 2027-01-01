@@ -4,6 +4,7 @@ export type DatabaseEngine =
   | 'mariadb'
   | 'mongodb'
   | 'clickhouse'
+  | 'libsql'
   | 'redis'
   | 'valkey'
   | 'keydb'

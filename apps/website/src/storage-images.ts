@@ -17,6 +17,7 @@ const engines: Record<string, StorageEngine> = {
   'percona/percona-server': { name: 'MySQL', kind: 'database' },
   'cockroachdb/cockroach': { name: 'CockroachDB', kind: 'database' },
   'clickhouse/clickhouse-server': { name: 'ClickHouse', kind: 'database' },
+  'tursodatabase/libsql-server': { name: 'libSQL', kind: 'database' },
   redis: { name: 'Redis', kind: 'cache' },
   'redis/redis-stack': { name: 'Redis', kind: 'cache' },
   'redis/redis-stack-server': { name: 'Redis', kind: 'cache' },
