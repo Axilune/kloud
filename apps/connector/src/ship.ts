@@ -619,6 +619,10 @@ async function create(
     await remove(tools, { containers: made, volumes }).catch(() => {})
     throw error
   }
+  // The name from the way here is not needed next to the usual one. Docker
+  // refuses when it is the only one, which then stays.
+  for (const image of new Set(shipment.containers.map((item) => item.image)))
+    await run(['rmi', tagOf(image)]).catch(() => {})
   return { containers: made }
 }
 

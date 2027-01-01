@@ -94,7 +94,7 @@ export function MetricsPage() {
     (a, b) => amount(b, sort) - amount(a, sort),
   )
   const most = apps.length ? amount(apps[0]!, sort) : 0
-  const all = here.length && {
+  const all = !!here.length && {
     cpu: sum((now) => (now.cpu ?? 0) * now.cores) / sum((now) => now.cores),
     cores: sum((now) => now.cores),
     memory: sum((now) => now.memory ?? 0),
