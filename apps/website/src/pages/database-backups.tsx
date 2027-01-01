@@ -437,7 +437,7 @@ export function DatabaseBackups({
   )
 }
 
-function Modal({
+export function Modal({
   title,
   description,
   onClose,
@@ -1134,7 +1134,7 @@ function RestoreDialog({
   )
 }
 
-const storageFields = [
+export const storageFields = [
   ['endpoint', 'Address', 'https://s3.example.com'],
   ['region', 'Region', 'us-east-1'],
   ['bucket', 'Bucket', 'backups'],

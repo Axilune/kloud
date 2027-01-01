@@ -25,7 +25,8 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test:
+        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -83,6 +84,8 @@ services:
     environment:
       <<: *api-environment
       PORT: '3000'
+    volumes:
+      - kloud-backups:/var/lib/kloud-backups
     ports:
       - '3000:3000'
     depends_on:
@@ -105,4 +108,5 @@ services:
         condition: service_healthy
 
 volumes:
+  kloud-backups:
   postgres-data:

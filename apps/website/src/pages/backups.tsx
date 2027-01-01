@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { api } from '../api'
+import { api, currentOrganization } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
 import { Button } from '../components/ui/controls'
 import {
@@ -11,20 +11,27 @@ import {
 } from './database-backups'
 import { activeTab, Nothing, Page, Row, RowList } from '../page'
 import { useAction } from '../use-action'
-import { appHref, useWorkspace, type AppRow } from '../workspace'
+import { appHref, ownSpace, useWorkspace, type AppRow } from '../workspace'
 import { NewButton } from './home'
+import { KloudBackup } from './kloud-backup'
 
-const tabs = [
+const allTabs = [
   { id: 'databases', label: 'Databases' },
   { id: 'places', label: 'Where backups go' },
+  { id: 'kloud', label: 'Kloud itself' },
 ]
 export function BackupsPage({ tab: wanted }: { tab?: string }) {
-  const { apps, list, projects } = useWorkspace()
+  const { apps, list, projects, user, space } = useWorkspace()
+  // The whole installation, so only for its administrators.
+  const operator =
+    user.admin && space === ownSpace && currentOrganization() === 'default'
+  const tabs = allTabs.filter((item) => item.id !== 'kloud' || operator)
   const tab = activeTab(tabs, wanted)
   const databases = apps.filter((app) => app.type === 'database')
   return (
     <Page title="Backups" tabs={tabs} tab={tab}>
-      {list && !databases.length && (
+      {tab === 'kloud' && <KloudBackup />}
+      {tab !== 'kloud' && list && !databases.length && (
         <Nothing title="No databases to back up yet">
           <NewButton />
         </Nothing>

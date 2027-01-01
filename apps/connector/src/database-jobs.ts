@@ -17,6 +17,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ConnectorConfig } from './config.js'
 import { commandEnvironment, dockerHost, engine } from './deployment-process.js'
+import { keepKloudBackup, type KloudBackupJob } from './kloud-backup.js'
 import { publicDatabases } from './database-public.js'
 import { guard, guestHost, guestNetwork, guestOf } from './guest.js'
 import {
@@ -75,7 +76,14 @@ export interface JobFiles {
 }
 const partBytes = 8 * 1024 * 1024
 // Nothing is changed by these, so there is nothing to check when one is lost.
-const harmless = ['logs', 'tables', 'inspect', 'export', 'test-destination']
+const harmless = [
+  'logs',
+  'tables',
+  'inspect',
+  'export',
+  'test-destination',
+  'keep-kloud-backup',
+]
 const uuidPattern =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
 function identifiers(job: Job) {
@@ -797,6 +805,8 @@ export async function executeDatabaseJob(
   signal: AbortSignal,
   files: JobFiles,
 ) {
+  if (job.kind === 'keep-kloud-backup')
+    return keepKloudBackup(job as unknown as KloudBackupJob, files)
   const { container, driver, info } = identifiers(job)
   const stage = resolve(
     process.env.BACKUP_STAGING_ROOT ??

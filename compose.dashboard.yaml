@@ -28,7 +28,7 @@ x-kloud-api: &kloud-api
 
 services:
   # Creates the database password and encryption keys on the first start only.
-  # Back up the "secrets" volume: without it, saved credentials are unreadable.
+  # The backups under Backups > Kloud itself contain them, encrypted.
   secrets:
     <<: *kloud-api
     user: '0:0'
@@ -102,6 +102,9 @@ services:
       - node
       - --env-file=/run/kloud/api.env
       - apps/api/dist/index.js
+    volumes:
+      - secrets:/run/kloud:ro
+      - kloud-backups:/var/lib/kloud-backups
     healthcheck:
       test:
         - CMD
@@ -131,6 +134,30 @@ services:
       api:
         condition: service_healthy
 
+  # Brings Kloud back from a backup file next to this one:
+  #   docker compose -f compose.dashboard.yaml run --rm restore <file>
+  restore:
+    <<: *kloud-api
+    profiles: [restore]
+    user: '0:0'
+    healthcheck:
+      disable: true
+    environment:
+      <<: *api-environment
+      KLOUD_RESTORE_FROM: /from
+      KLOUD_RECOVERY_CODE: ${KLOUD_RECOVERY_CODE:-}
+    volumes:
+      - secrets:/run/kloud
+      - ${KLOUD_RESTORE_DIRECTORY:-.}:/from:ro
+    entrypoint:
+      - node
+      - --env-file=/run/kloud/api.env
+      - apps/api/dist/restore.js
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres-data:
+  kloud-backups:
   secrets:

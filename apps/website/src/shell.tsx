@@ -94,7 +94,12 @@ export function navigation(
           own && canBrowseConnectors(user),
           /^\/connectors\//,
         ),
-        ...item('Backups', '/backups', Database, projects.length),
+        ...item(
+          'Backups',
+          '/backups',
+          Database,
+          projects.length || (own && user.admin),
+        ),
       ],
     },
     {

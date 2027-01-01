@@ -28,6 +28,7 @@ import { deploymentHooks, deployments } from './deployments.js'
 import { platform, platformWorker } from './platform.js'
 import { pm2 } from './pm2.js'
 import { databaseFiles, partBytes } from './database-files.js'
+import { kloudBackup } from './kloud-backup.js'
 import { sites } from './sites.js'
 import { connectorWorkspace } from './connector-workspace.js'
 
@@ -134,6 +135,7 @@ app.route('/', cloudflareWorker)
 app.route('/', recoveryWorker)
 app.route('/', databasePublic)
 app.route('/', databaseFiles)
+app.route('/', kloudBackup)
 app.route('/', attention)
 app.route('/', deployments)
 app.route('/', sites)

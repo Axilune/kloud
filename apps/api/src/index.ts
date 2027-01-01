@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server'
 import { app } from './app.js'
 import { attachConnectors } from './connectors.js'
 import { pool } from './db.js'
+import { checkSchedule, recoverBackups } from './kloud-backup.js'
 
 await initializeGlobalAccounts()
 
@@ -23,10 +24,20 @@ const cleanup = setInterval(() => {
   )
 }, 60000)
 cleanup.unref()
+void recoverBackups().catch((error) =>
+  console.error('Backup cleanup failed:', error.message),
+)
+const backups = setInterval(() => {
+  void checkSchedule().catch((error) =>
+    console.error('Backup schedule failed:', error.message),
+  )
+}, 60000)
+backups.unref()
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
     clearInterval(cleanup)
+    clearInterval(backups)
     closeConnectors()
     server.close(() => {
       void pool.end()

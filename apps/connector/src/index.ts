@@ -218,7 +218,11 @@ try {
                 ? [
                     'postgres',
                     ...(newCapabilities
-                      ? ['database-public-v1', 'databases-v1']
+                      ? [
+                          'database-public-v1',
+                          'databases-v1',
+                          'kloud-backup-v1',
+                        ]
                       : []),
                   ]
                 : []),

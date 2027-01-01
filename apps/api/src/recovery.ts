@@ -26,6 +26,7 @@ import {
 import { addPart, finish, readPart, removeOldFiles } from './database-files.js'
 import { publicAccess, syncPublicDatabases } from './database-public.js'
 import { storageEndpointAllowed } from '@kloud/protocol/mesh'
+import { copyFor, copyPart, finishCopy } from './kloud-backup.js'
 import { nextBackupRun } from './recovery-schedule.js'
 import {
   databaseContainer,
@@ -975,6 +976,8 @@ recoveryWorker.use('/connectors/recovery/*', async (c, next) => {
   await next()
 })
 recoveryWorker.post('/connectors/recovery/claim', async (c) => {
+  const copy = await copyFor(c.get('connector'))
+  if (copy) return c.json({ job: copy })
   const job = await transaction(async (db) => {
     if (
       !(
@@ -1215,11 +1218,14 @@ async function jobFile(
 const partNumber = z.coerce.number().int().min(0)
 recoveryWorker.get('/connectors/recovery/:id/parts/:part', async (c) => {
   const { id, part } = c.req.param()
-  const content = await readPart(
-    pool,
-    await jobFile(pool, id, c.get('connector'), false),
-    partNumber.parse(part),
-  )
+  const connector = c.get('connector')
+  const content =
+    (await copyPart(uuid.parse(id), connector, partNumber.parse(part))) ??
+    (await readPart(
+      pool,
+      await jobFile(pool, id, connector, false),
+      partNumber.parse(part),
+    ))
   if (!content) throw new HTTPException(404)
   c.header('Content-Type', 'application/octet-stream')
   return c.body(new Uint8Array(content))
@@ -1276,6 +1282,8 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
     })
     .strict()
     .parse(await c.req.json())
+  if (await finishCopy(uuid.parse(c.req.param('id')), c.get('connector'), body))
+    return c.json({ saved: true })
   await transaction(async (db) => {
     const row = (
       await db.query(

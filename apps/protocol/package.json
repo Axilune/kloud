@@ -63,6 +63,10 @@
     "./databases": {
       "types": "./databases.d.ts",
       "default": "./databases.js"
+    },
+    "./s3": {
+      "types": "./s3.d.ts",
+      "default": "./s3.js"
     }
   },
   "dependencies": {

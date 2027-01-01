@@ -20,7 +20,12 @@ RUN pnpm --filter @kloud/api... install --prod --frozen-lockfile
 
 FROM node:26-bookworm-slim AS runtime
 # Git and SSH read repositories that were added by address or key.
-RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates && rm -rf /var/lib/apt/lists/*
+# The PostgreSQL tools back up Kloud itself. They have to be at least as new as
+# the database, so they come from PostgreSQL and not from Debian.
+RUN apt-get update && apt-get install -y --no-install-recommends git openssh-client ca-certificates postgresql-common \
+  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+  && apt-get install -y --no-install-recommends postgresql-client-17 && rm -rf /var/lib/apt/lists/*
+RUN install -d -o node -g node -m 700 /var/lib/kloud-backups
 ENV NODE_ENV=production
 ENV PORT=3000
 WORKDIR /app

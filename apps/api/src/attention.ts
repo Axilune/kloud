@@ -5,6 +5,7 @@ import { requireUser, type Env, type User } from './auth.js'
 import { cloudflareError } from './cloudflare-provider.js'
 import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
+import { backupProblem, isOperator } from './kloud-backup.js'
 import { failureReason } from './deploy-steps.js'
 import { demandServer, hasServer } from './permissions.js'
 
@@ -18,6 +19,8 @@ export interface Fix {
   open?: {
     app?: { project: string; slug: string; type: 'service' | 'database' }
     server?: string
+    /** The backups of Kloud itself. */
+    kloud?: true
     view?: 'log' | 'domains' | 'source' | 'backups' | 'update' | 'connect'
   }
 }
@@ -292,6 +295,24 @@ async function listAttention(user: User): Promise<Attention[]> {
         hook.webhook_error,
         [open('Connect the repository again', 'source')],
       )
+  }
+  if (isOperator(user)) {
+    const problem = await backupProblem()
+    if (problem)
+      list.push({
+        id: 'kloud:backup',
+        level: problem.level,
+        title: problem.title,
+        detail: problem.detail,
+        app: null,
+        since: problem.since?.toISOString() ?? null,
+        fixes: [
+          {
+            label: problem.since ? 'Look at the backups' : 'Set up backups',
+            open: { kloud: true },
+          },
+        ],
+      })
   }
   for (const server of servers) {
     const fix = (label: string, view: 'connect' | 'update') => [

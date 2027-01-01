@@ -59,6 +59,7 @@ export interface AttentionItem {
     open?: {
       app?: { project: string; slug: string; type: 'service' | 'database' }
       server?: string
+      kloud?: true
       view?: 'log' | 'domains' | 'source' | 'backups' | 'update' | 'connect'
     }
   }[]
