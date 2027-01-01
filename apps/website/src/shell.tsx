@@ -6,6 +6,7 @@ import {
   Database,
   Ellipsis,
   Globe,
+  HardDrive,
   House,
   LayoutGrid,
   Menu,
@@ -103,6 +104,12 @@ export function navigation(
           Server,
           own && canBrowseConnectors(user),
           /^\/connectors\//,
+        ),
+        ...item(
+          'Storage',
+          '/storage',
+          HardDrive,
+          projects.length || (own && hasServer(user, 'inventory.manage')),
         ),
         ...item(
           'Metrics',

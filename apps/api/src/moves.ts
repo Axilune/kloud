@@ -33,6 +33,7 @@ import {
   spaceOf,
 } from './space-limits.js'
 import { createProject } from './spaces.js'
+import { moveVolumes } from './storage.js'
 
 type Database = Pick<PoolClient, 'query'>
 export async function migrateMoves(db: Database) {
@@ -327,6 +328,11 @@ async function relocate(
       'UPDATE database_resources SET project=$2,slug=$3,runtime_project=$4 WHERE id=$1',
       [item.id, project, slug, found.started.project],
     )
+    await moveVolumes(
+      db,
+      { project: item.project, app: item.id },
+      { project, app: item.id },
+    )
     // Scheduled backups run with the rights of a person, who must be here.
     await db.query(
       "UPDATE backup_policies SET config=jsonb_set(config,'{owner}',to_jsonb($2::text)) WHERE resource=$1",
@@ -400,6 +406,11 @@ async function relocate(
       ],
     )
     const moved = [item.project, item.service, project, slug]
+    await moveVolumes(
+      db,
+      { project: item.project, app: item.service },
+      { project, app: slug },
+    )
     await db.query(
       'UPDATE deployments SET project=$3,application=$4,configured_by=$5 WHERE project=$1 AND application=$2',
       [...moved, actor.id],

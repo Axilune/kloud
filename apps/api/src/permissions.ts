@@ -13,6 +13,7 @@ export const serverCapabilities = [
   'connectors.manage',
   'connectors.operate',
   'inventory.manage',
+  'volumes.delete',
   'git.create',
   'git.manage',
 ] as const

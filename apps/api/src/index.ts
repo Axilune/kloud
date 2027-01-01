@@ -4,6 +4,7 @@ import { serve } from '@hono/node-server'
 import { app } from './app.js'
 import { attachConnectors } from './connectors.js'
 import { pool } from './db.js'
+import { rememberVolumes } from './storage.js'
 import { updateTick } from './kloud-updates.js'
 import { checkSchedule, recoverBackups } from './kloud-backup.js'
 
@@ -29,6 +30,9 @@ void recoverBackups().catch((error) =>
   console.error('Backup cleanup failed:', error.message),
 )
 const backups = setInterval(() => {
+  void rememberVolumes().catch((error) =>
+    console.error('Volumes could not be remembered:', error.message),
+  )
   void checkSchedule().catch((error) =>
     console.error('Backup schedule failed:', error.message),
   )

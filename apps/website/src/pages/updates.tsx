@@ -11,7 +11,7 @@ import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Switch } from '../components/ui/switch'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { versionName } from '../kloud-version'
-import { Facts, Row, RowList, Section } from '../page'
+import { Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, useWorkspace } from '../workspace'
 

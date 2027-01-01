@@ -32,6 +32,7 @@ const collectSnapshot = createCollector(
   config.host,
   undefined,
   volumes,
+  config.deploymentsDir,
 )
 const measureServer = serverMetrics(
   existsSync(config.deploymentsDir) ? config.deploymentsDir : '/',
@@ -181,16 +182,21 @@ try {
                     server: await measureServer(),
                     ...(measured
                       ? {
-                          volumes: [...sizes]
-                            .slice(0, 5000)
-                            .map(([name, size]) => ({ name, size })),
+                          volumes: [...sizes.values()].slice(0, 5000),
                         }
                       : {}),
                   }
                 : {
                     containers: snapshot.containers.map(
-                      ({ ports, rx, tx, disk, volumes: _, ...container }) =>
-                        container,
+                      ({
+                        ports,
+                        rx,
+                        tx,
+                        disk,
+                        volumes: _,
+                        folders,
+                        ...container
+                      }) => container,
                     ),
                   }),
               public_addresses: addresses.snapshot(),
@@ -230,7 +236,10 @@ try {
             capabilities: [
               'connector-update-v1',
               ...(runtimeEnabled
-                ? ['runtime', ...(newCapabilities ? ['ended-v1'] : [])]
+                ? [
+                    'runtime',
+                    ...(newCapabilities ? ['ended-v1', 'volumes-v1'] : []),
+                  ]
                 : []),
               ...(config.dockerEnabled && config.deploymentsEnabled
                 ? [

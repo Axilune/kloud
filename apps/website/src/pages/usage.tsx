@@ -1,4 +1,3 @@
-import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
@@ -9,11 +8,11 @@ import { DialogFooter } from '../components/ui/dialog'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
-import { Nothing, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
-import { ago, appHref, type AppRow, type Volume } from '../workspace'
+import type { AppRow, Volume } from '../workspace'
 import { cn } from '@/lib/utils'
 import { Modal } from './database-backups'
+import { StorageList } from './storage'
 
 /** Memory now and in the last hour, and the limit that makes it red. */
 export function MemoryUse({
@@ -156,7 +155,7 @@ function MemoryLimit({
 }
 
 // Docker gives storage without a name 64 characters that mean nothing.
-const volumeName = (name: string) =>
+export const volumeName = (name: string) =>
   /^[a-f0-9]{64}$/.test(name) ? `Without a name (${name.slice(0, 8)})` : name
 function VolumeSize({ volume }: { volume: Volume }) {
   return (
@@ -195,20 +194,8 @@ export function VolumeUse({ app }: { app: AppRow }) {
 }
 
 interface ServerVolumes {
-  measured: string | null
   total: number | null
   limit: number
-  volumes: (Volume & {
-    used_by: {
-      name: string
-      app: {
-        type: 'service' | 'database'
-        project: string
-        slug?: string
-        id?: string
-      } | null
-    }[]
-  })[]
 }
 export function ServerStorage({
   server,
@@ -218,15 +205,13 @@ export function ServerStorage({
   editable: boolean
 }) {
   const [turn, setTurn] = useState(0),
-    [percent, setPercent] = useState<string>(),
-    [all, setAll] = useState(false)
+    [percent, setPercent] = useState<string>()
   const path = `/connectors/${server}/volumes`
   const { data, error } = useLive<ServerVolumes>(path, turn)
   const action = useAction(() => {
     setPercent(undefined)
     setTurn((n) => n + 1)
   })
-  const shown = all ? data?.volumes : data?.volumes.slice(0, 20)
   return (
     <>
       <ErrorMessage message={error || action.error} />
@@ -267,71 +252,7 @@ export function ServerStorage({
               )}
             </Form>
           </Card>
-          <Section
-            title="Volumes"
-            description={
-              data.measured
-                ? `Measured ${ago(data.measured)}. This happens about once an hour.`
-                : undefined
-            }
-          >
-            {!data.measured ? (
-              <Nothing title="Not measured yet">
-                <p className="max-w-[56ch] text-[13px] text-muted-foreground">
-                  This takes a few minutes after the server connects. If it
-                  stays like this, update its connector.
-                </p>
-              </Nothing>
-            ) : data.volumes.length ? (
-              <>
-                <RowList>
-                  {shown!.map((volume) => (
-                    <Row
-                      key={volume.name}
-                      title={
-                        <code className="text-[13px] break-all">
-                          {volumeName(volume.name)}
-                        </code>
-                      }
-                      detail={
-                        volume.used_by.length
-                          ? volume.used_by.map((item, index) => (
-                              <span key={item.name}>
-                                {index ? ', ' : ''}
-                                {item.app ? (
-                                  <Link
-                                    to={appHref({
-                                      ...item.app,
-                                      slug: item.app.slug ?? '',
-                                    })}
-                                    className="text-primary hover:underline"
-                                  >
-                                    {item.name}
-                                  </Link>
-                                ) : (
-                                  item.name
-                                )}
-                              </span>
-                            ))
-                          : 'No container uses it'
-                      }
-                    >
-                      <VolumeSize volume={volume} />
-                    </Row>
-                  ))}
-                </RowList>
-                {!all && data.volumes.length > 20 && (
-                  <Button className="self-start" onClick={() => setAll(true)}>
-                    Show all {data.volumes.length}
-                  </Button>
-                )}
-              </>
-            ) : (
-              <p className="text-[13px] text-dim">
-                There are no volumes on this server.
-              </p>
-            )}
-          </Section>
+          <StorageList server={server} />
         </>
       )}
     </>

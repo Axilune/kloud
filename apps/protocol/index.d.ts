@@ -76,6 +76,7 @@ export interface Container {
   tx?: number
   disk?: number
   volumes?: string[]
+  folders?: string[]
 }
 export interface ServerMetrics {
   /** Percent of all cores together. */
@@ -93,8 +94,14 @@ export interface Snapshot {
   host: string
   containers: Container[]
   server?: ServerMetrics
-  volumes?: { name: string; size: number }[]
+  volumes?: MeasuredVolume[]
 }
 export const slug: z.ZodString
 export const containerSchema: z.ZodType<Container>
 export const snapshotSchema: z.ZodType<Snapshot>
+export interface MeasuredVolume {
+  name: string
+  size: number
+  used?: boolean
+  kloud?: boolean
+}

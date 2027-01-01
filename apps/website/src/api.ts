@@ -79,6 +79,7 @@ export const serverCapabilities = [
   'connectors.manage',
   'connectors.operate',
   'inventory.manage',
+  'volumes.delete',
   'git.create',
   'git.manage',
 ] as const
@@ -91,6 +92,7 @@ export const serverCapabilityLabels: Record<ServerCapability, string> = {
   'connectors.manage': 'Manage connectors',
   'connectors.operate': 'Operate connector resources',
   'inventory.manage': 'Manage inventory assignments',
+  'volumes.delete': 'Delete unused volumes',
   'git.create': 'Create Git connections',
   'git.manage': 'Manage all Git connections',
 }

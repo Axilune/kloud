@@ -104,12 +104,16 @@ export function containerPorts(list: any): NonNullable<Container['ports']> {
   }
   return [...ports.values()].sort((a, b) => a.port - b.port).slice(0, 100)
 }
+// Sockets, clocks and the like, which are not storage.
+const system = /^\/(?:etc|dev|proc|sys|run|var\/run|lib\/modules)(?:\/|$)/
 export async function collect(
   socket: string,
   host: string,
   get = dockerGet,
   previous = new Map<string, Sample>(),
-  volumes: () => Map<string, number> = () => new Map(),
+  volumes: () => Map<string, { size: number }> = () => new Map(),
+  /** Folders that Kloud made for an app are not worth a mention. */
+  ownFolder?: string,
 ): Promise<Snapshot> {
   const signal = AbortSignal.timeout(10000)
   const list = await get(socket, '/containers/json?all=true', signal)
@@ -167,9 +171,22 @@ export async function collect(
           application = slug.safeParse(item.Labels?.['kloud.application'])
         const disk = (item.Mounts ?? []).flatMap((mount: any) =>
           mount.Type === 'volume' && sizes.has(mount.Name)
-            ? [sizes.get(mount.Name)!]
+            ? [sizes.get(mount.Name)!.size]
             : [],
         )
+        const folders = [
+          ...new Set<string>(
+            (item.Mounts ?? []).flatMap((mount: any) =>
+              mount.Type === 'bind' &&
+              typeof mount.Source === 'string' &&
+              mount.Source.length <= 1024 &&
+              !system.test(mount.Source) &&
+              !(ownFolder && mount.Source.startsWith(`${ownFolder}/`))
+                ? [mount.Source]
+                : [],
+            ),
+          ),
+        ].slice(0, 50)
         output.push({
           id: item.Id,
           name: item.Names?.[0]?.replace(/^\//, '') ?? item.Id.slice(0, 12),
@@ -204,6 +221,7 @@ export async function collect(
                   .slice(0, 100),
               }
             : {}),
+          ...(folders.length ? { folders } : {}),
         })
       }
     }),
@@ -225,8 +243,9 @@ export function createCollector(
   socket: string,
   host: string,
   get = dockerGet,
-  volumes?: () => Map<string, number>,
+  volumes?: () => Map<string, { size: number }>,
+  ownFolder?: string,
 ) {
   const previous = new Map<string, Sample>()
-  return () => collect(socket, host, get, previous, volumes)
+  return () => collect(socket, host, get, previous, volumes, ownFolder)
 }

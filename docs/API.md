@@ -104,7 +104,7 @@ Everyone signed in can use these. They only return and change what the person ma
 Organization Administrators (`admin: true`, formerly super-admin) can use every route.
 Other accounts need the matching organization capability: `projects.create` for creating
 projects, `projects.manage` for organization-wide project administration, `users.manage` for account administration, `connectors.manage` for
-connector administration, and `inventory.manage` for inventory and assignments.
+connector administration, `inventory.manage` for inventory and assignments, and `volumes.delete` for deleting unused volumes ([Storage](STORAGE.md)).
 Git connections use `git.create` for creation and `git.manage` for organization-wide connection administration. These permissions are independent; non-administrators are denied creation unless explicitly granted it. Existing authorized connections remain usable with service deployment permission. Preparing connections before a service exists requires both Git permissions.
 Project managers also have full access to all projects' members and containers.
 Creation and management are independent permissions. A creator without global
@@ -356,6 +356,13 @@ use zero for unlimited; nonzero memory must be at least 6 MiB. Restart policy is
 environment, Docker socket, or arbitrary host configuration. They may be replaced
 by saved deployment configuration on the next deployment. Docker can reject
 limits incompatible with the host or the existing memory/swap configuration.
+
+## Storage
+
+| Route                  | Purpose                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `GET /storage`         | Volumes, folders and servers that the caller may see                                   |
+| `POST /storage/delete` | `{ "server": "<id>", "name": "<volume>" }`, 409 when something uses it or Kloud has it |
 
 ## Versions and updates
 

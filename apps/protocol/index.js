@@ -191,6 +191,8 @@ export const containerSchema = z
     disk: z.number().int().nonnegative().optional(),
     // The names of its volumes.
     volumes: z.array(z.string().min(1).max(256)).max(100).optional(),
+    // Folders of the server that it can see.
+    folders: z.array(z.string().min(1).max(1024)).max(50).optional(),
   })
   .strict()
 const amount = z.number().int().nonnegative()
@@ -215,7 +217,16 @@ export const snapshotSchema = z
     server: serverMetricsSchema.optional(),
     // All volumes of the server. Only sent after they were measured.
     volumes: z
-      .array(z.object({ name: z.string().min(1).max(256), size: amount }))
+      .array(
+        z.object({
+          name: z.string().min(1).max(256),
+          size: amount,
+          // Whether any container has it, also a stopped or hidden one.
+          used: z.boolean().optional(),
+          // Part of Kloud itself. Never offered for deletion.
+          kloud: z.boolean().optional(),
+        }),
+      )
       .max(5000)
       .optional(),
   })

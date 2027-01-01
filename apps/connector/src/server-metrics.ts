@@ -1,7 +1,8 @@
 /** What the whole server uses, read from files the kernel keeps anyway. */
 import { readFile, statfs } from 'node:fs/promises'
 import { dockerGet } from './docker.js'
-import type { ServerMetrics } from '@kloud/protocol'
+import type { MeasuredVolume, ServerMetrics } from '@kloud/protocol'
+import { ownVolumes, usesVolume } from './volumes.js'
 
 /** Busy and total time of all processor cores since the server started. */
 export function readCpu(stat: string) {
@@ -59,7 +60,7 @@ export function serverMetrics(folder: string) {
  * asked once an hour, and less often when it takes long.
  */
 export function volumeSizes(socket: string, get = dockerGet) {
-  let sizes = new Map<string, number>()
+  let sizes = new Map<string, MeasuredVolume>()
   let next = Date.now() + 2 * 60 * 1000
   let running = false
   const read = async () => {
@@ -72,10 +73,28 @@ export function volumeSizes(socket: string, get = dockerGet) {
         AbortSignal.timeout(10 * 60 * 1000),
         10 * 60 * 1000,
       )
+      const containers = await get(
+        socket,
+        '/containers/json?all=true',
+        AbortSignal.timeout(10000),
+      )
+      const kloud = ownVolumes(answer.Volumes ?? [], containers)
       sizes = new Map(
         (answer.Volumes ?? []).flatMap((volume: any) =>
           volume.UsageData?.Size >= 0
-            ? [[volume.Name, volume.UsageData.Size]]
+            ? [
+                [
+                  volume.Name,
+                  {
+                    name: volume.Name,
+                    size: volume.UsageData.Size,
+                    used:
+                      volume.UsageData.RefCount !== 0 ||
+                      usesVolume(containers, volume.Name),
+                    ...(kloud.has(volume.Name) ? { kloud: true } : {}),
+                  },
+                ] as const,
+              ]
             : [],
         ),
       )
