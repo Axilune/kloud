@@ -229,7 +229,7 @@ echo "Starting the connector in $folder again"
 docker compose --progress plain -f "$file" up -d 2>&1 || exit 1
 docker compose --progress plain -f "$file" restart connector 2>&1
 sleep 3
-docker compose -f "$file" logs --no-color --no-log-prefix --tail 15 connector 2>&1
+docker compose -f "$file" logs --no-color --no-log-prefix --since 10s --tail 15 connector 2>&1
 `
 
 export const keyUser = 'kloud'

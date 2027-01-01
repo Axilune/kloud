@@ -224,10 +224,10 @@ function begin(
       if (secret && secret.length > 3) text = text.split(secret).join('***')
     // Colors and progress bars only make sense in a terminal.
     job.log = // eslint-disable-next-line no-control-regex
-    (
-      job.log +
-      text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r\n?/g, '\n')
-    ).slice(-60000)
+      (
+        job.log +
+        text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r\n?/g, '\n')
+      ).slice(-60000)
   }
   void work(job, say)
     .then(() => (job.state = 'done'))
@@ -289,7 +289,7 @@ async function cancel(session: Session) {
       connector.id,
     ])
   }
-  if (session.installedDocker) left.push('Docker, which was installed before.')
+  if (session.installedDocker) left.push('Docker, which you let Kloud install.')
   close(session)
   return left
 }
@@ -544,17 +544,21 @@ serverSetup.post('/server-setups/:id/docker', async (c) => {
     docker.installed ? 'start-docker' : 'docker',
     async (job, say) => {
       if (!docker.installed) session.installedDocker = true
-      await script(
-        session,
-        job,
-        say,
-        docker.installed ? startDocker : installDocker,
-        docker.installed
-          ? 'Docker did not start.'
-          : 'Docker was not installed.',
-        15,
-      )
-      await look(session)
+      try {
+        await script(
+          session,
+          job,
+          say,
+          docker.installed ? startDocker : installDocker,
+          docker.installed
+            ? 'Docker did not start.'
+            : 'The installer of Docker stopped with an error. Its last messages are below.',
+          15,
+        )
+      } finally {
+        // Also after a failure, to offer what is left to do.
+        await look(session).catch(() => {})
+      }
       if (!session.look!.docker.version)
         throw new Error('Docker was installed, but does not run.')
     },
@@ -692,7 +696,7 @@ serverSetup.post('/server-setups/:id/keep', async (c) => {
   const { root } = asRoot(session)
   quiet(session)
   if (!session.connector?.connected) throw refuse('Add the server first')
-  if (!session.look!.connector)
+  if (session.connector.existing && !session.look!.connector)
     throw refuse('There is no connector of Kloud on this server')
   const user = c.get('user').id
   const before = await access(session.connector.id)

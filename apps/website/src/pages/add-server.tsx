@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type Connector } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
 import { CopyButton } from '../components/copy-button'
-import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Card } from '../components/ui/card'
 import { Button, Input, Textarea } from '../components/ui/controls'
 import {
@@ -261,7 +260,7 @@ export function AddServerPage({
   const look = setup?.look
   const visible = steps.filter(
     (item) =>
-      (item !== 'Become root' || step === item || !look || !look.is_root) &&
+      (item !== 'Become root' || step === item || setup?.root !== 'none') &&
       (item !== 'Docker' ||
         step === item ||
         !look ||
@@ -277,7 +276,11 @@ export function AddServerPage({
         disabled={busy === 'cancel'}
         onClick={() => void cancel()}
       >
-        {busy === 'cancel' ? 'Cancelling…' : 'Cancel'}
+        {busy === 'cancel'
+          ? 'One moment…'
+          : !server && setup?.connector?.connected
+            ? 'Finish'
+            : 'Cancel'}
       </Button>
       {!server && !setup?.connector?.connected && (
         <Button
