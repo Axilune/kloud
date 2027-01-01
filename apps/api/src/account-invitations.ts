@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
+import { serversManagedBy } from './server-admins.js'
 import { getAccountSchema, accountsEnabled } from './global-accounts.js'
 import { digest, token, publicOrigin } from './security.js'
 import type { User } from './auth.js'
@@ -75,6 +76,14 @@ export async function inviteAccount(
   if (member && !member.disabled && !body.project)
     throw new HTTPException(409, {
       message: 'Account already belongs to this organization',
+    })
+  if (
+    member &&
+    !actor.admin &&
+    (await serversManagedBy(db, { id: account.id, admin: false })).length
+  )
+    throw new HTTPException(403, {
+      message: 'Only an administrator can renew this invitation',
     })
   // A pending shadow is disabled until the recipient explicitly accepts.
   await db.query(

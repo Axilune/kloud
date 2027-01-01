@@ -1,4 +1,5 @@
 import { migrateDeployMessages } from './deploy-history.js'
+import { migrateServerAdmins } from './server-admins.js'
 import { migrateStorage } from './storage.js'
 import { migrateKloudUpdates } from './kloud-updates.js'
 import { migrateIntegrations } from './connection-health.js'
@@ -376,9 +377,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateIntegrations(db)
   await migrateKloudUpdates(db)
   await migrateStorage(db)
+  await migrateServerAdmins(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 60
+export const latestMigration = 61
 export async function migrate() {
   await transaction(migrateDatabase)
 }

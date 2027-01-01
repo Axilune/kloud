@@ -15,9 +15,21 @@ A deployment that does not fit is refused with the amount that is left. Memory a
 
 ## Trusted friends
 
-Choose **Trusted friend** instead of limits for someone who may use as much as they need. Their space has no limits for memory, CPU, ports or domains, and covers every server that supports spaces, including ones you connect later. You can change this at any time under **People**.
+Choose **Trusted friend** instead of limits for someone who may use as much as they need. Their space has no limits for memory, CPU, ports or domains. You choose which servers it covers, or turn on **All of them, also ones you connect later**. Spaces that were trusted before this choice existed keep every server. You can change this at any time under **People**.
 
 It is still a separate space: they do not see your projects, and the rules below still apply to their containers.
+
+## Managing only some servers
+
+**They also manage these servers** is for someone who owns or pays for a server. It needs a trusted space with chosen servers, and only a Kloud administrator can turn it on, change those servers or add people to such a space.
+
+On the chosen servers they get the containers with their logs and terminal, metrics, storage including deleting unused volumes, addresses, updates, and the terminal of the server if its connector allows that. Apps of others there appear as containers, because a project can also have apps on other servers and use saved connections.
+
+They cannot see other servers or what runs on them, other people, saved connections, the private network or the backups of Kloud. They also cannot remove the server from Kloud, replace its token or give anyone more access.
+
+Whoever manages a server can read everything on it: variables, files and databases of every app there, and visitors' traffic that passes through on its way to another server. Services shared on the private network can be reached from it too. Do not give this for the server that runs the dashboard of Kloud, because it holds the keys to everything else. The form warns when that is the case.
+
+Traffic that only one server forwards, such as a domain whose app runs at home, is accepted only from that server and not from others in the private network. Both servers need a connector of this version for that.
 
 ## What containers in a space cannot do
 

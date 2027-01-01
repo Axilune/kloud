@@ -11,8 +11,12 @@ import {
 } from '@kloud/protocol/pm2'
 import { requireUser, currentUser, type Env, type User } from './auth.js'
 import { isPublicIPv4, isPublicIPv6 } from '@kloud/protocol/addresses'
-import { permissionTransaction } from './permissions.js'
-import { hasServer, demandServer } from './permissions.js'
+import {
+  demandConnector,
+  hasConnector,
+  hasServer,
+  permissionTransaction,
+} from './permissions.js'
 import { pool } from './db.js'
 import { inventoryQuery } from './dashboard.js'
 import { pm2InventoryQuery } from './pm2-inventory.js'
@@ -24,18 +28,23 @@ connectorWorkspace.use('*', requireUser)
 const uuid = z.string().uuid()
 const containerId = z.string().regex(/^[a-f0-9]{64}$/)
 const metadataQuery = `SELECT id,name,created_at,host,seen,discovery,revoked,capabilities,agent_status,auto_update,public_addresses,dns_targets,private_addresses,
-  (seen IS NULL OR seen<now()-interval '20 seconds' OR revoked) AS stale
+  (seen IS NULL OR seen<now()-interval '20 seconds' OR revoked) AS stale,
+  -- Whoever controls that server controls all of Kloud.
+  EXISTS(SELECT 1 FROM jsonb_array_elements(volumes) v WHERE (v->>'kloud')::boolean AND v->>'name' ~ '(^|_)(secrets|postgres-data)$') AS runs_kloud
   FROM connectors`
-export function canBrowseConnector(user: User) {
-  return hasServer(user, 'connectors.manage') || canBrowseResources(user)
-}
 export function canBrowseResources(user: User) {
   return (
     hasServer(user, 'inventory.manage') || hasServer(user, 'connectors.operate')
   )
 }
-function demandBrowse(user: User, resources = false) {
-  if (!(resources ? canBrowseResources(user) : canBrowseConnector(user)))
+/** All servers, or only those that this person manages. */
+const browsesAll = (user: User) =>
+  hasServer(user, 'connectors.manage') || canBrowseResources(user)
+function demandBrowse(user: User, connector: string, resources = false) {
+  if (
+    !(resources ? canBrowseResources(user) : browsesAll(user)) &&
+    !user.servers?.includes(connector)
+  )
     throw new HTTPException(403, {
       message: 'Organization permission required',
     })
@@ -53,21 +62,26 @@ async function actor(c: Context<Env>) {
   return user
 }
 connectorWorkspace.get('/connectors', async (c) => {
-  demandBrowse(c.get('user'))
+  const user = c.get('user')
+  const all = browsesAll(user)
+  if (!all && !user.servers?.length)
+    throw new HTTPException(403, {
+      message: 'Organization permission required',
+    })
   return c.json(
     (
       await pool.query(
         metadataQuery +
-          ' WHERE NOT revoked ORDER BY created_at DESC NULLS LAST,name,id',
+          ' WHERE NOT revoked AND ($1::boolean OR id=ANY($2::uuid[])) ORDER BY created_at DESC NULLS LAST,name,id',
+        [all, user.servers ?? []],
       )
     ).rows.map((row) => connectorView(row, true)),
   )
 })
 connectorWorkspace.get('/connectors/:connector', async (c) => {
-  demandBrowse(c.get('user'))
-  return c.json(
-    connectorView(await host(uuid.parse(c.req.param('connector'))), true),
-  )
+  const connector = uuid.parse(c.req.param('connector'))
+  demandBrowse(c.get('user'), connector)
+  return c.json(connectorView(await host(connector), true))
 })
 
 connectorWorkspace.put('/connectors/:connector/addresses', async (c) => {
@@ -83,12 +97,13 @@ connectorWorkspace.put('/connectors/:connector/addresses', async (c) => {
     })
     .strict()
     .parse(await c.req.json())
+  const connector = uuid.parse(c.req.param('connector'))
   await permissionTransaction(c.get('user'), async (db, actor) => {
-    demandServer(actor, 'connectors.manage')
+    demandConnector(actor, 'connectors.manage', connector)
     const result = await db.query(
       'UPDATE connectors SET dns_targets=$2,private_addresses=$3 WHERE id=$1 AND NOT revoked RETURNING id',
       [
-        uuid.parse(c.req.param('connector')),
+        connector,
         body.dns_targets,
         JSON.stringify([...new Set(body.private_addresses)]),
       ],
@@ -106,7 +121,7 @@ async function resource(
   pm2: boolean,
   fresh: boolean,
 ) {
-  demandServer(user, 'connectors.operate')
+  demandConnector(user, 'connectors.operate', connector)
   const connectorRow = await host(connector)
   const row = (
     await pool.query(
@@ -137,8 +152,8 @@ for (const isPm2 of [false, true]) {
     id: (isPm2 ? uuid : containerId).parse(c.req.param('resource')),
   })
   connectorWorkspace.get(base, async (c) => {
-    demandBrowse(c.get('user'), true)
     const connector = uuid.parse(c.req.param('connector'))
+    demandBrowse(c.get('user'), connector, true)
     const h = await host(connector)
     return c.json(
       (
@@ -154,9 +169,9 @@ for (const isPm2 of [false, true]) {
   connectorWorkspace.get(target + '/permissions', async (c) => {
     const { connector, id } = ids(c)
     // Browsers without operation permission can still open resource details.
-    demandBrowse(c.get('user'), true)
+    demandBrowse(c.get('user'), connector, true)
     const h = await host(connector)
-    if (!hasServer(c.get('user'), 'connectors.operate')) {
+    if (!hasConnector(c.get('user'), 'connectors.operate', connector)) {
       const found = (
         await pool.query(
           isPm2

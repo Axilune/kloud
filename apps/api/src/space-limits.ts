@@ -34,7 +34,7 @@ export async function spaceOf(
   ).rows[0]
   return space ? (await applied(db, [space]))[0]! : null
 }
-/** Fills in what a trusted space may use, which also covers later servers. */
+/** Fills in what a trusted space may use. */
 export async function applied<T extends Pick<Space, 'limits'>>(
   db: Database,
   spaces: T[],
@@ -51,7 +51,9 @@ export async function applied<T extends Pick<Space, 'limits'>>(
           ...space,
           limits: {
             ...space.limits,
-            servers,
+            servers: space.limits.all_servers
+              ? servers
+              : servers.filter((id) => space.limits.servers.includes(id)),
             domains: [],
             own_domains: true,
             ports: { from: 1024, to: 65535 },

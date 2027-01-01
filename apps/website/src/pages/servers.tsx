@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react'
 import {
   api,
   canBrowseConnectorResources,
+  hasConnector,
   hasServer,
   type Connector,
   type Organization,
@@ -245,15 +246,15 @@ export function ServerPage({
   const { data, error } = useLive<Connector>(`/connectors/${initial.id}`, turn)
   const action = useAction(() => setTurn((n) => n + 1))
   const server = data ?? initial
-  const manage = hasServer(user, 'connectors.manage')
-  const browse = canBrowseConnectorResources(user)
+  const manage = hasConnector(user, 'connectors.manage', server.id)
+  const browse = canBrowseConnectorResources(user, server.id)
   const tabs = [
     { id: 'overview', label: 'Overview' },
     ...(browse ? [{ id: 'containers', label: 'Containers' }] : []),
     ...(browse && server.capabilities.some((item) => item.startsWith('pm2'))
       ? [{ id: 'pm2', label: 'PM2' }]
       : []),
-    ...(hasServer(user, 'inventory.manage')
+    ...(hasConnector(user, 'inventory.manage', server.id)
       ? [{ id: 'storage', label: 'Storage' }]
       : []),
     ...(manage ? [{ id: 'settings', label: 'Settings' }] : []),
@@ -359,6 +360,7 @@ export function ServerPage({
             <h2>Connection</h2>
             <ConnectorControls
               connector={server}
+              owner={hasServer(user, 'connectors.manage')}
               action={(path, method, body) =>
                 action.run('change', async () => {
                   const result = await api<{ token?: string }>(

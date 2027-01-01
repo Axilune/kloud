@@ -22,6 +22,7 @@ import { digest, token, invitationOrigin } from './security.js'
 import { clearFactors } from './auth-factors.js'
 import {
   hasServer,
+  demandConnector,
   demandServer,
   projectAccess,
   visibleContainer,
@@ -35,6 +36,7 @@ import { services } from './services.js'
 import { serviceAccess } from './service-permissions.js'
 import { dns } from './dns.js'
 import { connectorView } from './connector-view.js'
+import { serversManagedBy } from './server-admins.js'
 import { spaceOf } from './space-limits.js'
 
 export const dashboard = new Hono<Env>()
@@ -52,7 +54,12 @@ dashboard.use('/admin/*', async (c, next) => {
     c.req.method === 'POST' && c.req.path === '/admin/projects'
       ? 'projects.create'
       : capability[section as keyof typeof capability]
-  if (required) demandServer(c.get('user'), required)
+  // These look at the server themselves, for people who manage only that one.
+  const one =
+    section === 'connectors' &&
+    (c.req.method === 'PUT' || c.req.path.endsWith('/terminal')) &&
+    !!c.get('user').servers?.length
+  if (required && !one) demandServer(c.get('user'), required)
   await next()
 })
 const uuid = z.string().uuid()
@@ -270,6 +277,7 @@ dashboard.put('/admin/users/:id', async (c) => {
       !actor.admin &&
       (target.admin ||
         target.capabilities.length ||
+        (await serversManagedBy(db, { id, admin: false })).length ||
         body.admin !== undefined ||
         body.capabilities !== undefined)
     )
@@ -369,7 +377,12 @@ dashboard.post('/admin/users/:id/enrollment', async (c) => {
     ).rows[0]
     if (!user)
       throw new HTTPException(404, { message: 'Active user not found' })
-    if (!actor.admin && (user.admin || user.capabilities.length))
+    if (
+      !actor.admin &&
+      (user.admin ||
+        user.capabilities.length ||
+        (await serversManagedBy(db, { id, admin: false })).length)
+    )
       throw new HTTPException(403, {
         message: 'Cannot reset a privileged account',
       })
@@ -401,7 +414,7 @@ dashboard.post('/admin/connectors/:id/terminal', async (c) => {
   const check = async () => {
     const user = await currentUser(c)
     if (!user) throw new HTTPException(401)
-    demandServer(user, 'connectors.manage')
+    demandConnector(user, 'connectors.manage', connector)
     const host = (
       await pool.query(
         'SELECT capabilities FROM connectors WHERE id=$1 AND NOT revoked',
@@ -476,7 +489,9 @@ dashboard.put('/admin/connectors/:id', async (c) => {
   const updated = await permissionTransaction(
     c.get('user'),
     async (db, actor) => {
-      demandServer(actor, 'connectors.manage')
+      demandConnector(actor, 'connectors.manage', id)
+      // Taking a server out of Kloud is up to whoever runs Kloud.
+      if (body.revoked) demandServer(actor, 'connectors.manage')
       return db.query(
         'UPDATE connectors SET discovery=$1,revoked=revoked OR $2 WHERE id=$3 RETURNING id',
         [body.discovery, body.revoked, id],

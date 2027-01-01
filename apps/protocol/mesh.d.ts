@@ -28,6 +28,7 @@ export interface MeshServe {
   key: string
   port: number
   local: boolean
+  sources?: string[]
   protocol?: 'tcp' | 'udp'
   gateway?: boolean
   dashboard?: boolean

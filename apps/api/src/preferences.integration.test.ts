@@ -238,6 +238,7 @@ test(
         own_domains: false,
         ports: null,
         trusted: true,
+        all_servers: true,
       }
       const space = await ok('owner', '/spaces', 'POST', {
         name: 'Friend',

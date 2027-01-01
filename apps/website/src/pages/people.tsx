@@ -1,17 +1,19 @@
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Plus } from 'lucide-react'
+import { Plus, TriangleAlert } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import type { SpaceLimits } from '@kloud/protocol/spaces'
 import { api, hasServer, type Connector, type Project } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { CopyButton } from '../components/copy-button'
 import { Users } from '../components/users'
+import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Card } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button, Checkbox, Input } from '../components/ui/controls'
 import {
   Field,
+  FieldContent,
   FieldDescription,
   FieldGroup,
   FieldLabel,
@@ -318,6 +320,8 @@ async function invite(space: string, person: string) {
 
 const defaults: SpaceLimits = {
   trusted: false,
+  all_servers: false,
+  admin: false,
   servers: [],
   memory_mb: 2048,
   cpus: 2,
@@ -337,6 +341,7 @@ export function SpaceForm({
     problem?: string,
   ) => void
 }) {
+  const { user } = useWorkspace()
   const { data: servers } = useLive<Connector[]>('/connectors')
   const [name, setName] = useState(space?.name ?? ''),
     [person, setPerson] = useState(''),
@@ -345,6 +350,8 @@ export function SpaceForm({
   const { busy, error, run } = useAction()
   const set = (change: Partial<SpaceLimits>) =>
     setLimits({ ...limits, ...change })
+  const chosen = servers?.filter((item) => limits.servers.includes(item.id))
+  const names = chosen?.map((item) => item.name).join(' and ')
   const suffixes = domains
     .toLowerCase()
     .split(/[\s,]+/)
@@ -352,7 +359,7 @@ export function SpaceForm({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void run('save', async () => {
-      if (!limits.trusted && !limits.servers.length)
+      if (!limits.all_servers && !limits.servers.length)
         throw new Error('Choose at least one server that they can use.')
       const body = { name, limits: { ...limits, domains: suffixes } }
       if (space) {
@@ -408,7 +415,12 @@ export function SpaceForm({
             className="grid w-full gap-3 sm:grid-cols-2"
             value={limits.trusted ? 'trusted' : 'limits'}
             onValueChange={(value) =>
-              value && set({ trusted: value === 'trusted' })
+              value &&
+              set({
+                trusted: value === 'trusted',
+                all_servers: false,
+                admin: false,
+              })
             }
           >
             {(
@@ -421,7 +433,7 @@ export function SpaceForm({
                 [
                   'trusted',
                   'Trusted friend',
-                  'All servers, without limits. Nothing to fill in.',
+                  'You only choose the servers. No limits on what they use.',
                 ],
               ] as const
             ).map(([value, title, detail]) => (
@@ -439,10 +451,21 @@ export function SpaceForm({
             ))}
           </ToggleGroup>
         </Field>
-        {!limits.trusted && (
-          <>
-            <FieldSet className="flex flex-col gap-2">
-              <FieldLegend>Servers they can use</FieldLegend>
+        <FieldSet className="flex flex-col gap-3">
+          <FieldLegend>Servers they can use</FieldLegend>
+          {limits.trusted && (
+            <Field orientation="horizontal">
+              <Switch
+                checked={limits.all_servers}
+                onCheckedChange={(all_servers) =>
+                  set({ all_servers, admin: false })
+                }
+              />
+              <FieldLabel>All of them, also ones you connect later</FieldLabel>
+            </Field>
+          )}
+          {!limits.all_servers && (
+            <>
               {servers?.map((server) => (
                 <Field key={server.id} orientation="horizontal">
                   <Checkbox
@@ -463,7 +486,51 @@ export function SpaceForm({
                   Connect a server first.
                 </p>
               )}
-            </FieldSet>
+            </>
+          )}
+        </FieldSet>
+        {limits.trusted && !limits.all_servers && user.admin && (
+          <Field orientation="horizontal" className="items-start">
+            <Switch
+              checked={limits.admin}
+              onCheckedChange={(admin) => set({ admin })}
+            />
+            <FieldContent>
+              <FieldLabel>They also manage these servers</FieldLabel>
+              <FieldDescription>
+                For someone who owns or pays for the server. They get its
+                containers, logs, metrics, storage, updates and terminal.
+              </FieldDescription>
+            </FieldContent>
+          </Field>
+        )}
+        {limits.admin && (
+          <Alert>
+            <TriangleAlert aria-hidden="true" />
+            <AlertTitle>They can read everything on these servers</AlertTitle>
+            <AlertDescription>
+              <p>
+                That includes the variables, files and databases of your own
+                apps there, and visitors&apos; traffic that passes through on
+                its way to another server. Services that you share on the
+                private network can be reached from there too.
+              </p>
+              {chosen?.some((item) => item.runs_kloud) && (
+                <p className="font-semibold text-foreground">
+                  Kloud itself runs on{' '}
+                  {chosen
+                    .filter((item) => item.runs_kloud)
+                    .map((item) => item.name)
+                    .join(' and ')}
+                  . Whoever manages that server can take over all of Kloud and
+                  every server in it.
+                </p>
+              )}
+            </AlertDescription>
+          </Alert>
+        )}
+        {!limits.trusted && (
+          <>
             <FieldGroup className="grid gap-4 sm:grid-cols-2">
               <Field>
                 <FieldLabel>Memory for all their apps (MB)</FieldLabel>
@@ -559,7 +626,11 @@ export function SpaceForm({
               <li>Host apps, sites and databases of their own</li>
               {limits.trusted ? (
                 <>
-                  <li>Use all your servers, also ones you add later</li>
+                  <li>
+                    {limits.all_servers
+                      ? 'Use all your servers, also ones you add later'
+                      : `${limits.admin ? 'Use and manage' : 'Use'} ${names || 'the servers you choose'}`}
+                  </li>
                   <li>Use as much memory and processor as they need</li>
                   <li>Use any address that is still free, and open ports</li>
                 </>
@@ -582,9 +653,23 @@ export function SpaceForm({
           <Card>
             <h2>They cannot</h2>
             <ul className="m-0 flex list-disc flex-col gap-1.5 pl-4 text-[13px] text-muted-foreground">
-              <li>See your apps, logs, variables or servers</li>
-              <li>Reach your containers or the files of the server</li>
-              <li>Connect servers or invite others</li>
+              {limits.admin ? (
+                <>
+                  <li>See your other servers, or what runs on them</li>
+                  <li>
+                    See your people, saved connections or the backups of Kloud
+                  </li>
+                  <li>
+                    Connect or remove servers, or give anyone access to them
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>See your apps, logs, variables or servers</li>
+                  <li>Reach your containers or the files of the server</li>
+                  <li>Connect servers or invite others</li>
+                </>
+              )}
             </ul>
           </Card>
         </div>

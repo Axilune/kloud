@@ -61,10 +61,9 @@ export function SpaceUsage({ space }: { space: SpaceRow }) {
   if (limits.trusted)
     return (
       <p className="rounded-xl border border-border bg-card px-4 py-4 text-[13px] text-muted-foreground">
-        Trusted, without limits. Runs on{' '}
-        {space.servers.map((item) => item.name).join(' and ') ||
-          'every server you connect'}
-        .
+        Trusted, without limits. {limits.admin ? 'Manages' : 'Runs on'}{' '}
+        {space.servers.map((item) => item.name).join(' and ') || 'no server'}
+        {limits.all_servers && ', and every server you connect later'}.
       </p>
     )
   return (

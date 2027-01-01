@@ -5,7 +5,7 @@ import {
   FieldDescription,
 } from './components/ui/field'
 import { useState } from 'react'
-import { api, hasServer, type Connector, type User } from './api'
+import { api, hasConnector, type Connector, type User } from './api'
 import { Button, Checkbox } from './components/ui/controls'
 import { ErrorMessage } from './components'
 
@@ -23,7 +23,7 @@ export function ConnectorUpdateControls({
   const [message, setMessage] = useState('')
   const status = connector.agent_status
   const updater = status?.updater
-  const editable = hasServer(user, 'connectors.manage')
+  const editable = hasConnector(user, 'connectors.manage', connector.id)
   const enabled = connector.auto_update ?? updater?.enabled ?? false
   async function save(action: 'check' | 'configure', enabled?: boolean) {
     setBusy(true)

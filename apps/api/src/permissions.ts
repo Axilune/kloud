@@ -4,6 +4,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import { pool, transaction } from './db.js'
 import type { User } from './auth.js'
+import { serversManagedBy } from './server-admins.js'
 
 export const serverCapabilities = [
   'dns.manage',
@@ -67,6 +68,26 @@ export function demandServer(u: User, capability: ServerCapability) {
       message: 'Organization permission required',
     })
 }
+/** Rights that somebody can also have for only some servers. */
+export type ConnectorCapability = Extract<
+  ServerCapability,
+  | 'connectors.manage'
+  | 'connectors.operate'
+  | 'inventory.manage'
+  | 'volumes.delete'
+>
+export const hasConnector = (
+  u: User,
+  capability: ConnectorCapability,
+  connector: string,
+) => hasServer(u, capability) || !!u.servers?.includes(connector)
+export function demandConnector(
+  u: User,
+  capability: ConnectorCapability,
+  connector: string,
+) {
+  if (!hasConnector(u, capability, connector)) demandServer(u, capability)
+}
 export async function projectAccess(
   user: User,
   project: string,
@@ -125,7 +146,10 @@ export async function permissionTransaction<T>(
     ).rows[0]
     if (!current)
       throw new HTTPException(401, { message: 'Authentication required' })
-    return fn(db, current)
+    return fn(db, {
+      ...current,
+      servers: await serversManagedBy(db, current),
+    })
   })
 }
 export async function protectAdministrators(

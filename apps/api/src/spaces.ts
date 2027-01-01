@@ -183,8 +183,27 @@ const spaceBody = z
     limits: spaceLimitsSchema,
   })
   .strict()
+/** Managing a server means reading everything on it, so few may hand it out. */
+function demandFullAdmin(actor: User) {
+  if (!actor.admin)
+    throw new HTTPException(403, {
+      message:
+        'Only an Organization Administrator can choose who manages servers',
+    })
+}
+async function demandMayChange(db: Database, actor: User, space: string) {
+  const found = await db.query(
+    "SELECT 1 FROM spaces WHERE id=$1 AND (limits->>'admin')::boolean",
+    [space],
+  )
+  if (found.rowCount) demandFullAdmin(actor)
+}
 async function demandServers(db: Database, limits: SpaceLimits) {
-  if (limits.trusted) return
+  if (limits.all_servers) return
+  if (limits.trusted && !limits.servers.length)
+    throw new HTTPException(400, {
+      message: 'Choose at least one server',
+    })
   const found = await db.query(
     'SELECT 1 FROM connectors WHERE id=ANY($1::uuid[]) AND NOT revoked',
     [limits.servers],
@@ -197,6 +216,7 @@ spaces.post('/spaces', async (c) => {
   const id = randomUUID()
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'projects.manage')
+    if (body.limits.admin) demandFullAdmin(actor)
     await demandServers(db, body.limits)
     await db.query('INSERT INTO spaces(id,name,limits) VALUES($1,$2,$3)', [
       id,
@@ -211,6 +231,8 @@ spaces.put('/spaces/:id', async (c) => {
   const body = spaceBody.parse(await c.req.json())
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'projects.manage')
+    if (body.limits.admin) demandFullAdmin(actor)
+    else await demandMayChange(db, actor, id)
     await demandServers(db, body.limits)
     const updated = await db.query(
       'UPDATE spaces SET name=$2,limits=$3 WHERE id=$1',
@@ -326,6 +348,7 @@ spaces.post('/spaces/:id/members', async (c) => {
       demandServer(actor, 'projects.manage')
       if (!(await db.query('SELECT 1 FROM spaces WHERE id=$1', [id])).rowCount)
         throw notFound()
+      await demandMayChange(db, actor, id)
       const added = await person(db, actor, who, invitationOrigin(c))
       await db.query(
         'INSERT INTO space_members(space,user_id) VALUES($1,$2) ON CONFLICT DO NOTHING',
@@ -354,6 +377,7 @@ spaces.delete('/spaces/:id/members/:user', async (c) => {
     user = uuid.parse(c.req.param('user'))
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'projects.manage')
+    await demandMayChange(db, actor, id)
     if (
       !(
         await db.query(

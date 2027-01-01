@@ -195,12 +195,23 @@ async function served(db: Database, connector: string): Promise<MeshServe[]> {
   ).rows as { id: string; port: number; target: MeshSharedTarget }[]
   const routes = (
     await db.query(
-      `SELECT id,mesh_port,${startedAs},config FROM service_domains d WHERE target_connector=$1
-       UNION ALL SELECT CASE p.kind WHEN 'prepare' THEN d.id ELSE p.id END,p.mesh_port,${startedAs},d.config FROM domain_paths p JOIN service_domains d ON d.id=p.domain
+      `SELECT id,mesh_port,${startedAs},config,connector_id AS entry FROM service_domains d WHERE target_connector=$1
+       UNION ALL SELECT CASE p.kind WHEN 'prepare' THEN d.id ELSE p.id END,p.mesh_port,${startedAs},d.config,CASE p.kind WHEN 'prepare' THEN d.connector_id ELSE p.connector_id END FROM domain_paths p JOIN service_domains d ON d.id=p.domain
         WHERE $1=CASE p.kind WHEN 'prepare' THEN p.connector_id ELSE COALESCE(d.target_connector,d.connector_id) END ORDER BY id`,
       [connector],
     )
   ).rows
+  const numbers = new Map<string, number>(
+    (await db.query('SELECT connector_id,number FROM mesh_nodes')).rows.map(
+      (row) => [row.connector_id, row.number],
+    ),
+  )
+  // Only the server where visitors arrive has to get here, and no other one.
+  const from = (entry: string) => ({
+    sources: [entry, connector]
+      .filter((id) => numbers.has(id))
+      .map((id) => `${meshAddress(numbers.get(id)!)}/32`),
+  })
   const tunnels = (
     await db.query(
       'SELECT id,mesh_port,target,entry,entry_connector FROM tunnels WHERE connector_id=$1 AND cloudflare_tunnel IS NULL ORDER BY id',
@@ -221,6 +232,7 @@ async function served(db: Database, connector: string): Promise<MeshServe[]> {
       // Visitors may arrive at the same server that runs the service.
       local: tunnel.entry_connector === connector,
       protocol: tunnel.entry.protocol ?? 'tcp',
+      ...from(tunnel.entry_connector),
       ...targetLocation(tunnel.target),
       target_port: tunnel.target.port,
     })),
@@ -232,6 +244,7 @@ async function served(db: Database, connector: string): Promise<MeshServe[]> {
       ...(route.config.network ? { network: route.config.network } : {}),
       project: route.project,
       service: route.service,
+      ...from(route.entry),
       target_port: route.config.port,
     })),
   ]

@@ -26,6 +26,7 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server'
 import { pool, transaction } from './db.js'
+import { serversManagedBy } from './server-admins.js'
 import {
   token,
   digest,
@@ -65,6 +66,8 @@ export interface User {
   email?: string | null
   admin: boolean
   capabilities: import('./permissions.js').ServerCapability[]
+  /** Servers that this person manages without managing all of Kloud. */
+  servers?: string[]
 }
 export type Env = {
   Variables: { user: User; requestOrganization?: OrganizationContext }
@@ -112,10 +115,11 @@ export const currentUser = async (c: Context) => {
   const identity = await currentIdentity(c)
   if (
     !identity ||
-    !accountsEnabled() ||
-    currentOrganization()?.schema === getAccountSchema()
+    (accountsEnabled() && currentOrganization()?.schema === getAccountSchema())
   )
     return identity
+  if (!accountsEnabled())
+    return { ...identity, servers: await serversManagedBy(pool, identity) }
   const member = (
     await pool.query<User>(
       'SELECT id,username,admin,capabilities FROM users WHERE id=$1 AND NOT disabled AND NOT invitation_pending',
@@ -123,7 +127,12 @@ export const currentUser = async (c: Context) => {
     )
   ).rows[0]
   return member
-    ? { ...identity, admin: member.admin, capabilities: member.capabilities }
+    ? {
+        ...identity,
+        admin: member.admin,
+        capabilities: member.capabilities,
+        servers: await serversManagedBy(pool, member),
+      }
     : undefined
 }
 export const requireIdentity = async (
@@ -1082,23 +1091,32 @@ auth.post('/logout', async (c) => {
 })
 auth.get('/me', requireIdentity, async (c) => {
   const identity = c.get('user')
-  if (!accountsEnabled()) return c.json(identity)
+  if (!accountsEnabled())
+    return c.json({
+      ...identity,
+      servers: await serversManagedBy(pool, identity),
+    })
   const org = c.get('requestOrganization')
-  const query = () =>
-    pool.query(
-      'SELECT admin,capabilities FROM users WHERE id=$1 AND NOT disabled AND NOT invitation_pending',
-      [identity.id],
+  const query = async () => {
+    const member = (
+      await pool.query<User>(
+        'SELECT id,admin,capabilities FROM users WHERE id=$1 AND NOT disabled AND NOT invitation_pending',
+        [identity.id],
+      )
+    ).rows[0]
+    return (
+      member && { ...member, servers: await serversManagedBy(pool, member) }
     )
-  const member = (
-    org
-      ? await runWithOrganization(org, query)
-      : await organizationContext.exit(query)
-  ).rows[0]
+  }
+  const member = org
+    ? await runWithOrganization(org, query)
+    : await organizationContext.exit(query)
   return c.json({
     ...identity,
     organization_member: !!member,
     admin: member?.admin ?? false,
     capabilities: member?.capabilities ?? [],
+    servers: member?.servers ?? [],
   })
 })
 

@@ -34,6 +34,8 @@ export interface MeshDesired {
     key: string
     bind: 'mesh' | 'local'
     protocol: 'tcp' | 'udp'
+    /** Servers that may use it. Without this, everyone in the network. */
+    sources?: string[]
     port: number
     host: string
     target_port: number
@@ -412,6 +414,9 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
                   key: item.key,
                   bind,
                   protocol: item.protocol ?? 'tcp',
+                  ...(bind === 'mesh' && item.sources
+                    ? { sources: item.sources }
+                    : {}),
                   port: item.port,
                   host: found.host,
                   target_port: item.target_port,

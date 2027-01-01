@@ -94,6 +94,8 @@ export const meshServeSchema = z.object({
   key: z.string().uuid(),
   port,
   local: z.boolean(),
+  // The only servers it is meant for. Everyone in the network when left out.
+  sources: z.array(z.cidrv4()).max(1000).optional(),
   protocol: protocol.optional(),
   gateway: z.boolean().optional(),
   dashboard: z.boolean().optional(),

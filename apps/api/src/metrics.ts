@@ -179,7 +179,22 @@ metrics.get('/metrics', async (c) => {
   const { apps, projects } = await listApps(user)
   // Everything on a server, also what is not in Kloud, is only for the people
   // who manage all servers. Everyone else sees the apps they can open.
-  const everything = !query.space && hasServer(user, 'inventory.manage')
+  const all = !query.space && hasServer(user, 'inventory.manage')
+  // The space of somebody who manages some servers shows those the same way.
+  const managed = all
+    ? null
+    : query.space && user.servers?.length
+      ? (((
+          await pool.query(
+            `SELECT limits->'servers' AS servers FROM spaces s WHERE id=$1 AND (limits->>'admin')::boolean
+             AND EXISTS(SELECT 1 FROM space_members m WHERE m.space=s.id AND m.user_id=$2)`,
+            [query.space, user.id],
+          )
+        ).rows[0]?.servers as string[] | undefined) ?? [])
+      : []
+  const on = (server: string) =>
+    !managed || (managed.includes(server) && !!user.servers?.includes(server))
+  const everything = !managed || managed.some(on)
   const spaces = new Map(
     projects.map((project: any) => [project.slug, project.space ?? null]),
   )
@@ -187,7 +202,7 @@ metrics.get('/metrics', async (c) => {
     apps
       .filter(
         (app) =>
-          everything ||
+          all ||
           ((spaces.get(app.project) ?? null) === (query.space ?? null) &&
             // Empty when this person may not look at its containers.
             (app.type === 'database' || app.memory !== null)),
@@ -215,7 +230,7 @@ metrics.get('/metrics', async (c) => {
     server.tx += row.tx ?? 0
     traffic.set(row.connector_id, server)
     const app = mine.get(scope)
-    if (!app && !everything) continue
+    if (!app && !on(row.connector_id)) continue
     if (!app && row.state !== 'running') continue
     const key = `${row.connector_id} ${scope}`
     const item = live.get(key) ?? {
@@ -229,7 +244,9 @@ metrics.get('/metrics', async (c) => {
             slug: app.slug,
           }
         : null,
-      kind: app?.kind ?? 'Not managed by Kloud',
+      kind:
+        app?.kind ??
+        (row.project ? 'In another space' : 'Not managed by Kloud'),
       server: names.get(row.connector_id),
       cpu: 0,
       memory: 0,
@@ -248,13 +265,13 @@ metrics.get('/metrics', async (c) => {
     await pool.query(
       everything
         ? `SELECT connector_id AS server,${points} AS at,avg(cpu)::float8 AS cpu,avg(memory)::float8 AS memory,max(disk)::float8 AS disk,avg(rx)::float8 AS rx,avg(tx)::float8 AS tx
-           FROM metrics WHERE scope='' AND quarter=$2 AND at>now()-$3::interval AND at<now()-interval '75 seconds' GROUP BY 1,2 ORDER BY 2`
+           FROM metrics WHERE scope='' AND connector_id=ANY($4::uuid[]) AND quarter=$2 AND at>now()-$3::interval AND at<now()-interval '75 seconds' GROUP BY 1,2 ORDER BY 2`
         : // First one line for each moment, then the average of those.
           `SELECT NULL AS server,${points} AS at,avg(cpu)::float8 AS cpu,avg(memory)::float8 AS memory,max(disk)::float8 AS disk,avg(rx)::float8 AS rx,avg(tx)::float8 AS tx
            FROM (SELECT at,sum(cpu) AS cpu,sum(memory) AS memory,sum(disk) AS disk,sum(rx) AS rx,sum(tx) AS tx FROM metrics
              WHERE scope=ANY($4) AND quarter=$2 AND at>now()-$3::interval AND at<now()-interval '75 seconds' GROUP BY at) moments GROUP BY 2 ORDER BY 2`,
       everything
-        ? [step, quarter, span]
+        ? [step, quarter, span, servers.map((server) => server.id).filter(on)]
         : [step, quarter, span, [...mine.keys()]],
     )
   ).rows
@@ -262,15 +279,17 @@ metrics.get('/metrics', async (c) => {
     step:
       query.range === 'hour' ? 60 : query.range === 'day' ? 15 * 60 : 6 * 3600,
     servers: everything
-      ? servers.map((server) => ({
-          id: server.id,
-          name: server.name,
-          away: server.away,
-          now: server.metrics && {
-            ...server.metrics,
-            ...(traffic.get(server.id) ?? { rx: 0, tx: 0 }),
-          },
-        }))
+      ? servers
+          .filter((server) => on(server.id))
+          .map((server) => ({
+            id: server.id,
+            name: server.name,
+            away: server.away,
+            now: server.metrics && {
+              ...server.metrics,
+              ...(traffic.get(server.id) ?? { rx: 0, tx: 0 }),
+            },
+          }))
       : null,
     history,
     apps: [...live.values()].sort((a, b) => b.memory - a.memory),

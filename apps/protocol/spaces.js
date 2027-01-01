@@ -3,9 +3,14 @@ import { z } from 'zod'
 const port = z.number().int().min(1024).max(65535)
 export const spaceLimitsSchema = z
   .object({
-    // Every server and no limits. The rest then waits until this is off again.
+    // No limits. The rest then waits until this is off again.
     // Containers still cannot reach the server itself or other people's apps.
     trusted: z.boolean().default(false),
+    // Only for a trusted space: also every server that is connected later.
+    all_servers: z.boolean().default(false),
+    // Only for a trusted space with chosen servers: its people run those
+    // servers, with everything on them.
+    admin: z.boolean().default(false),
     // Servers that the space may deploy to.
     servers: z.array(z.string().uuid()).max(100).default([]),
     // Shared by everything in the space.
@@ -32,6 +37,14 @@ export const spaceLimitsSchema = z
       .default(null),
   })
   .strict()
+  .refine(
+    (limits) => !limits.all_servers || limits.trusted,
+    'Only a trusted space can have every server',
+  )
+  .refine(
+    (limits) => !limits.admin || (limits.trusted && !limits.all_servers),
+    'Choose the servers that they may manage',
+  )
 /** Sent with each job; the connector applies it to every container. */
 export const guestSchema = z.object({
   // Null for a trusted space: only what the app asks for itself.

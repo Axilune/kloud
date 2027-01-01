@@ -50,12 +50,13 @@ test('a trusted friend gets a space without any limits to fill in', async ({
   await expect(page.getByLabel(/Memory for all their apps/)).toBeVisible()
   await page.getByRole('radio', { name: /Trusted friend/ }).click()
   await expect(page.getByLabel(/Memory for all their apps/)).toHaveCount(0)
+  await page.getByLabel(/^All of them/).click()
   await page.getByRole('button', { name: 'Create space' }).click()
   await expect.poll(() => calls.length).toBeGreaterThan(0)
   expect(calls[0]).toMatchObject({
     method: 'POST',
     path: '/spaces',
-    body: { name: 'Alex', limits: { trusted: true } },
+    body: { name: 'Alex', limits: { trusted: true, all_servers: true } },
   })
 })
 

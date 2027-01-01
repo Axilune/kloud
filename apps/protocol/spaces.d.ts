@@ -1,6 +1,8 @@
 import { z } from 'zod'
 export interface SpaceLimits {
   trusted: boolean
+  all_servers: boolean
+  admin: boolean
   servers: string[]
   memory_mb: number
   cpus: number

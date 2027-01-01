@@ -187,14 +187,18 @@ export function WorkspaceProvider({
 
 /** Problems of one space. Those of a server belong to whoever runs Kloud. */
 export function attentionOf(
-  workspace: Pick<Workspace, 'attention' | 'list'>,
+  workspace: Pick<Workspace, 'attention' | 'list' | 'spaces'>,
   space: string,
 ) {
+  // Somebody who manages only some servers does not have that space.
+  const rest = workspace.spaces.some((item) => item.id === ownSpace)
+    ? ownSpace
+    : space
   return (workspace.attention ?? []).filter((item) => {
     const project = workspace.list?.projects.find(
       (row) => row.slug === item.app?.project,
     )
-    return (project?.space ?? ownSpace) === space
+    return (item.app ? (project?.space ?? ownSpace) : rest) === space
   })
 }
 

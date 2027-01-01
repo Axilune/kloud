@@ -121,7 +121,8 @@ async function main(root: string) {
                     rule.bind === 'mesh' ? desired.address : desired.local,
                   port: rule.port,
                   target_port: rule.target_port,
-                  sources: rule.bind === 'mesh' ? [meshSubnet] : [],
+                  sources:
+                    rule.bind === 'mesh' ? (rule.sources ?? [meshSubnet]) : [],
                 },
                 rule.host,
               )

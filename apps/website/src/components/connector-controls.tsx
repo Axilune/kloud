@@ -26,9 +26,12 @@ export type ConnectorAction = (
 ) => Promise<boolean>
 export function ConnectorControls({
   connector: c,
+  owner = true,
   action,
 }: {
   connector: Connector
+  /** Whether this person may take the server out of Kloud. */
+  owner?: boolean
   action: ConnectorAction
 }) {
   const [pending, setPending] = useState<boolean>()
@@ -93,28 +96,32 @@ export function ConnectorControls({
           />
           <FieldLabel>Show containers Kloud did not deploy</FieldLabel>
         </Field>
-        <Button
-          disabled={c.revoked || busy}
-          onClick={(event) => {
-            credentialTrigger.current = event.currentTarget
-            setMutationError('')
-            setConfirmation('rotate')
-          }}
-        >
-          <RotateCw data-icon="inline-start" aria-hidden="true" />
-          New token
-        </Button>
-        <Button
-          variant="destructive"
-          disabled={c.revoked || busy}
-          onClick={(event) => {
-            credentialTrigger.current = event.currentTarget
-            setMutationError('')
-            setConfirmation('delete')
-          }}
-        >
-          Remove server
-        </Button>
+        {owner && (
+          <>
+            <Button
+              disabled={c.revoked || busy}
+              onClick={(event) => {
+                credentialTrigger.current = event.currentTarget
+                setMutationError('')
+                setConfirmation('rotate')
+              }}
+            >
+              <RotateCw data-icon="inline-start" aria-hidden="true" />
+              New token
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={c.revoked || busy}
+              onClick={(event) => {
+                credentialTrigger.current = event.currentTarget
+                setMutationError('')
+                setConfirmation('delete')
+              }}
+            >
+              Remove server
+            </Button>
+          </>
+        )}
       </div>
       <AlertDialog
         open={!!confirmation}

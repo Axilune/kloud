@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { currentUser, requireUser, type Env } from './auth.js'
-import { demandServer, permissionTransaction } from './permissions.js'
+import { demandConnector, permissionTransaction } from './permissions.js'
 import { connectorRpc } from './connector-rpc.js'
 import { pool } from './db.js'
 
@@ -15,8 +15,8 @@ async function authorized(
 ) {
   const actor = await currentUser(c)
   if (!actor) throw new HTTPException(401)
-  demandServer(actor, 'connectors.manage')
   const id = z.uuid().parse(c.req.param('connector'))
+  demandConnector(actor, 'connectors.manage', id)
   const host = (
     await pool.query(
       'SELECT agent_status,capabilities FROM connectors WHERE id=$1 AND NOT revoked',
@@ -51,7 +51,7 @@ connectorUpdates.put('/connectors/:connector/updates', async (c) => {
   const id = await authorized(c, body.enabled)
   // Persist first so a reconnect always restores the selected policy.
   await permissionTransaction(c.get('user'), async (db, actor) => {
-    demandServer(actor, 'connectors.manage')
+    demandConnector(actor, 'connectors.manage', id)
     const result = await db.query(
       'UPDATE connectors SET auto_update=$2 WHERE id=$1 AND NOT revoked RETURNING id',
       [id, body.enabled],

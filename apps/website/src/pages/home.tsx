@@ -53,7 +53,7 @@ export function HomePage() {
   const { user, space, apps, list, error } = workspace
   const attention = attentionOf(workspace, space)
   const own = space === ownSpace
-  const servers = own && canBrowseConnectors(user)
+  const servers = (own || !!user.servers?.length) && canBrowseConnectors(user)
   const mesh = own && hasServer(user, 'connectors.manage')
   const { data: connectors } = useLive<Connector[]>(
     servers ? '/connectors' : null,

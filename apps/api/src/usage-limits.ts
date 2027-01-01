@@ -7,7 +7,7 @@ import { requireUser, type Env } from './auth.js'
 import { demandDatabase } from './database-permissions.js'
 import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
-import { demandServer, permissionTransaction } from './permissions.js'
+import { demandConnector, permissionTransaction } from './permissions.js'
 import { demandService } from './service-permissions.js'
 
 type Database = Pick<PoolClient, 'query'>
@@ -171,10 +171,9 @@ usageLimits.put(
   },
 )
 usageLimits.get('/connectors/:connector/volumes', async (c) => {
-  demandServer(c.get('user'), 'inventory.manage')
-  return c.json(
-    await volumesOn(pool, z.string().uuid().parse(c.req.param('connector'))),
-  )
+  const id = z.string().uuid().parse(c.req.param('connector'))
+  demandConnector(c.get('user'), 'inventory.manage', id)
+  return c.json(await volumesOn(pool, id))
 })
 usageLimits.put('/connectors/:connector/volumes', async (c) => {
   const { percent } = z
@@ -183,7 +182,7 @@ usageLimits.put('/connectors/:connector/volumes', async (c) => {
     .parse(await c.req.json())
   const id = z.string().uuid().parse(c.req.param('connector'))
   await permissionTransaction(c.get('user'), async (db, actor) => {
-    demandServer(actor, 'connectors.manage')
+    demandConnector(actor, 'connectors.manage', id)
     const updated = await db.query(
       'UPDATE connectors SET volume_warning=$2 WHERE id=$1 AND NOT revoked',
       [id, percent],

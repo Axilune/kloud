@@ -66,6 +66,8 @@ export function navigation(
   const own = space === ownSpace
   const manager = projects.some((project) => project.can_manage)
   const servers = own && hasServer(user, 'connectors.manage')
+  // Somebody who manages some servers has no space of Kloud itself.
+  const some = !!user.servers?.length
   const item = (
     label: string,
     to: string,
@@ -102,20 +104,22 @@ export function navigation(
           'Servers',
           '/servers',
           Server,
-          own && canBrowseConnectors(user),
+          some || (own && canBrowseConnectors(user)),
           /^\/connectors\//,
         ),
         ...item(
           'Storage',
           '/storage',
           HardDrive,
-          projects.length || (own && hasServer(user, 'inventory.manage')),
+          projects.length ||
+            some ||
+            (own && hasServer(user, 'inventory.manage')),
         ),
         ...item(
           'Metrics',
           '/metrics',
           ChartLine,
-          projects.length || (own && canBrowseConnectors(user)),
+          projects.length || some || (own && canBrowseConnectors(user)),
         ),
         ...item(
           'Backups',

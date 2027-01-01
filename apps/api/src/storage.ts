@@ -9,6 +9,7 @@ import { connectorRpc } from './connector-rpc.js'
 import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
 import {
+  hasConnector,
   hasServer,
   permissionTransaction,
   visibleContainer,
@@ -67,6 +68,8 @@ export const moveVolumes = (
 
 interface UsedBy {
   name: string
+  /** It belongs to a project that this person cannot open. */
+  foreign: boolean
   app: {
     type: 'service' | 'database'
     project: string
@@ -96,6 +99,7 @@ interface VolumeRow {
 
 export async function readStorage(user: User, db: Database = pool) {
   const all = hasServer(user, 'inventory.manage')
+  const on = (server: string) => hasConnector(user, 'inventory.manage', server)
   const rows = async (sql: string, values: unknown[] = []) =>
     (await db.query(sql, values)).rows
   const [servers, containers, history, copies, managed] = await Promise.all([
@@ -106,11 +110,11 @@ export async function readStorage(user: User, db: Database = pool) {
     rows(
       `SELECT inventory.connector_id,inventory.project,inventory.application,inventory.data->>'name' AS container,inventory.data->>'state' AS state,
         inventory.data->'volumes' AS volumes,inventory.data->'folders' AS folders,s.name AS service,r.id AS resource,r.name AS database,
-        ($1::boolean OR (inventory.project IS NOT NULL AND ${visibleContainer})) AS visible
+        ($1::boolean OR inventory.connector_id=ANY($4::uuid[]) OR (inventory.project IS NOT NULL AND ${visibleContainer})) AS visible
        FROM (${inventoryQuery}) inventory LEFT JOIN services s ON s.project_slug=inventory.project AND s.slug=inventory.application
        LEFT JOIN database_resources r ON inventory.data->>'name'='kloud-'||r.engine||'-'||r.id
        WHERE inventory.data ? 'volumes' OR inventory.data ? 'folders'`,
-      [all, hasServer(user, 'projects.manage'), user.id],
+      [all, hasServer(user, 'projects.manage'), user.id, user.servers ?? []],
     ),
     rows('SELECT * FROM volume_history'),
     rows(
@@ -118,11 +122,14 @@ export async function readStorage(user: User, db: Database = pool) {
        UNION ALL SELECT to_connector,jsonb_array_elements_text(made->'volumes') FROM server_moves WHERE state='running'`,
     ),
     rows(
-      `SELECT p.slug FROM projects p LEFT JOIN memberships m ON m.project_slug=p.slug AND m.user_id=$1 WHERE $2::boolean OR m.role='admin'`,
+      `SELECT p.slug,($2::boolean OR m.role='admin') AS manage FROM projects p LEFT JOIN memberships m ON m.project_slug=p.slug AND m.user_id=$1 WHERE $2::boolean OR m.role IS NOT NULL`,
       [user.id, hasServer(user, 'projects.manage')],
     ),
   ])
-  const mine = new Set<string>(managed.map((row) => row.slug))
+  const open = new Set<string>(managed.map((row) => row.slug))
+  const mine = new Set<string>(
+    managed.filter((row) => row.manage).map((row) => row.slug),
+  )
   const key = (server: string, name: string) => `${server} ${name}`
   const last = new Map<string, any>(
     history.map((row) => [key(row.connector_id, row.name), row]),
@@ -130,11 +137,14 @@ export async function readStorage(user: User, db: Database = pool) {
   const kept = new Set(copies.map((row) => key(row.connector_id, row.name)))
   const describe = (row: any): UsedBy => ({
     name: row.database ?? row.service ?? row.container,
-    app: row.resource
-      ? { type: 'database', project: row.project, id: row.resource }
-      : row.service
-        ? { type: 'service', project: row.project, slug: row.application }
-        : null,
+    foreign: !!row.project && !open.has(row.project),
+    app: !open.has(row.project)
+      ? null
+      : row.resource
+        ? { type: 'database', project: row.project, id: row.resource }
+        : row.service
+          ? { type: 'service', project: row.project, slug: row.application }
+          : null,
     container: row.container,
     running: row.state === 'running',
   })
@@ -150,7 +160,6 @@ export async function readStorage(user: User, db: Database = pool) {
       folders.set(id, [...(folders.get(id) ?? []), row])
     }
   }
-  const anyone = hasServer(user, 'volumes.delete')
   const volumes: VolumeRow[] = []
   for (const server of servers) {
     const measured = new Map<string, MeasuredVolume>(
@@ -159,6 +168,7 @@ export async function readStorage(user: User, db: Database = pool) {
     const names = new Set(measured.keys())
     for (const id of users.keys())
       if (id.startsWith(`${server.id} `)) names.add(id.slice(37))
+    const anyone = hasConnector(user, 'volumes.delete', server.id)
     for (const name of names) {
       const id = key(server.id, name)
       const using = users.get(id) ?? []
@@ -167,7 +177,7 @@ export async function readStorage(user: User, db: Database = pool) {
       // Nobody gets to say that something is theirs when two projects had it.
       const owner = before && !before.shared ? before.project : null
       const own = !!owner && mine.has(owner)
-      if (!all && !visible.length && !(own && !using.length)) continue
+      if (!on(server.id) && !visible.length && !(own && !using.length)) continue
       const item = measured.get(name)
       const state = item?.kloud
         ? 'kloud'
@@ -189,7 +199,7 @@ export async function readStorage(user: User, db: Database = pool) {
         state,
         used_by: visible.map(describe),
         last:
-          before && (all || own)
+          before && (on(server.id) || own)
             ? { app: before.app_name, project: owner }
             : null,
         can_delete:
@@ -208,15 +218,15 @@ export async function readStorage(user: User, db: Database = pool) {
   ])
   return {
     servers: servers
-      .filter((server) => all || relevant.has(server.id))
+      .filter((server) => on(server.id) || relevant.has(server.id))
       .map((server) => ({
         id: server.id as string,
         name: server.name as string,
         measured: server.volumes_measured as Date | null,
         stale: server.stale as boolean,
         // How full the whole server is, is for those who look after it.
-        used: all ? (server.used as number | null) : null,
-        total: all ? (server.total as number | null) : null,
+        used: on(server.id) ? (server.used as number | null) : null,
+        total: on(server.id) ? (server.total as number | null) : null,
       })),
     volumes: volumes.sort((a, b) => (b.size ?? -1) - (a.size ?? -1)),
     folders: [...folders].map(([id, rows]) => ({
@@ -224,7 +234,8 @@ export async function readStorage(user: User, db: Database = pool) {
       path: id.slice(37),
       used_by: rows.map(describe),
     })),
-    everything: all,
+    // Whether there are servers that this person looks after.
+    everything: all || !!user.servers?.length,
   }
 }
 

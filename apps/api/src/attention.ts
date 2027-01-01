@@ -8,7 +8,7 @@ import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
 import { updateProblem } from './kloud-updates.js'
 import { failureReason, wasCancelled } from './deploy-steps.js'
-import { demandServer, hasServer } from './permissions.js'
+import { demandServer, hasConnector, hasServer } from './permissions.js'
 import { volumesOn } from './usage-limits.js'
 
 /**
@@ -101,11 +101,11 @@ async function listAttention(user: User): Promise<Attention[]> {
          WHERE r.project=ANY($1)`,
         [slugs],
       ),
-      manage
+      manage || user.servers?.length
         ? rows(
             `SELECT id,name,seen,capabilities,(seen IS NULL OR seen<now()-interval '1 minute') AS away,
-              EXISTS(SELECT 1 FROM spaces s) AS shared FROM connectors WHERE NOT revoked ORDER BY name`,
-            [],
+              EXISTS(SELECT 1 FROM spaces s) AS shared FROM connectors WHERE NOT revoked AND ($1::boolean OR id=ANY($2::uuid[])) ORDER BY name`,
+            [manage, user.servers ?? []],
           )
         : [],
       rows(
@@ -393,8 +393,8 @@ async function listAttention(user: User): Promise<Attention[]> {
       })
   }
   // Storage of apps is mentioned with the app. This is what is left.
-  if (hasServer(user, 'inventory.manage'))
-    for (const server of servers)
+  for (const server of servers)
+    if (hasConnector(user, 'inventory.manage', server.id))
       for (const volume of (await volumesOn(pool, server.id)).volumes)
         if (volume.over && !volume.used_by.some((item) => item.app))
           list.push({

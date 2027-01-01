@@ -70,6 +70,8 @@ export interface User {
   email?: string | null
   admin: boolean
   capabilities?: ServerCapability[]
+  /** Servers that this person manages without managing all of Kloud. */
+  servers?: string[]
 }
 export const serverCapabilities = [
   'dns.manage',
@@ -98,6 +100,12 @@ export const serverCapabilityLabels: Record<ServerCapability, string> = {
 }
 export const hasServer = (user: User, capability: ServerCapability) =>
   user.admin || !!user.capabilities?.includes(capability)
+/** Rights that somebody can also have for only some servers. */
+export const hasConnector = (
+  user: User,
+  capability: ServerCapability,
+  connector: string,
+) => hasServer(user, capability) || !!user.servers?.includes(connector)
 export const adminCapabilities: Record<string, ServerCapability> = {
   'git-connections': 'git.manage',
   dns: 'dns.manage',
@@ -305,6 +313,8 @@ export interface Connector extends ServerAddresses {
   discovery: boolean
   revoked: boolean
   stale: boolean
+  /** The dashboard of Kloud runs there. */
+  runs_kloud?: boolean
   capabilities: string[]
 }
 export type ResourceScope =
@@ -316,11 +326,13 @@ export function resourceBase(scope: ResourceScope) {
     : '/connectors/' + encodeURIComponent(scope.connector)
 }
 export const canBrowseConnectors = (user: User) =>
+  !!user.servers?.length ||
   ['connectors.manage', 'inventory.manage', 'connectors.operate'].some((cap) =>
     hasServer(user, cap as ServerCapability),
   )
-export const canBrowseConnectorResources = (user: User) =>
-  hasServer(user, 'inventory.manage') || hasServer(user, 'connectors.operate')
+export const canBrowseConnectorResources = (user: User, connector: string) =>
+  hasServer(user, 'inventory.manage') ||
+  hasConnector(user, 'connectors.operate', connector)
 export async function connectorSession(id: string) {
   const user = await session()
   const [projects, connector] = await Promise.all([
@@ -332,7 +344,7 @@ export async function connectorSession(id: string) {
 
 export async function connectorResourceSession(id: string) {
   const data = await connectorSession(id)
-  if (!canBrowseConnectorResources(data.user))
+  if (!canBrowseConnectorResources(data.user, id))
     throw redirect({
       to: '/servers/$serverId',
       params: { serverId: id },

@@ -23,6 +23,7 @@ import { volumeName } from './usage'
 
 interface UsedBy {
   name: string
+  foreign: boolean
   app: {
     type: 'service' | 'database'
     project: string
@@ -258,7 +259,7 @@ function StorageTable({
 
 /** Volumes in the groups of the Apps page. One server, or all of them. */
 export function StorageList({ server: only }: { server?: string }) {
-  const { projects, list, space } = useWorkspace()
+  const { projects, list, space, user } = useWorkspace()
   const [turn, setTurn] = useState(0),
     [filter, setFilter] = useState(''),
     [sort, setSort] = useState('size'),
@@ -268,7 +269,7 @@ export function StorageList({ server: only }: { server?: string }) {
   const { confirm, confirmationDialog } = useConfirmation()
   if (!data) return <ErrorMessage message={error} />
   // The page of a server shows all of it, other pages only the open space.
-  const own = !!only || space === ownSpace
+  const own = !!only || space === ownSpace || !!user.servers?.length
   const servers = new Map(data.servers.map((item) => [item.id, item]))
   const everything: Item[] = [
     ...data.volumes,
@@ -312,6 +313,7 @@ export function StorageList({ server: only }: { server?: string }) {
   const elsewhere = new Map<string, Item[]>()
   const rest = {
     unused: [] as Item[],
+    foreign: [] as Item[],
     other: [] as Item[],
     kloud: [] as Item[],
   }
@@ -334,6 +336,7 @@ export function StorageList({ server: only }: { server?: string }) {
       const from = item.last?.project
       if (from ? here.has(from) || own : own) rest.unused.push(item)
     } else if (!own) continue
+    else if (item.used_by.some((by) => by.foreign)) rest.foreign.push(item)
     else if (item.state === 'kloud') rest.kloud.push(item)
     else rest.other.push(item)
   }
@@ -390,6 +393,7 @@ export function StorageList({ server: only }: { server?: string }) {
     sections.length +
     elsewhere.size +
     rest.unused.length +
+    rest.foreign.length +
     rest.other.length +
     rest.kloud.length
   return (
@@ -460,6 +464,11 @@ export function StorageList({ server: only }: { server?: string }) {
         'Not used by any container',
         rest.unused,
         'Often left over from apps that were deleted. Look at what it was before you delete it.',
+      )}
+      {section(
+        'Apps of others on your servers',
+        rest.foreign,
+        'They are in spaces that you cannot open.',
       )}
       {section(
         'Containers that Kloud did not deploy',

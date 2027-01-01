@@ -14,7 +14,7 @@ export function connectorView(row: Record<string, unknown>, workspace = false) {
     'auto_update',
     'stale',
     ...(workspace
-      ? ['public_addresses', 'dns_targets', 'private_addresses']
+      ? ['public_addresses', 'dns_targets', 'private_addresses', 'runs_kloud']
       : []),
   ]
   return Object.fromEntries(
