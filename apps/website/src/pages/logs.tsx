@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { ContainerRow } from '../api'
-import { LogStream } from '../components/log-stream'
+import { LogStream, type LogMark } from '../components/log-stream'
 import { SearchSelect } from '../components/ui/search-select'
 import { Nothing } from '../page'
 
@@ -9,10 +9,13 @@ export function AppLogs({
   project,
   containers,
   name,
+  marks,
 }: {
   project: string
   containers: ContainerRow[]
   name: string
+  /** When a version went live. */
+  marks?: LogMark[]
 }) {
   const [chosen, setChosen] = useState('')
   const key = (item: ContainerRow) =>
@@ -29,6 +32,7 @@ export function AppLogs({
     )
   return (
     <LogStream
+      marks={marks}
       path={`/projects/${project}/containers/${key(current)}/logs`}
       label={`Log of ${current.data.name}`}
     >

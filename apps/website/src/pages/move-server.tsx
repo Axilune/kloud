@@ -200,6 +200,14 @@ export function MoveServer({
             />
           }
           title="Move to another server"
+          below={
+            (error || loadError || failure) && (
+              <>
+                <ErrorMessage message={error || loadError} />
+                {failure}
+              </>
+            )
+          }
           detail={
             <>
               Kloud copies the {kind} while it runs, and only leads visitors to
@@ -209,12 +217,6 @@ export function MoveServer({
         >
           {choose}
           {dialogs}
-          {(error || loadError || failure) && (
-            <div className="basis-full">
-              <ErrorMessage message={error || loadError} />
-              {failure}
-            </div>
-          )}
         </Row>
         {progress}
         {copies}

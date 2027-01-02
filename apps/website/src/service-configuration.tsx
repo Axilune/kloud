@@ -7,7 +7,11 @@ import {
 } from '@/components/ui/field'
 import { RepositorySource } from './pages/repository-source'
 import { BuildInputsFields, type SavedSecrets } from './build-inputs-fields'
-import { ErrorMessage } from './components'
+import { Link } from '@tanstack/react-router'
+import { bytes, ErrorMessage } from './components'
+import { Meter } from './components/meter'
+import { StateMark } from './components/state-mark'
+import type { Volume } from './workspace'
 import { useAction } from './use-action'
 import { Eye, Plus } from 'lucide-react'
 import { newServicePolicy } from './deployment-policy-fields'
@@ -936,7 +940,17 @@ export function HostField({
 }
 
 /** Folders of the app that are kept in a volume of its server. */
-export function VolumeFields({ value, onChange }: RuntimeProps) {
+export function VolumeFields({
+  value,
+  sizes,
+  server,
+  onChange,
+}: RuntimeProps & {
+  /** Of the volumes that the running app uses. */
+  sizes: Volume[]
+  server?: string
+}) {
+  const [open, setOpen] = useState<number>()
   const change = (
     index: number,
     patch: Partial<(typeof value.volumes)[number]>,
@@ -947,83 +961,160 @@ export function VolumeFields({ value, onChange }: RuntimeProps) {
         i === index ? { ...volume, ...patch } : volume,
       ),
     })
+  const writes = value.volumes.some((volume) => !volume.readOnly)
   return (
-    <Section
-      title="Folders that stay"
-      description="Files here survive a new deployment. Everything else in the app starts fresh each time."
-      action={
-        <Button
-          type="button"
-          onClick={() =>
-            onChange({
-              ...value,
-              volumes: [
-                ...value.volumes,
-                { source: 'data', target: '/data', readOnly: false },
-              ],
-            })
-          }
-        >
-          <Plus aria-hidden="true" />
-          Keep another folder
-        </Button>
-      }
-    >
-      {value.volumes.length ? (
-        <Card>
-          {value.volumes.map((volume, i) => (
-            <FieldGroup
-              key={i}
-              className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_160px_auto]"
-            >
-              <Field>
-                <FieldLabel>Folder in the app</FieldLabel>
-                <Input
-                  required
-                  placeholder="/data"
-                  value={volume.target}
-                  onChange={(e) => change(i, { target: e.target.value })}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>Kept in the volume</FieldLabel>
-                <Input
-                  required
-                  value={volume.source}
-                  onChange={(e) => change(i, { source: e.target.value })}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>The app</FieldLabel>
-                <SearchSelect
-                  value={String(volume.readOnly)}
-                  onChange={(e) =>
-                    change(i, { readOnly: e.target.value === 'true' })
+    <>
+      <Section
+        title="Folders that stay"
+        description="Files here survive a new deployment. Everything else in the app starts fresh each time."
+        action={
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => {
+              setOpen(value.volumes.length)
+              onChange({
+                ...value,
+                volumes: [
+                  ...value.volumes,
+                  { source: 'data', target: '/data', readOnly: false },
+                ],
+              })
+            }}
+          >
+            <Plus aria-hidden="true" />
+            Keep another folder
+          </Button>
+        }
+      >
+        {value.volumes.length ? (
+          <RowList>
+            {value.volumes.map((volume, i) => {
+              const size = sizes.find((item) => item.name === volume.source)
+              const editing = open === i
+              return (
+                <Row
+                  key={i}
+                  title={
+                    <span className="font-mono text-[13px]">
+                      {volume.target}
+                    </span>
                   }
+                  below={
+                    editing && (
+                      <FieldGroup className="grid items-end gap-3 pt-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_170px_auto]">
+                        <Field>
+                          <FieldLabel>Folder in the app</FieldLabel>
+                          <Input
+                            required
+                            placeholder="/data"
+                            value={volume.target}
+                            onChange={(e) =>
+                              change(i, { target: e.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field>
+                          <FieldLabel>Name of the volume</FieldLabel>
+                          <Input
+                            required
+                            value={volume.source}
+                            onChange={(e) =>
+                              change(i, { source: e.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field>
+                          <FieldLabel>The app</FieldLabel>
+                          <SearchSelect
+                            value={String(volume.readOnly)}
+                            onChange={(e) =>
+                              change(i, { readOnly: e.target.value === 'true' })
+                            }
+                          >
+                            <option value="false">Reads and writes</option>
+                            <option value="true">Only reads</option>
+                          </SearchSelect>
+                        </Field>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          aria-label={`Remove folder ${volume.target}`}
+                          onClick={() => {
+                            setOpen(undefined)
+                            onChange({
+                              ...value,
+                              volumes: value.volumes.filter((_, j) => j !== i),
+                            })
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </FieldGroup>
+                    )
+                  }
+                  detail={`Kept in the volume ${volume.source}${server ? ` on ${server}` : ''}${volume.readOnly ? ', the app only reads it' : ''}`}
                 >
-                  <option value="false">Reads and writes</option>
-                  <option value="true">Only reads</option>
-                </SearchSelect>
-              </Field>
-              <Button
-                type="button"
-                variant="ghost"
-                aria-label={`Remove folder ${volume.target}`}
-                onClick={() =>
-                  onChange({
-                    ...value,
-                    volumes: value.volumes.filter((_, j) => j !== i),
-                  })
-                }
-              >
-                Remove
-              </Button>
-            </FieldGroup>
-          ))}
+                  {size && (
+                    <div className="flex w-44 flex-col gap-1.5 text-[13px]">
+                      {bytes(size.size)}
+                      {size.share !== null && (
+                        <>
+                          <Meter
+                            label={`Size of ${volume.source}`}
+                            text={`${Math.round(size.share)}% of the server`}
+                            value={size.share}
+                            limit={size.limit}
+                          />
+                          <span className="text-[12.5px] text-muted-foreground">
+                            Warning at {size.limit}% of the server
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    aria-expanded={editing}
+                    aria-label={`${editing ? 'Close' : 'Change'} ${volume.target}`}
+                    onClick={() => setOpen(editing ? undefined : i)}
+                  >
+                    {editing ? 'Close' : 'Change'}
+                  </Button>
+                </Row>
+              )
+            })}
+          </RowList>
+        ) : (
+          <Nothing title="Nothing is kept yet" />
+        )}
+      </Section>
+      {!!value.volumes.length && (
+        <Card className="flex-row flex-wrap items-center gap-x-[18px] gap-y-3 px-[18px] py-3.5">
+          <div className="min-w-0 flex-[1_1_300px]">
+            <StateMark
+              state={writes ? 'new' : 'done'}
+              label={
+                writes
+                  ? 'Deploying needs a short pause while the app writes to a folder'
+                  : 'This does not get in the way of deploying without downtime'
+              }
+              className="text-sm font-semibold whitespace-normal text-foreground"
+            />
+            <p className="mt-[3px] ml-[18px] text-[13px] leading-normal text-muted-foreground">
+              {writes
+                ? 'Two versions writing at once could damage the files. For uploads, S3 storage avoids that.'
+                : 'The app only reads these folders, so two versions can run at once.'}
+            </p>
+          </div>
+          {writes && (
+            <Button asChild>
+              <Link to="/apps/new">Use S3 storage</Link>
+            </Button>
+          )}
         </Card>
-      ) : (
-        <Nothing title="Nothing is kept yet" />
       )}
-    </Section>
+    </>
   )
 }

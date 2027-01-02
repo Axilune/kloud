@@ -266,7 +266,7 @@ export function RunTable({
                   {run.status === 'skipped' ? (
                     <span
                       title={run.reason ?? undefined}
-                      className="block text-right text-[13px] text-muted-foreground"
+                      className="block text-right text-[13px] text-muted-foreground max-sm:hidden"
                     >
                       Nothing changed in its folders
                     </span>

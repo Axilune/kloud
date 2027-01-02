@@ -1,11 +1,12 @@
 import { AppSwitcher, ProjectArrows } from '../app-switcher'
 import type { Domain } from '@kloud/protocol/platform'
-import { useNavigate } from '@tanstack/react-router'
-import { Ellipsis, Globe, Rocket, RotateCw, Trash2 } from 'lucide-react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Ellipsis, Rocket, RotateCw, Trash2 } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
 import { useState } from 'react'
@@ -46,7 +47,7 @@ import { ServiceDomains, type AppRoute } from '../service-domains'
 import { ServiceListeners } from '../service-listeners'
 import { SiteFiles } from '../site-files'
 import { useAction } from '../use-action'
-import { ago, operateApp, useWorkspace } from '../workspace'
+import { ago, operateApp, useWorkspace, type AppRow } from '../workspace'
 import { EndedContainers } from './ended-containers'
 import { AppLogs } from './logs'
 import { Buckets, S3Connect } from './buckets'
@@ -219,6 +220,18 @@ export function AppPage({
     onChange: (value: PlatformConfig['runtime']) =>
       config && draft.setConfig({ ...config, runtime: value }),
   }
+  const stop = async (target: AppRow) => {
+    if (
+      await confirm({
+        title: `Stop ${name}?`,
+        description:
+          'Nobody can reach it until you start it again. Its files and settings stay.',
+        actionLabel: 'Stop',
+        variant: 'destructive',
+      })
+    )
+      void action.run('stop', () => operateApp(project, target, 'stop'))
+  }
   const restartable = !!app && ['running', 'failed'].includes(app.state)
   return (
     <Page
@@ -257,14 +270,6 @@ export function AppPage({
       bar={editing && <DraftBar draft={draft} />}
       actions={
         <>
-          {address && (
-            <Button asChild className="max-desk:hidden">
-              <a href={address.url!} target="_blank" rel="noreferrer">
-                <Globe aria-hidden="true" />
-                Open site
-              </a>
-            </Button>
-          )}
           {can &&
             app &&
             (restartable ? (
@@ -292,28 +297,34 @@ export function AppPage({
                 Start
               </Button>
             ) : null)}
-          {(address || (can && app && restartable)) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  className="desk:hidden"
-                  aria-label="More actions"
-                  disabled={!!action.busy}
-                >
-                  <Ellipsis aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44 border-border">
-                {address && (
-                  <DropdownMenuItem asChild>
-                    <a href={address.url!} target="_blank" rel="noreferrer">
-                      Open site
-                    </a>
-                  </DropdownMenuItem>
-                )}
-                {can && app && restartable && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                className="desk:order-last"
+                aria-label="More actions"
+                disabled={!!action.busy}
+              >
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44 border-border">
+              {address && (
+                <DropdownMenuItem asChild>
+                  <a href={address.url!} target="_blank" rel="noreferrer">
+                    Open site
+                  </a>
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem asChild>
+                <Link to="." search={{ tab: 'logs' }}>
+                  Read the log
+                </Link>
+              </DropdownMenuItem>
+              {can && app && restartable && (
+                <>
                   <DropdownMenuItem
+                    className="desk:hidden"
                     onSelect={() =>
                       void action.run('restart', () =>
                         operateApp(project, app, 'restart'),
@@ -322,10 +333,14 @@ export function AppPage({
                   >
                     Restart
                   </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => void stop(app)}>
+                    Stop
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
           {can && latest && (
             <Button
               variant="primary"
@@ -423,7 +438,17 @@ export function AppPage({
       )}
       {tab === 'logs' && (
         <>
-          <AppLogs project={project} containers={containers} name={name} />
+          <AppLogs
+            project={project}
+            containers={containers}
+            name={name}
+            marks={runs
+              .filter((run) => run.status === 'succeeded' && run.finished)
+              .map((run) => ({
+                at: run.finished!,
+                text: `${runTitle(notes.get(run.id))} went live`,
+              }))}
+          />
           <EndedContainers
             path={`/projects/${project}/ended`}
             query={`service=${encodeURIComponent(slug)}`}
@@ -477,6 +502,7 @@ export function AppPage({
           previous={latest}
           hosts={hosts ?? []}
           onChange={draft.setConfig}
+          published={live?.created}
           onPublished={refresh}
         />
       )}
@@ -524,8 +550,9 @@ export function AppPage({
       {tab === 'storage' && config && (
         <DraftForm draft={draft}>
           <VolumeFields
-            value={config.runtime}
-            onChange={(runtime) => draft.setConfig({ ...config, runtime })}
+            {...runtime}
+            sizes={app?.volumes ?? []}
+            server={app?.servers[0]}
           />
         </DraftForm>
       )}

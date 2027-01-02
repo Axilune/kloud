@@ -27,6 +27,36 @@ export async function readFolder(files: File[]): Promise<SiteEntry[]> {
   }))
 }
 
+/** What was dropped on the page: a folder, or folders and files together. */
+export async function readDropped(
+  entries: FileSystemEntry[],
+): Promise<SiteEntry[]> {
+  const found = new Map<string, File>()
+  const walk = async (entry: FileSystemEntry): Promise<void> => {
+    if (entry.isFile)
+      found.set(
+        entry.fullPath.replace(/^\//, ''),
+        await new Promise<File>((resolve, reject) =>
+          (entry as FileSystemFileEntry).file(resolve, reject),
+        ),
+      )
+    if (!entry.isDirectory || ignored.test(`/${entry.name}/`)) return
+    const reader = (entry as FileSystemDirectoryEntry).createReader()
+    // A browser gives them in parts, and an empty one is the last.
+    for (;;) {
+      const part = await new Promise<FileSystemEntry[]>((resolve, reject) =>
+        reader.readEntries(resolve, reject),
+      )
+      if (!part.length) return
+      for (const item of part) await walk(item)
+    }
+  }
+  for (const entry of entries) await walk(entry)
+  return sitePaths([...found.keys()], entries.length === 1).map(
+    ({ source, path }) => ({ path, content: found.get(source)! }),
+  )
+}
+
 export async function readZip(
   file: File,
   maxBytes: number,

@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react'
-import { FileArchive, FolderUp, Rocket, Trash2, Upload } from 'lucide-react'
+import { useRef, useState, type DragEvent } from 'react'
+import { File as FileIcon, Folder, Rocket, Trash2, Upload } from 'lucide-react'
 import { siteLimits } from '@kloud/protocol'
 import {
   platformConfigSchema,
@@ -8,9 +8,13 @@ import {
 import { api } from './api'
 import { bytes, ErrorMessage, usePolling } from './components'
 import { useConfirmation } from './components/ui/confirmation-dialog'
-import { Button, Checkbox, Input } from './components/ui/controls'
-import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
-import { Field, FieldLabel } from './components/ui/field'
+import { Button, Input } from './components/ui/controls'
+import { Badge } from './components/ui/badge'
+import { Card, TableCard } from './components/ui/card'
+import { SearchField } from './components/search-field'
+import { SettingRow } from './components/setting-row'
+import { Columns, Nothing, Section } from './page'
+import { cn } from '@/lib/utils'
 import {
   Table,
   TableBody,
@@ -20,7 +24,7 @@ import {
   TableRow,
 } from './components/ui/table'
 import { HostField, type Host } from './service-configuration'
-import { readFolder, readZip, type SiteEntry } from './site-upload'
+import { readDropped, readFolder, readZip, type SiteEntry } from './site-upload'
 
 interface SiteFileRow {
   path: string
@@ -33,6 +37,7 @@ export function SiteFiles({
   config,
   previous,
   hosts,
+  published,
   onChange,
   onPublished,
 }: {
@@ -41,6 +46,8 @@ export function SiteFiles({
   config: PlatformConfig
   previous?: string
   hosts: Host[]
+  /** When the live site was made. Files that are newer are not in it. */
+  published?: string
   onChange: (config: PlatformConfig) => void
   onPublished: () => void
 }) {
@@ -54,8 +61,7 @@ export function SiteFiles({
     refresh,
   )
   const files = useRef<HTMLInputElement>(null),
-    folder = useRef<HTMLInputElement>(null),
-    archive = useRef<HTMLInputElement>(null)
+    folder = useRef<HTMLInputElement>(null)
   const spa = config.source.type === 'static' && config.source.spa
   const [singlePage, setSinglePage] = useState<boolean>()
   const fallback = singlePage ?? spa
@@ -98,12 +104,16 @@ export function SiteFiles({
       }
       await Promise.all(Array.from({ length: 4 }, worker))
     })
-  const remove = (paths?: string[]) =>
+  const remove = (paths?: string[], folder?: string) =>
     run(async () => {
       if (
         !(await confirm({
-          title: paths ? 'Delete this file?' : 'Delete all files?',
-          description: `${paths ? paths.join(', ') : 'Every uploaded file'} will be removed. The live site changes only when you publish again.`,
+          title: folder
+            ? 'Delete this folder?'
+            : paths
+              ? 'Delete this file?'
+              : 'Delete all files?',
+          description: `${folder ? `${folder}, with ${paths!.length} ${paths!.length === 1 ? 'file' : 'files'} in it,` : paths ? paths.join(', ') : 'Every uploaded file'} will be removed. The live site changes only when you publish again.`,
           actionLabel: 'Delete',
           variant: 'destructive',
         }))
@@ -151,180 +161,319 @@ export function SiteFiles({
     return chosen
   }
   const busy = !!progress
+  const [find, setFind] = useState(''),
+    [open, setOpen] = useState<string[]>([]),
+    [over, setOver] = useState(false)
+  const all = data?.files ?? []
+  const isNew = (file: SiteFileRow) =>
+    !published || Date.parse(file.updated) > Date.parse(published)
+  const changed = all.filter(isNew)
+  const wanted = find.trim().toLowerCase()
+  const rows = siteRows(all, wanted, open)
+  /** One ZIP file is unpacked, and anything else is uploaded as it is. */
+  const add = (chosen: File[]) =>
+    chosen.length === 1 && /\.zip$/i.test(chosen[0]!.name)
+      ? upload(() => readZip(chosen[0]!, siteLimits.totalBytes))
+      : upload(async () =>
+          chosen.map((file) => ({ path: file.name, content: file })),
+        )
+  function drop(event: DragEvent) {
+    event.preventDefault()
+    setOver(false)
+    if (busy) return
+    // Both have to be read now, the browser empties them after this event.
+    const entries = [...event.dataTransfer.items].flatMap(
+      (item) => item.webkitGetAsEntry?.() ?? [],
+    )
+    const plain = [...event.dataTransfer.files]
+    if (!entries.some((entry) => entry.isDirectory)) return void add(plain)
+    void upload(() => readDropped(entries))
+  }
   return (
-    <div className="flex flex-col gap-4">
-      {confirmationDialog}
-      <Card className="flex flex-col gap-4">
-        <CardHeader>
-          <CardTitle asChild>
-            <h2 className="font-semibold">Site files</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-sm text-muted-foreground">
-            Upload files, a folder or a ZIP file with an index.html at the top
-            level. Uploading does not change the live site until you publish.
-          </p>
-          <Input
-            ref={files}
-            type="file"
-            multiple
-            className="hidden"
-            aria-label="Site files to upload"
-            onChange={(e) => {
-              const chosen = pick(e.currentTarget)
-              void upload(async () =>
-                chosen.map((file) => ({ path: file.name, content: file })),
-              )
-            }}
-          />
-          <Input
-            ref={folder}
-            type="file"
-            className="hidden"
-            aria-label="Site folder to upload"
-            {...{ webkitdirectory: '' }}
-            onChange={(e) => {
-              const chosen = pick(e.currentTarget)
-              void upload(() => readFolder(chosen))
-            }}
-          />
-          <Input
-            ref={archive}
-            type="file"
-            accept=".zip"
-            className="hidden"
-            aria-label="Site ZIP file to upload"
-            onChange={(e) => {
-              const chosen = pick(e.currentTarget)[0]
-              if (chosen)
-                void upload(() => readZip(chosen, siteLimits.totalBytes))
-            }}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => files.current?.click()}
-            >
-              <Upload data-icon="inline-start" />
-              Upload files
-            </Button>
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => folder.current?.click()}
-            >
-              <FolderUp data-icon="inline-start" />
-              Upload folder
-            </Button>
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={() => archive.current?.click()}
-            >
-              <FileArchive data-icon="inline-start" />
-              Upload ZIP
-            </Button>
-            {!!data?.files.length && (
+    <Columns
+      side={
+        <>
+          <Section title="Ready to publish">
+            <Card>
+              <div>
+                <div className="text-[22px] font-semibold">
+                  {!published
+                    ? `${all.length} ${all.length === 1 ? 'file' : 'files'}`
+                    : changed.length
+                      ? `${changed.length} ${changed.length === 1 ? 'file' : 'files'} changed`
+                      : 'No new files'}
+                </div>
+                <p className="mt-1 text-[13px] text-muted-foreground">
+                  {published && 'Since the site was last published. '}
+                  {bytes(total)} in total.
+                  {published && ' Files that you deleted are not counted.'}
+                </p>
+              </div>
+              <HostField config={config} hosts={hosts} onChange={onChange} />
               <Button
                 type="button"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => void remove()}
+                variant="primary"
+                disabled={busy || !all.length}
+                onClick={() => void publish()}
               >
-                <Trash2 data-icon="inline-start" />
-                Delete all
+                <Rocket aria-hidden="true" />
+                Publish
               </Button>
-            )}
-          </div>
-          {progress && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {progress}
-            </p>
-          )}
-          <ErrorMessage message={error || loadError} />
-          {data && !data.files.length && (
-            <p className="text-sm text-muted-foreground">
-              No files uploaded yet.
-            </p>
-          )}
-          {!!data?.files.length && (
-            <>
-              <p className="text-xs text-muted-foreground">
-                {data.files.length} files · {bytes(total)}
+              <p className="text-[13px] text-muted-foreground">
+                The site listens on port 80. Add a domain to reach it.
               </p>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Path</TableHead>
-                    <TableHead>Size</TableHead>
-                    <TableHead>Updated</TableHead>
-                    <TableHead>
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.files.map((file) => (
-                    <TableRow key={file.path}>
-                      <TableCell className="break-all">{file.path}</TableCell>
-                      <TableCell>{bytes(file.size)}</TableCell>
-                      <TableCell>
-                        {new Date(file.updated).toLocaleString()}
+            </Card>
+          </Section>
+          <Section title="Addresses without a file">
+            <Card>
+              <SettingRow
+                title="Open index.html instead"
+                detail="For single-page apps, where the site itself decides what an address shows. Used from the next time you publish."
+                checked={fallback}
+                disabled={busy}
+                onChange={setSinglePage}
+              />
+            </Card>
+          </Section>
+        </>
+      }
+    >
+      {confirmationDialog}
+      <ErrorMessage message={error || loadError} />
+      <div
+        onDragOver={(event) => {
+          event.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={drop}
+        className={cn(
+          'flex flex-col items-center gap-1.5 rounded-xl border border-dashed border-control px-5 py-[30px] text-center text-muted-foreground',
+          over && 'border-primary bg-selected',
+        )}
+      >
+        <Upload className="size-6" aria-hidden="true" />
+        <p className="font-semibold text-foreground">
+          Drop files, a folder or a ZIP here
+        </p>
+        <p className="text-[13px]">
+          With an index.html at the top level. Visitors see nothing until you
+          publish.
+        </p>
+        <Input
+          ref={files}
+          type="file"
+          multiple
+          className="hidden"
+          aria-label="Site files to upload"
+          onChange={(e) => {
+            const chosen = pick(e.currentTarget)
+            if (chosen.length) void add(chosen)
+          }}
+        />
+        <Input
+          ref={folder}
+          type="file"
+          className="hidden"
+          aria-label="Site folder to upload"
+          {...{ webkitdirectory: '' }}
+          onChange={(e) => {
+            const chosen = pick(e.currentTarget)
+            void upload(() => readFolder(chosen))
+          }}
+        />
+        <div className="mt-2 flex flex-wrap justify-center gap-2.5">
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => files.current?.click()}
+          >
+            Choose files
+          </Button>
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => folder.current?.click()}
+          >
+            Choose a folder
+          </Button>
+        </div>
+        <p role="status" className="text-[13px]">
+          {progress}
+        </p>
+      </div>
+      <Section
+        title="Files"
+        action={
+          !!all.length && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void remove()}
+            >
+              Delete all
+            </Button>
+          )
+        }
+      >
+        {!!all.length && (
+          <SearchField
+            label="Find a file"
+            value={find}
+            onChange={(event) => setFind(event.target.value)}
+          />
+        )}
+        {!all.length ? (
+          data && <Nothing title="No files uploaded yet" />
+        ) : !rows.length ? (
+          <Nothing title="No file matches that" />
+        ) : (
+          <TableCard>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Name</TableHead>
+                  <TableHead>Size</TableHead>
+                  <TableHead className="max-sm:hidden">
+                    Compared with the live site
+                  </TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {rows.map((row) => {
+                  const fresh = row.files.filter(isNew).length
+                  const shown = open.includes(row.path)
+                  return (
+                    <TableRow key={row.path}>
+                      <TableCell className="break-all whitespace-normal">
+                        <span
+                          className="flex items-center gap-2.5 font-mono text-[12.5px]"
+                          style={{ paddingLeft: row.depth * 20 }}
+                        >
+                          {row.folder ? (
+                            <>
+                              <Folder
+                                className="size-4 shrink-0 text-muted-foreground"
+                                aria-hidden="true"
+                              />
+                              <Button
+                                type="button"
+                                variant="link"
+                                aria-expanded={shown}
+                                className="justify-start text-left text-[12.5px] whitespace-normal text-foreground"
+                                onClick={() =>
+                                  setOpen(
+                                    shown
+                                      ? open.filter((item) => item !== row.path)
+                                      : [...open, row.path],
+                                  )
+                                }
+                              >
+                                {row.name}
+                              </Button>
+                            </>
+                          ) : (
+                            <>
+                              <FileIcon
+                                className="size-4 shrink-0 text-muted-foreground"
+                                aria-hidden="true"
+                              />
+                              {row.name}
+                            </>
+                          )}
+                        </span>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="text-[13px] text-muted-foreground">
+                        {row.folder
+                          ? `${row.files.length} ${row.files.length === 1 ? 'file' : 'files'}`
+                          : bytes(row.files[0]!.size)}
+                      </TableCell>
+                      <TableCell className="text-[13px] text-muted-foreground max-sm:hidden">
+                        {!published ? (
+                          'Not published yet'
+                        ) : fresh ? (
+                          <Badge variant="secondary" className="text-primary">
+                            {row.folder ? `${fresh} changed` : 'Changed'}
+                          </Badge>
+                        ) : (
+                          'Same'
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
                         <Button
                           type="button"
                           size="icon-sm"
                           variant="ghost"
                           disabled={busy}
-                          aria-label={`Delete ${file.path}`}
-                          onClick={() => void remove([file.path])}
+                          aria-label={`Delete ${row.path}`}
+                          onClick={() =>
+                            void remove(
+                              row.files.map((file) => file.path),
+                              row.folder ? row.path : undefined,
+                            )
+                          }
                         >
-                          <Trash2 />
+                          <Trash2 aria-hidden="true" />
                         </Button>
                       </TableCell>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </>
-          )}
-        </CardContent>
-      </Card>
-      <Card className="flex flex-col gap-4">
-        <CardHeader>
-          <CardTitle asChild>
-            <h2 className="font-semibold">Publish</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <HostField config={config} hosts={hosts} onChange={onChange} />
-          <Field orientation="horizontal">
-            <Checkbox
-              checked={fallback}
-              onCheckedChange={(value) => setSinglePage(value === true)}
-            />
-            <FieldLabel>
-              Single-page app: serve index.html for unknown paths
-            </FieldLabel>
-          </Field>
-          <p className="text-xs text-muted-foreground">
-            The site listens on container port 80. After publishing, add a
-            domain to reach it, or publish a port under Configuration.
-          </p>
-          <Button
-            type="button"
-            variant="primary"
-            disabled={busy || !data?.files.length}
-            onClick={() => void publish()}
-          >
-            <Rocket data-icon="inline-start" />
-            Publish site
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </TableCard>
+        )}
+      </Section>
+    </Columns>
   )
+}
+
+interface FileRow {
+  name: string
+  path: string
+  depth: number
+  folder: boolean
+  files: SiteFileRow[]
+}
+/** Folders first, with what is in the open ones right below them. */
+function siteRows(files: SiteFileRow[], wanted: string, open: string[]) {
+  if (wanted)
+    return files
+      .filter((file) => file.path.toLowerCase().includes(wanted))
+      .map<FileRow>((file) => ({
+        name: file.path,
+        path: file.path,
+        depth: 0,
+        folder: false,
+        files: [file],
+      }))
+  const inside = (items: SiteFileRow[], prefix: string, depth: number) => {
+    const folders = new Map<string, SiteFileRow[]>(),
+      here: FileRow[] = []
+    for (const file of items) {
+      const [name, ...rest] = file.path.slice(prefix.length).split('/')
+      if (rest.length) folders.set(name!, [...(folders.get(name!) ?? []), file])
+      else
+        here.push({
+          name: name!,
+          path: file.path,
+          depth,
+          folder: false,
+          files: [file],
+        })
+    }
+    const rows: FileRow[] = []
+    for (const [name, found] of folders) {
+      const path = prefix + name
+      rows.push({ name, path, depth, folder: true, files: found })
+      if (open.includes(path))
+        rows.push(...inside(found, `${path}/`, depth + 1))
+    }
+    return [...rows, ...here]
+  }
+  return inside(files, '', 0)
 }
