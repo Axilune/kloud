@@ -5,7 +5,8 @@ import { api } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
 import { Card, TableCard } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
-import { Button, Input } from '../components/ui/controls'
+import { SearchField } from '../components/search-field'
+import { Button, Checkbox } from '../components/ui/controls'
 import { SearchSelect } from '../components/ui/search-select'
 import {
   Table,
@@ -16,6 +17,7 @@ import {
   TableRow,
 } from '../components/ui/table'
 import { Filters, Nothing, Page, Row, RowList, Section } from '../page'
+import { part } from '../server-usage'
 import { useAction } from '../use-action'
 import { ago, appHref, ownSpace, useWorkspace } from '../workspace'
 import { cn } from '@/lib/utils'
@@ -71,54 +73,81 @@ interface Overview {
 const total = (items: Item[]) =>
   items.reduce((sum, item) => sum + (item.size ?? 0), 0)
 
-/** How full a server is, and how much of that is in volumes. */
-function ServerCard({ server, items }: { server: ServerRow; items: Item[] }) {
-  const volumes = total(items)
-  const percent =
-    server.used !== null && server.total
-      ? Math.round((server.used / server.total) * 100)
-      : null
+const isUnused = (item: Item) =>
+  item.state === 'unused' || item.state === 'kept'
+
+/** What fills a server: apps, volumes of nothing, and everything else. */
+function ServerBars({
+  servers,
+  volumes,
+}: {
+  servers: ServerRow[]
+  volumes: Item[]
+}) {
+  const parts = [
+    { name: 'Used by apps', color: 'bg-primary' },
+    { name: 'Used by nothing', color: 'bg-status-warning' },
+    { name: 'Docker images and the system', color: 'bg-dim' },
+  ]
   return (
     <Card>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="min-w-0 truncate" title={server.name}>
-          {server.name}
-        </h2>
-        {percent !== null && (
-          <span className="shrink-0 text-[13px] text-muted-foreground tabular-nums">
-            {percent}% full
-          </span>
-        )}
-      </div>
-      {percent !== null && (
-        <div
-          role="img"
-          aria-label={`${bytes(server.used!)} of ${bytes(server.total!)} used, ${bytes(volumes)} of that in volumes`}
-          className="flex h-2 overflow-hidden rounded-full bg-control"
-        >
-          <span
-            className="bg-primary"
-            style={{ width: `${(volumes / server.total!) * 100}%` }}
-          />
-          <span
-            className="bg-dim"
-            style={{
-              width: `${(Math.max(0, server.used! - volumes) / server.total!) * 100}%`,
-            }}
-          />
-        </div>
-      )}
-      <p className="text-[13px] text-muted-foreground tabular-nums">
-        {bytes(volumes)} in volumes
-        {percent !== null &&
-          `, ${bytes(Math.max(0, server.used! - volumes))} other files, ${bytes(server.total! - server.used!)} free`}
-      </p>
-      <p className="text-[13px] text-dim">
-        {server.measured
-          ? `Measured ${ago(server.measured)}, about once an hour`
-          : 'Not measured yet. This takes a few minutes after the server connects.'}
-        {server.stale && '. Offline now'}
-      </p>
+      {servers.map((server) => {
+        const own = volumes.filter((item) => item.server === server.id)
+        const unused = total(own.filter(isUnused))
+        const used = total(own) - unused
+        const known = server.used !== null && !!server.total
+        const sizes = [
+          used,
+          unused,
+          Math.max(0, (server.used ?? 0) - used - unused),
+        ]
+        const text = known
+          ? part(server.used!, server.total!)
+          : `${bytes(used + unused)} in volumes`
+        return (
+          <div key={server.id} className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <h2 className="min-w-0 break-words">{server.name}</h2>
+              <span className="text-[13px] text-muted-foreground">{text}</span>
+            </div>
+            {known && (
+              <div
+                role="img"
+                aria-label={`${text}. ${parts.map((item, index) => `${item.name}: ${bytes(sizes[index]!)}`).join(', ')}`}
+                className="flex h-3.5 gap-0.5 overflow-hidden rounded-md bg-border"
+              >
+                {parts.map((item, index) => (
+                  <span
+                    key={item.name}
+                    title={`${item.name}: ${bytes(sizes[index]!)}`}
+                    className={item.color}
+                    style={{
+                      width: `${(sizes[index]! / server.total!) * 100}%`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            <p className="text-[12.5px] text-dim">
+              {server.measured
+                ? `Measured ${ago(server.measured)}, about once an hour`
+                : 'Not measured yet. This takes a few minutes after the server connects.'}
+              {server.stale && '. Offline now'}
+            </p>
+          </div>
+        )
+      })}
+      <ul className="m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-[12.5px] text-muted-foreground">
+        {parts.map((item) => (
+          <li key={item.name} className="flex items-center gap-[7px]">
+            <span
+              aria-hidden="true"
+              className={cn('size-2.5 rounded-[3px]', item.color)}
+            />
+            {item.name}
+          </li>
+        ))}
+      </ul>
     </Card>
   )
 }
@@ -143,108 +172,152 @@ function Users({ item }: { item: Item }) {
     ))
   if (item.state === 'kloud') return 'Kloud itself'
   if (item.state === 'hidden') return 'A container that is not shown in Kloud'
-  const last = item.last && `. Last used by ${item.last.app}`
-  return item.state === 'kept' ? (
-    <>The old copy of an app that moved{last}</>
-  ) : (
-    <>Nothing{last}</>
-  )
+  if (item.state === 'kept')
+    return `The old copy of ${item.last?.app ?? 'an app'}, which moved. Remove it on the page of that app.`
+  return item.last
+    ? `Last used by ${item.last.app}`
+    : 'Kloud does not know what made it'
 }
 
+const keyOf = (item: Item) =>
+  `${item.server}/${item.folder ? 'folder' : 'volume'}/${item.name}`
+
 function StorageTable({
+  label,
+  use,
   items,
   servers,
   oneServer,
-  onDelete,
+  kind,
+  selected,
+  onSelect,
 }: {
+  label: string
+  /** The heading above what a volume is for. */
+  use: string
   items: Item[]
   servers: Map<string, ServerRow>
   oneServer: boolean
-  onDelete: (item: Item) => void
+  /** What the app that uses it is, such as PostgreSQL. */
+  kind?: (item: Item) => string | undefined
+  /** Only where something can be deleted. */
+  selected?: Set<string>
+  onSelect?: (items: Item[], on: boolean) => void
 }) {
   const [all, setAll] = useState(false)
   const shown = all ? items : items.slice(0, 20)
-  const deletes = items.some((item) => item.can_delete)
+  const most = Math.max(...items.map((item) => item.size ?? 0))
+  const possible = shown.filter((item) => item.can_delete)
+  const ticked = possible.filter((item) => selected?.has(keyOf(item)))
+  const choose = !!onSelect && !!possible.length
   return (
     <>
       <TableCard>
-        <Table className="table-fixed">
+        <Table aria-label={label}>
           <TableHeader>
             <TableRow>
-              <TableHead className="desk:w-[36%]">Volume</TableHead>
-              <TableHead className="w-28 text-right">Size</TableHead>
-              <TableHead className="max-desk:hidden">Used by</TableHead>
-              {!oneServer && (
-                <TableHead className="w-[18%] max-desk:hidden">
-                  Server
+              {choose && (
+                <TableHead className="w-8">
+                  <Checkbox
+                    aria-label="Select all volumes that can be deleted"
+                    checked={
+                      !ticked.length
+                        ? false
+                        : ticked.length === possible.length || 'indeterminate'
+                    }
+                    onCheckedChange={(on) => onSelect(possible, on === true)}
+                  />
                 </TableHead>
               )}
-              {deletes && (
-                <TableHead className="w-24">
-                  <span className="sr-only">Actions</span>
-                </TableHead>
+              <TableHead>Volume</TableHead>
+              <TableHead className="max-desk:hidden">{use}</TableHead>
+              <TableHead className="w-36">Size</TableHead>
+              {!oneServer && (
+                <TableHead className="max-desk:hidden">Server</TableHead>
               )}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.map((item) => (
-              <TableRow
-                key={`${item.server}/${item.folder ? 'folder' : 'volume'}/${item.name}`}
-              >
-                <TableCell>
-                  <code className="flex items-start gap-1.5 text-[13px] break-all whitespace-normal">
-                    {item.folder && (
-                      <Folder
-                        className="mt-0.5 size-3.5 shrink-0 text-dim"
-                        aria-label="Folder"
-                      />
-                    )}
-                    {item.folder ? item.name : volumeName(item.name)}
-                  </code>
-                  <span className="text-[13px] whitespace-normal text-dim desk:hidden">
-                    <Users item={item} />
-                    {!oneServer && `, ${servers.get(item.server)?.name}`}
-                  </span>
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  <span
-                    className={cn(
-                      'block',
-                      item.over && 'font-semibold text-status-warning',
-                      item.size === null && 'text-[13px] text-dim',
-                    )}
-                  >
-                    {item.size === null ? 'Not measured' : bytes(item.size)}
-                  </span>
-                  {item.share !== null && item.share >= 1 && (
-                    <span className="text-[13px] text-dim">
-                      {Math.round(item.share)}% of server
-                    </span>
+            {shown.map((item) => {
+              const name = item.folder ? item.name : volumeName(item.name)
+              const detail = kind?.(item)
+              return (
+                <TableRow key={keyOf(item)}>
+                  {choose && (
+                    <TableCell>
+                      {item.can_delete && (
+                        <Checkbox
+                          aria-label={`Select ${name}`}
+                          checked={!!selected?.has(keyOf(item))}
+                          onCheckedChange={(on) =>
+                            onSelect([item], on === true)
+                          }
+                        />
+                      )}
+                    </TableCell>
                   )}
-                </TableCell>
-                <TableCell className="break-words whitespace-normal text-muted-foreground max-desk:hidden">
-                  <Users item={item} />
-                </TableCell>
-                {!oneServer && (
-                  <TableCell className="break-words whitespace-normal text-muted-foreground max-desk:hidden">
-                    {servers.get(item.server)?.name}
+                  <TableCell className="whitespace-normal">
+                    <code className="flex items-start gap-1.5 text-[13px] [overflow-wrap:anywhere]">
+                      {item.folder && (
+                        <Folder
+                          className="mt-0.5 size-3.5 shrink-0 text-dim"
+                          aria-label="Folder"
+                        />
+                      )}
+                      {name}
+                    </code>
+                    {detail && (
+                      <span className="text-[12.5px] text-dim">{detail}</span>
+                    )}
+                    <span className="block text-[13px] text-dim desk:hidden">
+                      <Users item={item} />
+                      {!oneServer && `, on ${servers.get(item.server)?.name}`}
+                    </span>
                   </TableCell>
-                )}
-                {deletes && (
-                  <TableCell className="text-right">
-                    {item.can_delete && (
-                      <Button
-                        size="sm"
-                        aria-label={`Delete ${volumeName(item.name)}`}
-                        onClick={() => onDelete(item)}
+                  <TableCell className="break-words whitespace-normal text-muted-foreground max-desk:hidden">
+                    <Users item={item} />
+                  </TableCell>
+                  <TableCell className="min-w-[110px]">
+                    <span
+                      className={cn(
+                        item.over && 'font-semibold text-status-warning',
+                        item.size === null && 'text-[13px] text-dim',
+                      )}
+                    >
+                      {item.size === null ? 'Not measured' : bytes(item.size)}
+                    </span>
+                    {item.size !== null && (
+                      <div
+                        aria-hidden="true"
+                        className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-border"
                       >
-                        Delete
-                      </Button>
+                        <div
+                          className={cn(
+                            'h-full rounded-full',
+                            item.over || isUnused(item)
+                              ? 'bg-status-warning'
+                              : 'bg-primary',
+                          )}
+                          style={{
+                            width: `${most > 0 ? (item.size / most) * 100 : 0}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                    {item.share !== null && item.share >= 1 && (
+                      <span className="text-[12.5px] text-dim">
+                        {Math.round(item.share)}% of the server
+                      </span>
                     )}
                   </TableCell>
-                )}
-              </TableRow>
-            ))}
+                  {!oneServer && (
+                    <TableCell className="break-words whitespace-normal text-muted-foreground max-desk:hidden">
+                      {servers.get(item.server)?.name}
+                    </TableCell>
+                  )}
+                </TableRow>
+              )
+            })}
           </TableBody>
         </Table>
       </TableCard>
@@ -257,15 +330,16 @@ function StorageTable({
   )
 }
 
-/** Volumes in the groups of the Apps page. One server, or all of them. */
+/** Volumes by what uses them. Of one server, or of all of them. */
 export function StorageList({ server: only }: { server?: string }) {
   const { projects, list, space, user } = useWorkspace()
   const [turn, setTurn] = useState(0),
     [filter, setFilter] = useState(''),
     [sort, setSort] = useState('size'),
-    [chosen, setChosen] = useState('')
+    [chosen, setChosen] = useState(''),
+    [selected, setSelected] = useState(new Set<string>())
   const { data, error } = useLive<Overview>('/storage', turn)
-  const action = useAction(() => setTurn((n) => n + 1))
+  const action = useAction()
   const { confirm, confirmationDialog } = useConfirmation()
   if (!data) return <ErrorMessage message={error} />
   // The page of a server shows all of it, other pages only the open space.
@@ -286,6 +360,7 @@ export function StorageList({ server: only }: { server?: string }) {
       folder: true,
     })),
   ].filter((item) => !only || item.server === only)
+  const shownServers = data.servers.filter((item) => !only || item.id === only)
   const text = filter.trim().toLowerCase()
   const items = everything
     .filter(
@@ -309,9 +384,9 @@ export function StorageList({ server: only }: { server?: string }) {
   const spaceOf = new Map(
     list?.projects.map((item) => [item.slug, item.space ?? ownSpace]),
   )
-  const groups = new Map<string, { title: string; items: Item[] }>()
   const elsewhere = new Map<string, Item[]>()
   const rest = {
+    used: [] as Item[],
     unused: [] as Item[],
     foreign: [] as Item[],
     other: [] as Item[],
@@ -319,20 +394,12 @@ export function StorageList({ server: only }: { server?: string }) {
   }
   for (const item of items) {
     const slugs = item.used_by.flatMap((by) => (by.app ? [by.app.project] : []))
-    const project = slugs.map((slug) => here.get(slug)).find(Boolean)
-    if (project) {
-      const id = project.standalone ? '' : project.slug
-      const group = groups.get(id) ?? {
-        title: project.standalone ? 'Standalone' : project.name,
-        items: [],
-      }
-      group.items.push(item)
-      groups.set(id, group)
-    } else if (slugs.length) {
+    if (slugs.some((slug) => here.has(slug))) rest.used.push(item)
+    else if (slugs.length) {
       const id = spaceOf.get(slugs[0]!) ?? ''
       if (own && id && id !== ownSpace)
         elsewhere.set(id, [...(elsewhere.get(id) ?? []), item])
-    } else if (item.state === 'unused' || item.state === 'kept') {
+    } else if (isUnused(item)) {
       const from = item.last?.project
       if (from ? here.has(from) || own : own) rest.unused.push(item)
     } else if (!own) continue
@@ -340,35 +407,63 @@ export function StorageList({ server: only }: { server?: string }) {
     else if (item.state === 'kloud') rest.kloud.push(item)
     else rest.other.push(item)
   }
-  const sections = [...groups.values()].sort((a, b) =>
-    sort === 'size'
-      ? total(b.items) - total(a.items)
-      : a.title.localeCompare(b.title),
-  )
-  const remove = async (item: Item) => {
+  const deletable = rest.unused.filter((item) => item.can_delete)
+  // What is filtered away is not deleted along.
+  const chosenItems = deletable.filter((item) => selected.has(keyOf(item)))
+  const remove = async () => {
+    const one = chosenItems.length === 1
     if (
-      await confirm({
-        title: 'Delete this volume?',
+      !(await confirm({
+        title: one
+          ? 'Delete this volume?'
+          : `Delete these ${chosenItems.length} volumes?`,
         description: (
           <>
-            <code className="break-all">{volumeName(item.name)}</code> on{' '}
-            {servers.get(item.server)?.name}
-            {item.size !== null && `, with ${bytes(item.size)}`}
-            {item.last ? `, last used by ${item.last.app}` : ''}. Everything in
-            it is gone for good, and no backup of it is made.
+            {chosenItems.map((item) => (
+              <span key={keyOf(item)} className="block">
+                <code className="break-all">{volumeName(item.name)}</code> on{' '}
+                {servers.get(item.server)?.name}
+                {item.size !== null && `, with ${bytes(item.size)}`}
+                {item.last ? `, last used by ${item.last.app}` : ''}
+              </span>
+            ))}
+            <span className="mt-2 block">
+              Everything in {one ? 'it' : 'them'} is gone for good, and no
+              backup is made.
+            </span>
           </>
         ),
         actionLabel: 'Delete for good',
         variant: 'destructive',
-      })
+      }))
     )
-      void action.run('delete', () =>
-        api('/storage/delete', 'POST', {
+      return
+    await action.run('delete', async () => {
+      // One after the other, so that a problem stops the rest.
+      for (const item of chosenItems) {
+        await api('/storage/delete', 'POST', {
           server: item.server,
           name: item.name,
-        }),
-      )
+        })
+        setSelected((old) => {
+          const next = new Set(old)
+          next.delete(keyOf(item))
+          return next
+        })
+      }
+    })
+    // Also after a problem, as some of them can be gone by then.
+    setTurn((n) => n + 1)
   }
+  const kind = (item: Item) => {
+    const app = item.used_by.find((by) => by.app)?.app
+    return list?.apps.find(
+      (row) =>
+        row.project === app?.project &&
+        (app?.type === 'database' ? row.id === app.id : row.slug === app?.slug),
+    )?.kind
+  }
+  const table = { servers, oneServer: !!only || servers.size < 2, kind }
   const section = (title: string, rows: Item[], description?: ReactNode) =>
     !!rows.length && (
       <Section
@@ -376,21 +471,16 @@ export function StorageList({ server: only }: { server?: string }) {
         title={title}
         description={description}
         action={
-          <span className="text-[13px] text-muted-foreground tabular-nums">
+          <span className="text-[13px] text-muted-foreground">
             {bytes(total(rows))}
           </span>
         }
       >
-        <StorageTable
-          items={rows}
-          servers={servers}
-          oneServer={!!only || servers.size < 2}
-          onDelete={(item) => void remove(item)}
-        />
+        <StorageTable {...table} label={title} use="Used by" items={rows} />
       </Section>
     )
   const shown =
-    sections.length +
+    rest.used.length +
     elsewhere.size +
     rest.unused.length +
     rest.foreign.length +
@@ -400,24 +490,15 @@ export function StorageList({ server: only }: { server?: string }) {
     <>
       {confirmationDialog}
       <ErrorMessage message={error || action.error} />
-      {!only && own && data.everything && (
-        <div className="grid gap-4 desk:grid-cols-2">
-          {data.servers.map((server) => (
-            <ServerCard
-              key={server.id}
-              server={server}
-              items={data.volumes.filter((item) => item.server === server.id)}
-            />
-          ))}
-        </div>
+      {own && data.everything && !!shownServers.length && (
+        <ServerBars servers={shownServers} volumes={data.volumes} />
       )}
       {!!everything.length && (
         <Filters>
-          <Input
-            type="search"
-            aria-label="Filter volumes"
+          <SearchField
+            label="Filter volumes"
             placeholder="Filter by volume, app or server"
-            className="max-sm:col-span-2 sm:max-w-[340px]"
+            className="max-sm:col-span-2"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
@@ -459,12 +540,47 @@ export function StorageList({ server: only }: { server?: string }) {
           </p>
         </Nothing>
       )}
-      {sections.map((group) => section(group.title, group.items))}
-      {section(
-        'Not used by any container',
-        rest.unused,
-        'Often left over from apps that were deleted. Look at what it was before you delete it.',
+      {!!rest.unused.length && (
+        <Section
+          title="Used by nothing"
+          description={
+            deletable.length
+              ? `You get ${bytes(total(deletable))} back if you delete ${deletable.length === 1 ? 'this' : 'these'}. Look at what it was first: this cannot be undone.`
+              : 'Left over from apps that were deleted or moved.'
+          }
+          action={
+            !!deletable.length && (
+              <Button
+                variant="destructive"
+                disabled={!chosenItems.length || !!action.busy}
+                onClick={() => void remove()}
+              >
+                {action.busy
+                  ? 'Deleting…'
+                  : `Delete selected${chosenItems.length ? ` (${bytes(total(chosenItems))})` : ''}`}
+              </Button>
+            )
+          }
+        >
+          <StorageTable
+            {...table}
+            label="Used by nothing"
+            use="What it was"
+            items={rest.unused}
+            selected={selected}
+            onSelect={(items, on) =>
+              setSelected((old) => {
+                const next = new Set(old)
+                for (const item of items)
+                  if (on) next.add(keyOf(item))
+                  else next.delete(keyOf(item))
+                return next
+              })
+            }
+          />
+        </Section>
       )}
+      {section('In use', rest.used)}
       {section(
         'Apps of others on your servers',
         rest.foreign,
@@ -518,7 +634,10 @@ export function StorageList({ server: only }: { server?: string }) {
 
 export function StoragePage() {
   return (
-    <Page title="Storage">
+    <Page
+      title="Storage"
+      lead="Volumes keep the files of apps and databases when their container is replaced."
+    >
       <StorageList />
     </Page>
   )

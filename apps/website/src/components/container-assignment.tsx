@@ -52,10 +52,14 @@ export function ContainerAssignment({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" onClick={(event) => event.stopPropagation()}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={(event) => event.stopPropagation()}
+        >
           {container.assignment === 'manual'
-            ? 'Change assignment'
-            : 'Assign to project'}
+            ? 'Change the project'
+            : 'Give it to a project'}
           <span className="sr-only"> for {container.data.name}</span>
         </Button>
       </DialogTrigger>

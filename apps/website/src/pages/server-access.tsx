@@ -2,10 +2,11 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { api, type Connector } from '../api'
 import { ErrorMessage, useLive } from '../components'
+import { StateMark } from '../components/state-mark'
 import { Card } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button } from '../components/ui/controls'
-import { Facts } from '../page'
+import { Facts, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago } from '../workspace'
 import { Commands, JobLog, type Setup } from './add-server'
@@ -81,141 +82,156 @@ export function WayIn({ server }: { server: Connector }) {
     })
   const off = !!busy || working
   return (
-    <Card>
+    <Section
+      title="SSH for repairs"
+      description="Lets Kloud log in when its connector does not answer."
+    >
       {confirmationDialog}
-      <h2>SSH for repairs</h2>
-      {data && !access && (
-        <>
-          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-            Kloud cannot log in to this server. Everything works without it. It
-            only helps when the connector does not start any more.
-          </p>
-          <Button asChild className="self-start">
-            <Link to="/servers/add" search={{ server: server.id } as never}>
-              Let Kloud log in
-            </Link>
-          </Button>
-        </>
-      )}
-      {access && (
-        <>
-          <Facts
-            items={[
-              [
-                'Login',
-                `${access.username} at ${access.host}${access.port === 22 ? '' : `, port ${access.port}`}`,
-              ],
-              [
-                'With',
-                access.kind === 'key'
-                  ? `A key that Kloud made${access.username === 'root' ? '' : ', for a user that is as powerful as root'}`
-                  : 'The login that was entered, stored encrypted',
-              ],
-              [
-                'Connection',
-                access.post_quantum
-                  ? 'Encrypted, also against future quantum computers'
-                  : 'Encrypted, without post-quantum protection',
-              ],
-              ['Last used', access.used ? ago(access.used) : 'Never'],
-            ]}
-          />
-          {access.public_key && (
-            <Commands
-              label="Public key in authorized_keys"
-              text={access.public_key}
+      <Card>
+        {data && !access && (
+          <>
+            <div>
+              <p className="font-semibold">
+                Kloud cannot log in to this server
+              </p>
+              <p className="text-[13px] text-muted-foreground">
+                Everything works without it.
+              </p>
+            </div>
+            <Button asChild className="self-start">
+              <Link to="/servers/add" search={{ server: server.id } as never}>
+                Let Kloud log in
+              </Link>
+            </Button>
+          </>
+        )}
+        {access && (
+          <>
+            <StateMark
+              state="done"
+              label={`Kloud can log in as ${access.username}`}
+              className="whitespace-normal"
             />
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button disabled={off} onClick={() => void start()}>
-              {busy === 'check' ? 'Trying…' : 'Try it'}
-            </Button>
-            <Button
-              disabled={off}
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title: `Start the connector of ${server.name} again?`,
-                    description:
-                      'Your apps keep running. Kloud cannot show or change them for about a minute.',
-                    actionLabel: 'Start it again',
-                  })
-                )
-                  void start('repair')
-              }}
-            >
-              Start the connector again
-            </Button>
-            <Button
-              disabled={off}
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title:
-                      access.kind === 'key'
-                        ? 'Replace the key?'
-                        : 'Use a key instead?',
-                    description:
-                      access.kind === 'key'
-                        ? 'Kloud adds a new key, tries it, and then removes the old one from the server.'
-                        : 'Kloud makes a key for this server and lets it log in as root. It then forgets the login it has now.',
-                    actionLabel: 'Make a new key',
-                  })
-                )
-                  void start('keep')
-              }}
-            >
-              {access.kind === 'key' ? 'Replace the key' : 'Use a key instead'}
-            </Button>
-            <Button
-              variant="destructive"
-              disabled={off}
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title: 'Take this way in back?',
-                    description:
-                      access.kind === 'key'
-                        ? `Kloud removes its key${access.made_user ? ' and the user it made' : ''} from the server, and then forgets it. Other keys stay.`
-                        : 'Kloud forgets the login. Nothing changes on the server.',
-                    actionLabel: 'Remove',
-                    variant: 'destructive',
-                  })
-                )
-                  void (access.kind === 'key'
-                    ? start('forget')
-                    : run('forget', () =>
-                        api(`/connectors/${server.id}/ssh`, 'DELETE'),
-                      ))
-              }}
-            >
-              Remove
-            </Button>
-          </div>
-          {error && access.kind === 'key' && (
-            <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-              If the server is gone,{' '}
-              <Button
-                variant="link"
-                className="h-auto"
-                disabled={off}
-                onClick={() =>
-                  void run('drop', () =>
-                    api(`/connectors/${server.id}/ssh`, 'DELETE'),
-                  )
-                }
-              >
-                forget the key only in Kloud
+            <Facts
+              items={[
+                [
+                  'Login',
+                  `${access.username} at ${access.host}${access.port === 22 ? '' : `, port ${access.port}`}`,
+                ],
+                [
+                  'With',
+                  access.kind === 'key'
+                    ? `A key that Kloud made${access.username === 'root' ? '' : ', for a user that is as powerful as root'}`
+                    : 'The login that was entered, stored encrypted',
+                ],
+                [
+                  'Connection',
+                  access.post_quantum
+                    ? 'Encrypted, also against future quantum computers'
+                    : 'Encrypted, without post-quantum protection',
+                ],
+                ['Last used', access.used ? ago(access.used) : 'Never'],
+              ]}
+            />
+            {access.public_key && (
+              <Commands
+                label="Public key in authorized_keys"
+                text={access.public_key}
+              />
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button disabled={off} onClick={() => void start()}>
+                {busy === 'check' ? 'Trying…' : 'Try it'}
               </Button>
-              . It is then useless, but its line stays in authorized_keys.
-            </p>
-          )}
-        </>
-      )}
-      {job && <JobLog job={job} />}
-      {message && <p role="status">{message}</p>}
-      {job?.state === 'done' && <p role="status">Done.</p>}
-      <ErrorMessage message={error || job?.error || loadError} />
-    </Card>
+              <Button
+                disabled={off}
+                onClick={async () => {
+                  if (
+                    await confirm({
+                      title: `Start the connector of ${server.name} again?`,
+                      description:
+                        'Your apps keep running. Kloud cannot show or change them for about a minute.',
+                      actionLabel: 'Start it again',
+                    })
+                  )
+                    void start('repair')
+                }}
+              >
+                Start the connector again
+              </Button>
+              <Button
+                disabled={off}
+                onClick={async () => {
+                  if (
+                    await confirm({
+                      title:
+                        access.kind === 'key'
+                          ? 'Replace the key?'
+                          : 'Use a key instead?',
+                      description:
+                        access.kind === 'key'
+                          ? 'Kloud adds a new key, tries it, and then removes the old one from the server.'
+                          : 'Kloud makes a key for this server and lets it log in as root. It then forgets the login it has now.',
+                      actionLabel: 'Make a new key',
+                    })
+                  )
+                    void start('keep')
+                }}
+              >
+                {access.kind === 'key'
+                  ? 'Replace the key'
+                  : 'Use a key instead'}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={off}
+                onClick={async () => {
+                  if (
+                    await confirm({
+                      title: 'Take this way in back?',
+                      description:
+                        access.kind === 'key'
+                          ? `Kloud removes its key${access.made_user ? ' and the user it made' : ''} from the server, and then forgets it. Other keys stay.`
+                          : 'Kloud forgets the login. Nothing changes on the server.',
+                      actionLabel: 'Take it back',
+                      variant: 'destructive',
+                    })
+                  )
+                    void (access.kind === 'key'
+                      ? start('forget')
+                      : run('forget', () =>
+                          api(`/connectors/${server.id}/ssh`, 'DELETE'),
+                        ))
+                }}
+              >
+                Take it back
+              </Button>
+            </div>
+            {error && access.kind === 'key' && (
+              <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+                If the server is gone,{' '}
+                <Button
+                  variant="link"
+                  className="h-auto"
+                  disabled={off}
+                  onClick={() =>
+                    void run('drop', () =>
+                      api(`/connectors/${server.id}/ssh`, 'DELETE'),
+                    )
+                  }
+                >
+                  forget the key only in Kloud
+                </Button>
+                . It is then useless, but its line stays in authorized_keys.
+              </p>
+            )}
+          </>
+        )}
+        {job && <JobLog job={job} />}
+        {message && <p role="status">{message}</p>}
+        {job?.state === 'done' && <p role="status">Done.</p>}
+        <ErrorMessage message={error || job?.error || loadError} />
+      </Card>
+    </Section>
   )
 }

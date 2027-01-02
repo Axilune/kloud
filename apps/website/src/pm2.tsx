@@ -9,16 +9,20 @@ import {
   TableCell,
 } from '@/components/ui/table'
 import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
-import { TableCard } from './components/ui/card'
-import { StatusBadge } from './components/ui/status-badge'
+import { Card, TableCard } from './components/ui/card'
+import { CopyButton } from './components/copy-button'
+import { SearchField } from './components/search-field'
+import { StateMark, type State } from './components/state-mark'
 import { InventoryCard } from './components/inventory-card'
-import { Fragment, useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import {
   Activity,
   Globe,
+  Info,
   Pause,
   Play,
   RotateCw,
+  ScrollText,
   Square,
   Trash2,
 } from 'lucide-react'
@@ -31,6 +35,7 @@ import {
 } from '@kloud/protocol/pm2'
 import {
   api,
+  hasConnector,
   hasServer,
   resourceBase,
   organizationApiPath,
@@ -39,7 +44,10 @@ import {
   type Project,
   type User,
 } from './api'
-import { usePolling, ErrorMessage, Notice, bytes } from './components'
+import { usePolling, ErrorMessage, bytes } from './components'
+import { Nothing, Section } from './page'
+import { percent } from './server-usage'
+import { useAction } from './use-action'
 import { Button, Checkbox } from './components/ui/controls'
 import {
   Dialog,
@@ -86,14 +94,36 @@ const uptime = (workers: Pm2Worker[]) => {
       ? `${Math.floor(seconds / 60)}m`
       : `${Math.floor(seconds / 3600)}h`
 }
-const status = (app: Pm2App) =>
-  !app.present
-    ? 'Unavailable'
-    : stale(app)
-      ? 'Stale'
-      : new Set(app.workers.map((w) => w.status)).size > 1
-        ? 'Mixed'
-        : (app.workers[0]?.status ?? 'Unavailable')
+const crashing = (app: Pm2App) =>
+  app.present &&
+  !stale(app) &&
+  app.workers.some((w) => ['errored', 'waiting restart'].includes(w.status))
+const workerStates: Record<
+  Pm2Worker['status'],
+  { state: State; label: string }
+> = {
+  online: { state: 'running', label: 'Online' },
+  launching: { state: 'deploying', label: 'Starting' },
+  'waiting restart': { state: 'failed', label: 'Keeps crashing' },
+  errored: { state: 'failed', label: 'Keeps crashing' },
+  stopping: { state: 'deploying', label: 'Stopping' },
+  stopped: { state: 'stopped', label: 'Stopped' },
+  'one-launch-status': { state: 'deploying', label: 'Starting' },
+  unknown: { state: 'unreachable', label: 'Not known' },
+}
+const appState = (app: Pm2App): { state: State; label: string } => {
+  if (!app.present || !app.workers.length)
+    return { state: 'stopped', label: 'Not in PM2 now' }
+  if (stale(app)) return { state: 'unreachable', label: 'Not reachable' }
+  if (crashing(app)) return workerStates.errored
+  const online = app.workers.filter((w) => w.status === 'online').length
+  return online && online < app.workers.length
+    ? {
+        state: 'warning',
+        label: `${online} of ${app.workers.length} online`,
+      }
+    : workerStates[app.workers[0]!.status]
+}
 
 export function Pm2Page({
   user,
@@ -109,67 +139,163 @@ export function Pm2Page({
   const scope: ResourceScope = connector
     ? { kind: 'connector', connector: connector.id }
     : { kind: 'project', project: project! }
-  const [revision, setRevision] = useState(0)
+  const [revision, setRevision] = useState(0),
+    [find, setFind] = useState('')
   const { data, error } = usePolling<Pm2App[]>(
     resourceBase(scope) + '/pm2',
     revision,
   )
+  // In a project, only the window of an app knows what somebody may do.
+  const operate =
+    !!connector && hasConnector(user, 'connectors.operate', connector.id)
+  const text = find.trim().toLowerCase()
+  const shown = data?.filter((app) =>
+    [app.name, app.namespace, app.project_slug ?? ''].some((value) =>
+      value.toLowerCase().includes(text),
+    ),
+  )
+  const broken = operate ? data?.find(crashing) : undefined
   return (
     <>
-      <section className="min-w-0 flex flex-col gap-4">
-        <ErrorMessage message={error} />
-        {!data && !error && <p role="status">Loading PM2 applications…</p>}
-        {data?.length === 0 && (
-          <Notice
-            title={
-              connector
-                ? 'No PM2 applications discovered'
-                : 'No PM2 applications assigned'
-            }
-          >
+      {connector && (
+        <Card className="flex-row gap-3">
+          <Info
+            className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <p className="font-semibold">
+              These run on the server itself, without Docker
+            </p>
+            <p className="text-[13px] text-muted-foreground">
+              Kloud shows their logs, restarts them and gives them a domain.
+              Deploying them stays with you.
+            </p>
+          </div>
+        </Card>
+      )}
+      <ErrorMessage message={error} />
+      {!data && !error && <p role="status">Loading the apps of PM2…</p>}
+      {data?.length === 0 && (
+        <Nothing title="No apps of PM2">
+          <p className="max-w-[56ch] text-[13px] text-muted-foreground">
             {connector
-              ? 'Enable PM2 and discovery on this connector to collect unassigned applications.'
-              : 'Enable PM2 and discovery on your connector, then assign apps in Administration / Inventory.'}
-          </Notice>
-        )}
-        {data && data.length > 0 && (
-          <TableCard>
-            <Table className="w-full text-left text-sm">
-              <TableHeader className="border-b border-border text-muted-foreground">
-                <TableRow>
-                  {[
-                    'Application',
-                    connector ? 'Project' : 'Host',
-                    'Status',
-                    'Workers',
-                    'CPU',
-                    'Memory',
-                    'Uptime',
-                    'Restarts',
-                  ].map((label) => (
-                    <TableHead key={label} scope="col" className="p-3">
-                      {label}
+              ? connector.discovery
+                ? 'Nothing runs in PM2 on this server now.'
+                : 'Apps without a project are hidden. Turn on containers that Kloud did not deploy in the settings of this server to see them.'
+              : 'Somebody who manages the servers can give this project one.'}
+          </p>
+        </Nothing>
+      )}
+      {!!data?.length && (
+        <Section
+          title="Apps of PM2"
+          action={
+            data.length > 1 && (
+              <SearchField
+                label="Find an app"
+                value={find}
+                onChange={(event) => setFind(event.target.value)}
+              />
+            )
+          }
+        >
+          {shown!.length ? (
+            <TableCard>
+              <Table aria-label="Apps of PM2">
+                <TableHeader>
+                  <TableRow>
+                    {[
+                      'App',
+                      connector ? 'Project' : 'Server',
+                      'Memory',
+                      'Processor',
+                      'Restarts',
+                      'State',
+                    ].map((label) => (
+                      <TableHead key={label}>{label}</TableHead>
+                    ))}
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
                     </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shown!.map((app) => (
+                    <Pm2Row
+                      key={app.id}
+                      app={app}
+                      scope={scope}
+                      projects={projects}
+                      publish={hasServer(user, 'connectors.manage')}
+                      operate={operate}
+                      refresh={() => setRevision((v) => v + 1)}
+                    />
                   ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {data.map((app) => (
-                  <Pm2Row
-                    key={app.id}
-                    app={app}
-                    scope={scope}
-                    projects={projects}
-                    publish={hasServer(user, 'connectors.manage')}
-                    refresh={() => setRevision((v) => v + 1)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </TableCard>
-        )}
-      </section>
+                </TableBody>
+              </Table>
+            </TableCard>
+          ) : (
+            <Nothing title="No app matches that" />
+          )}
+        </Section>
+      )}
+      {broken && <LastLines key={broken.id} app={broken} scope={scope} />}
     </>
+  )
+}
+
+/** What an app wrote to its error log before it crashed. */
+function LastLines({ app, scope }: { app: Pm2App; scope: ResourceScope }) {
+  const [output, setOutput] = useState<string>(),
+    [error, setError] = useState('')
+  useEffect(() => {
+    const source = new EventSource(
+      organizationApiPath(
+        `${resourceBase(scope)}/pm2/${app.id}/logs?stream=stderr`,
+      ),
+    )
+    source.onmessage = (event) => {
+      const data = JSON.parse(event.data) as Pm2Logs
+      setOutput(data.output)
+      setError(data.unavailable ? 'Its error log cannot be read.' : '')
+    }
+    const fail = () => {
+      source.close()
+      setError('Its error log cannot be read now.')
+    }
+    source.addEventListener('unavailable', fail)
+    source.onerror = fail
+    return () => source.close()
+  }, [app.id])
+  const lines = output?.trimEnd().split('\n').slice(-20).join('\n')
+  return (
+    <Section
+      title={`Last lines of ${app.name}`}
+      description="From its error log."
+      action={
+        lines && (
+          <CopyButton text={lines} label="Copy the log" variant="secondary">
+            Copy the log
+          </CopyButton>
+        )
+      }
+    >
+      {error ? (
+        <p role="status" className="text-[13px] text-muted-foreground">
+          {error}
+        </p>
+      ) : (
+        <pre
+          tabIndex={0}
+          aria-label={`Last lines of ${app.name}`}
+          className="max-h-80 overflow-auto rounded-xl border border-border bg-rail p-4 font-mono text-[12.5px] leading-relaxed [overflow-wrap:anywhere] whitespace-pre-wrap"
+        >
+          {lines ?? 'Loading…'}
+          {lines === '' && 'It wrote nothing there.'}
+        </pre>
+      )}
+    </Section>
   )
 }
 
@@ -178,6 +304,7 @@ function Pm2Row({
   scope,
   projects,
   publish,
+  operate,
   refresh,
 }: {
   app: Pm2App
@@ -185,78 +312,116 @@ function Pm2Row({
   projects: Project[]
   /** Whether this person may open something on a server to the internet. */
   publish: boolean
+  /** Whether they may restart it right from the list. */
+  operate: boolean
   refresh: () => void
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  const { busy, error, run } = useAction(refresh)
   const current = app.present && !stale(app)
-  const cpu = app.workers.some((w) => w.cpu !== null)
-    ? `${app.workers.reduce((v, w) => v + (w.cpu ?? 0), 0).toFixed(1)}%`
-    : '—'
-  const memory = app.workers.some((w) => w.memory !== null)
-    ? bytes(app.workers.reduce((v, w) => v + (w.memory ?? 0), 0))
-    : '—'
+  const sum = (pick: (worker: Pm2Worker) => number | null) =>
+    current && app.workers.some((w) => pick(w) !== null)
+      ? app.workers.reduce((total, w) => total + (pick(w) ?? 0), 0)
+      : null
+  const cpu = sum((w) => w.cpu),
+    restarts = sum((w) => w.restarts)
+  const project = projects.find((item) => item.slug === app.project_slug)
   return (
-    <Fragment>
-      <TableRow
-        className="cursor-pointer border-b border-border hover:bg-muted focus-within:bg-muted"
-        onClick={() => setOpen(true)}
-      >
-        <TableCell className="p-3">
+    <TableRow>
+      <TableCell className="min-w-[200px] whitespace-normal">
+        <Button
+          ref={trigger}
+          variant="link"
+          className="h-auto text-left font-semibold break-all whitespace-normal text-foreground"
+          aria-label={`Open ${app.name}`}
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
+          {app.name}
+        </Button>
+        <div className="text-[12.5px] text-dim">
+          {app.namespace}, {app.workers.length}{' '}
+          {app.workers.length === 1 ? 'worker' : 'workers'}
+          {current &&
+            uptime(app.workers) !== '—' &&
+            `, up for ${uptime(app.workers)}`}
+        </div>
+        <ErrorMessage message={error} />
+      </TableCell>
+      <TableCell>
+        {scope.kind === 'project' ? (
+          (app.host ?? app.connector_name)
+        ) : project ? (
+          <Link
+            className="text-primary hover:text-link-hover"
+            to="/projects/$projectSlug"
+            params={{ projectSlug: project.slug }}
+          >
+            {project.name}
+          </Link>
+        ) : (
+          <span className="text-dim">{app.project_slug ?? 'None'}</span>
+        )}
+      </TableCell>
+      <TableCell>{bytes(sum((w) => w.memory))}</TableCell>
+      <TableCell>{cpu === null ? '—' : percent(cpu)}</TableCell>
+      <TableCell className={crashing(app) ? 'text-status-danger' : undefined}>
+        {restarts === null
+          ? '—'
+          : restarts
+            ? `${restarts} ${restarts === 1 ? 'time' : 'times'}`
+            : 'None'}
+      </TableCell>
+      <TableCell>
+        <StateMark {...appState(app)} />
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center justify-end gap-1">
+          {operate && (
+            <Button
+              size="sm"
+              disabled={!current || !!busy}
+              aria-label={`Restart ${app.name}`}
+              onClick={() =>
+                void run('restart', async () => {
+                  const { results } = await api<Pm2Result>(
+                    `${resourceBase(scope)}/pm2/${app.id}/operation`,
+                    'POST',
+                    { action: 'restart' },
+                  )
+                  const failed = results.filter((item) => !item.ok)
+                  if (failed.length)
+                    throw new Error(
+                      `Not every worker started again: ${failed.map((item) => `#${item.id}`).join(', ')}`,
+                    )
+                })
+              }
+            >
+              {busy ? 'Restarting…' : 'Restart'}
+            </Button>
+          )}
           <Button
-            ref={trigger}
-
-            variant="link"
-            aria-label={`Open ${app.name}`}
-            aria-haspopup="dialog"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Log of ${app.name}`}
+            title="Log"
             onClick={() => setOpen(true)}
           >
-            {app.name}
+            <ScrollText aria-hidden="true" />
           </Button>
-          <p className="mt-1 text-xs text-muted-foreground">{app.namespace}</p>
-        </TableCell>
-        <TableCell className="p-3">
-          {scope.kind === 'connector' ? (
-            app.project_slug &&
-            projects.some((p) => p.slug === app.project_slug) ? (
-              <Link
-                onClick={(event) => event.stopPropagation()}
-                className="hover:underline"
-                to="/projects/$projectSlug"
-                params={{ projectSlug: app.project_slug }}
-              >
-                {projects.find((p) => p.slug === app.project_slug)?.name}
-              </Link>
-            ) : (
-              (app.project_slug ?? 'Unassigned')
-            )
-          ) : (
-            (app.host ?? app.connector_name)
-          )}
-        </TableCell>
-        <TableCell className="p-3">
-          <StatusBadge>{status(app)}</StatusBadge>
-        </TableCell>
-        <TableCell className="p-3">{app.workers.length}</TableCell>
-        <TableCell className="p-3">{current ? cpu : '—'}</TableCell>
-        <TableCell className="p-3">{current ? memory : '—'}</TableCell>
-        <TableCell className="p-3">
-          {current ? uptime(app.workers) : '—'}
-        </TableCell>
-        <TableCell className="p-3">
-          {current ? app.workers.reduce((v, w) => v + w.restarts, 0) : '—'}
-        </TableCell>
-      </TableRow>
-      <Pm2Operations
-        app={app}
-        scope={scope}
-        publish={publish}
-        refresh={refresh}
-        open={open}
-        onOpenChange={setOpen}
-        trigger={trigger}
-      />
-    </Fragment>
+        </div>
+        <Pm2Operations
+          app={app}
+          scope={scope}
+          publish={publish}
+          refresh={refresh}
+          open={open}
+          onOpenChange={setOpen}
+          trigger={trigger}
+        />
+      </TableCell>
+    </TableRow>
   )
 }
 
@@ -389,7 +554,7 @@ function Pm2Operations({
               {current && (
                 <>
                   {' '}
-                  · <StatusBadge>{worker.status}</StatusBadge>
+                  · <StateMark {...workerStates[worker.status]} />
                 </>
               )}{' '}
               · CPU {current && worker.cpu !== null ? `${worker.cpu}%` : '—'} ·
@@ -699,7 +864,7 @@ export function Pm2Inventory({ projects }: { projects: Project[] }) {
           name={app.name}
           icon={Activity}
           metadata={`${app.namespace} · ${app.host ?? app.connector_name}`}
-          status={<StatusBadge>{status(app)}</StatusBadge>}
+          status={<StateMark {...appState(app)} />}
           onSubmit={(e) => {
             e.preventDefault()
             void assign(

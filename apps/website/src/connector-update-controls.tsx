@@ -1,17 +1,16 @@
-import {
-  Field,
-  FieldContent,
-  FieldLabel,
-  FieldDescription,
-} from './components/ui/field'
 import { useState } from 'react'
+import { imageTag } from '@kloud/protocol/version'
 import { api, hasConnector, type Connector, type User } from './api'
-import { Button, Checkbox } from './components/ui/controls'
 import { ErrorMessage } from './components'
 import { connectorUpdate } from './components/connector-token'
+import { SettingRow } from './components/setting-row'
+import { Card } from './components/ui/card'
+import { Button } from './components/ui/controls'
 import { useKloudVersion } from './kloud-version'
+import { Facts } from './page'
 import { Commands } from './pages/add-server'
-import { imageTag } from '@kloud/protocol/version'
+import { connectorVersion } from './server-state'
+import { ago } from './workspace'
 
 export function ConnectorUpdateControls({
   connector,
@@ -58,75 +57,51 @@ export function ConnectorUpdateControls({
     }
   }
   return (
-    <section
-      className="flex flex-col gap-3 border-t border-border pt-4"
-      aria-label="Connector version and updates"
-    >
-      <h2 className="font-semibold">Version and updates</h2>
-      <dl className="grid gap-3 sm:grid-cols-2">
-        <div>
-          <dt className="text-sm text-muted-foreground">Running version</dt>
-          <dd>
-            {status?.version.replace(/-source$/, ', built from source') ??
-              'Not reported by this connector'}
-          </dd>
-        </div>
-        <div>
-          <dt className="text-sm text-muted-foreground">Commit</dt>
-          <dd className="break-all font-mono text-sm">
-            {status?.revision ?? 'Unknown'}
-          </dd>
-        </div>
-        {status?.started_at && (
-          <div>
-            <dt className="text-sm text-muted-foreground">Started</dt>
-            <dd>{new Date(status.started_at).toLocaleString()}</dd>
-          </div>
-        )}
-        {updater?.checked_at && (
-          <div>
-            <dt className="text-sm text-muted-foreground">Last update check</dt>
-            <dd>
-              {new Date(updater.checked_at).toLocaleString()} ({updater.state})
-            </dd>
-          </div>
-        )}
-      </dl>
+    <Card role="region" aria-label="Connector version and updates">
+      <h2>Connector</h2>
       {updater?.configured ? (
-        <>
-          <Field orientation="horizontal" data-disabled={!editable || busy}>
-            <Checkbox
-              checked={enabled}
-              disabled={!editable || busy}
-              onCheckedChange={(value) =>
-                void save('configure', value === true)
-              }
-            />
-            <FieldContent>
-              <FieldLabel>Update by itself</FieldLabel>
-              <FieldDescription>
-                It installs the release that the dashboard runs, once its jobs
-                are finished. If that does not start, it goes back to this one.
-              </FieldDescription>
-            </FieldContent>
-          </Field>
-          {editable && (
-            <div>
-              <Button
-                disabled={
-                  busy || connector.stale || updater.state === 'checking'
-                }
-                onClick={() => void save('check')}
-              >
-                Check for updates now
-              </Button>
-            </div>
-          )}
-        </>
+        <SettingRow
+          title="Update by itself"
+          detail="To the release of the dashboard, once its jobs are finished. If that does not start, it goes back to this one."
+          checked={enabled}
+          disabled={!editable || busy}
+          onChange={(value) => void save('configure', value)}
+        />
       ) : (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-[13px] text-muted-foreground">
           This connector has no updater, so it has to be updated on the server.
         </p>
+      )}
+      <Facts
+        items={[
+          [
+            'Version',
+            status
+              ? connectorVersion(status.version)
+              : 'Not reported by this connector',
+          ],
+          !!status && [
+            'Commit',
+            <code className="text-[12.5px]">
+              {status.revision.slice(0, 12)}
+            </code>,
+          ],
+          !!status?.started_at && ['Started', ago(status.started_at)],
+          !!updater?.checked_at && [
+            'Checked',
+            updater.state === 'checking' ? 'Now' : ago(updater.checked_at),
+          ],
+          !!updater?.completed_at && ['Last update', ago(updater.completed_at)],
+        ]}
+      />
+      {editable && updater?.configured && (
+        <Button
+          className="self-start"
+          disabled={busy || connector.stale || updater.state === 'checking'}
+          onClick={() => void save('check')}
+        >
+          Check for updates now
+        </Button>
       )}
       <ErrorMessage message={error || updater?.error || ''} />
       {editable &&
@@ -134,7 +109,7 @@ export function ConnectorUpdateControls({
         status &&
         (!updater?.configured || !!updater.error) && (
           <div className="flex min-w-0 flex-col gap-2">
-            <p className="text-sm text-muted-foreground">
+            <p className="text-[13px] text-muted-foreground">
               To update it by hand, run this on the server as root. Use the
               folder of the connector if it is another one.
             </p>
@@ -144,7 +119,11 @@ export function ConnectorUpdateControls({
             />
           </div>
         )}
-      {message && <p role="status">{message}</p>}
-    </section>
+      {message && (
+        <p role="status" className="text-[13px]">
+          {message}
+        </p>
+      )}
+    </Card>
   )
 }

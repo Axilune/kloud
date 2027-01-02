@@ -40,19 +40,25 @@ export function ContainerOperations({
   open: controlledOpen,
   onOpenChange,
   trigger,
+  start = 'logs',
 }: {
   scope: ResourceScope
   container: ContainerRow
+  /** What it shows first. */
+  start?: 'logs' | 'terminal'
   open?: boolean
   onOpenChange?: (open: boolean) => void
   trigger?: RefObject<HTMLButtonElement | null>
 }) {
   const { confirm: confirmAction, confirmationDialog } = useConfirmation()
   const [internalOpen, setInternalOpen] = useState(false),
-    [mode, setMode] = useState('logs'),
+    [mode, setMode] = useState<string>(start),
     [output, setOutput] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (controlledOpen) setMode(start)
+  }, [controlledOpen, start])
   const service = swarmService(container.data.name)
   const open = controlledOpen ?? internalOpen
   const setOpen = onOpenChange ?? setInternalOpen
