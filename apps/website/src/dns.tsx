@@ -21,7 +21,7 @@ import { TableCard, Card } from './components/ui/card'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ChevronRight, Folder, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import {
   dnsActions,
   dnsFields,
@@ -735,25 +735,27 @@ function DnsRecords({
               <option key={t}>{t}</option>
             ))}
           </SearchSelect>
-          <ToggleGroup
-            type="single"
-            aria-label="What it is for"
-            value={use}
-            onValueChange={(value) => value && setUse(value)}
-          >
-            <ToggleGroupItem value="all">All</ToggleGroupItem>
-            <ToggleGroupItem value="apps">For apps</ToggleGroupItem>
-            <ToggleGroupItem value="other">Others</ToggleGroupItem>
-          </ToggleGroup>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Read the records again"
-            title="Read the records again"
-            onClick={refresh}
-          >
-            <RefreshCw aria-hidden="true" />
-          </Button>
+          <div className="flex items-center gap-2 max-sm:col-span-2">
+            <ToggleGroup
+              type="single"
+              aria-label="What it is for"
+              value={use}
+              onValueChange={(value) => value && setUse(value)}
+            >
+              <ToggleGroupItem value="all">All</ToggleGroupItem>
+              <ToggleGroupItem value="apps">For apps</ToggleGroupItem>
+              <ToggleGroupItem value="other">Others</ToggleGroupItem>
+            </ToggleGroup>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Read the records again"
+              title="Read the records again"
+              onClick={refresh}
+            >
+              <RefreshCw aria-hidden="true" />
+            </Button>
+          </div>
         </Filters>
         {open.map((fix) => (
           <Card
@@ -1010,6 +1012,12 @@ function ZoneAccess({ zone }: { zone: ZoneChoice }) {
         <RowList>
           {shown.map((row) => (
             <Row
+              icon={
+                <Folder
+                  className="size-4 shrink-0 self-center text-dim"
+                  aria-hidden="true"
+                />
+              }
               key={row.project}
               title={nameOf(row.project)}
               detail={row.rules

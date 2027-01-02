@@ -182,7 +182,7 @@ export function routeState(route: AppRoute): { state: State; label?: string } {
     return details.certificate_state === 'error'
       ? { state: 'failed', label: 'No certificate' }
       : { state: 'deploying', label: 'Getting a certificate' }
-  return { state: 'running', label: 'Works' }
+  return { state: 'done', label: 'Works' }
 }
 export function routeCertificate({ details }: AppRoute) {
   if (!details) return ''

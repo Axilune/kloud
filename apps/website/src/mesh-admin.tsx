@@ -75,7 +75,7 @@ function stateOf(node: MeshServer): { state: State; label: string } {
   if (!node.reporting)
     return { state: 'unreachable', label: 'Waiting for the server' }
   return node.connected.length
-    ? { state: 'running', label: 'Connected' }
+    ? { state: 'done', label: 'Connected' }
     : { state: 'deploying', label: 'No other server yet' }
 }
 
@@ -95,7 +95,10 @@ export function MeshServerRow({
   return (
     <Row
       icon={
-        <Server className="size-4 self-center text-dim" aria-hidden="true" />
+        <Server
+          className="size-4 shrink-0 self-center text-dim"
+          aria-hidden="true"
+        />
       }
       title={node.name}
       detail={

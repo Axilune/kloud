@@ -203,10 +203,7 @@ export function PublicAccessPage({
           onSaved={mesh.refresh}
         />
       )}
-      <Section
-        title="Open to the internet"
-        description="Such as Jellyfin or a Minecraft server at home, or an app that PM2 runs. People go straight to the server that runs it when it has a public address. For a server at home they arrive at your public server or at Cloudflare, so nothing has to be opened in your router."
-      >
+      <Section title="Open to the internet">
         {data && !ready && !tunnels.length && (
           <Nothing title="Connect a server first">
             <p className="max-w-[56ch] text-[13px] text-muted-foreground">
@@ -218,7 +215,15 @@ export function PublicAccessPage({
           </Nothing>
         )}
         {data && ready && !tunnels.length && (
-          <Nothing title="Nothing is open yet" />
+          <Nothing title="Nothing is open yet">
+            <p className="max-w-[60ch] text-[13px] text-muted-foreground">
+              Such as Jellyfin or a Minecraft server at home, or an app that PM2
+              runs. People go straight to the server that runs it when it has a
+              public address. For a server at home they arrive at your public
+              server or at Cloudflare, so nothing has to be opened in your
+              router.
+            </p>
+          </Nothing>
         )}
         {!!tunnels.length && (
           <TunnelTable
@@ -255,7 +260,7 @@ export function PublicAccessPage({
                     key={`${item.connector_id}/${item.id}`}
                     icon={
                       <Box
-                        className="size-4 self-center text-dim"
+                        className="size-4 shrink-0 self-center text-dim"
                         aria-hidden="true"
                       />
                     }
@@ -293,7 +298,7 @@ export function PublicAccessPage({
                     key={item.id}
                     icon={
                       <SquareTerminal
-                        className="size-4 self-center text-dim"
+                        className="size-4 shrink-0 self-center text-dim"
                         aria-hidden="true"
                       />
                     }
@@ -406,6 +411,14 @@ export function PublicAccessPage({
   )
 }
 
+const mark = (error: string | null, open: boolean, className?: string) => (
+  <StateMark
+    state={error ? 'failed' : open ? 'done' : 'deploying'}
+    label={error ? 'Not working' : open ? 'Open' : 'Starting'}
+    className={className}
+  />
+)
+
 /** Everything that is open, and who can use it. */
 function TunnelTable({
   tunnels,
@@ -432,8 +445,8 @@ function TunnelTable({
             <TableHead className="w-[20%] max-desk:hidden">
               Who can use it
             </TableHead>
-            <TableHead className="w-[120px]">State</TableHead>
-            <TableHead className="w-[130px] max-sm:w-[110px]">
+            <TableHead className="w-[120px] max-sm:hidden">State</TableHead>
+            <TableHead className="w-[130px] max-sm:w-[126px]">
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -506,6 +519,7 @@ function TunnelTable({
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground sm:hidden">
                     To {tunnel.name}
                   </p>
+                  {mark(tunnel.error, open, 'mt-1 sm:hidden')}
                   {access !== 'Anyone' && (
                     <p className="mt-0.5 text-[12.5px] text-muted-foreground desk:hidden">
                       {access}
@@ -525,15 +539,8 @@ function TunnelTable({
                 <TableCell className="text-[13px] whitespace-normal text-muted-foreground max-desk:hidden">
                   {access}
                 </TableCell>
-                <TableCell>
-                  <StateMark
-                    state={
-                      tunnel.error ? 'failed' : open ? 'running' : 'deploying'
-                    }
-                    label={
-                      tunnel.error ? 'Not working' : open ? 'Open' : 'Starting'
-                    }
-                  />
+                <TableCell className="max-sm:hidden">
+                  {mark(tunnel.error, open)}
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-1">
@@ -656,22 +663,6 @@ export function PrivateNetworkPage({ tab: wanted }: { tab?: string }) {
       {data && members.length + (data.devices?.length ?? 0) > 1 && (
         <NetworkMap members={members} devices={data.devices ?? []} />
       )}
-      {!!nodes.length && (
-        <div id="network-servers" className="scroll-mt-6">
-          <Section title="Servers">
-            <RowList>
-              {nodes.map((node) => (
-                <MeshServerRow
-                  key={node.id}
-                  node={node}
-                  others={members.filter((item) => item.id !== node.id)}
-                  onOpen={() => setOpen({ kind: 'server', id: node.id })}
-                />
-              ))}
-            </RowList>
-          </Section>
-        </div>
-      )}
       {!!members.length && (
         <div id="network-shared" className="scroll-mt-6">
           <Section
@@ -736,6 +727,22 @@ export function PrivateNetworkPage({ tab: wanted }: { tab?: string }) {
                 void mesh.act(`/mesh/devices/${device.id}`, 'DELETE')
             }}
           />
+        </div>
+      )}
+      {!!nodes.length && (
+        <div id="network-servers" className="scroll-mt-6">
+          <Section title="Servers">
+            <RowList>
+              {nodes.map((node) => (
+                <MeshServerRow
+                  key={node.id}
+                  node={node}
+                  others={members.filter((item) => item.id !== node.id)}
+                  onOpen={() => setOpen({ kind: 'server', id: node.id })}
+                />
+              ))}
+            </RowList>
+          </Section>
         </div>
       )}
       <Dialog open={!!shared} onOpenChange={(value) => !value && close()}>
@@ -828,7 +835,7 @@ function SharedServices({
         <TableHeader>
           <TableRow>
             <TableHead>Name</TableHead>
-            <TableHead className="w-[32%]">Address</TableHead>
+            <TableHead className="w-[32%] max-sm:hidden">Address</TableHead>
             <TableHead className="w-[24%] max-sm:hidden">Runs on</TableHead>
             <TableHead className="w-[130px]">
               <span className="sr-only">Actions</span>
@@ -838,6 +845,19 @@ function SharedServices({
         <TableBody>
           {services.map((item) => {
             const dashboard = item.target.kind === 'dashboard'
+            const address =
+              dashboard && item.address ? (
+                <a
+                  href={`http://${item.address}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  {item.address}
+                </a>
+              ) : (
+                (item.address ?? `kloud-mesh:${item.port}`)
+              )
             return (
               <TableRow key={item.id}>
                 <TableCell className="whitespace-normal">
@@ -846,6 +866,13 @@ function SharedServices({
                   </p>
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground">
                     {kinds[item.target.kind]}
+                    <span className="sm:hidden">
+                      {' '}
+                      on {nameOf(item.connector_id)}
+                    </span>
+                  </p>
+                  <p className="mt-0.5 font-mono text-[12.5px] [overflow-wrap:anywhere] sm:hidden">
+                    {address}
                   </p>
                   {item.error && (
                     <p className="mt-0.5 text-[12.5px] break-words text-status-danger">
@@ -853,19 +880,8 @@ function SharedServices({
                     </p>
                   )}
                 </TableCell>
-                <TableCell className="font-mono text-[12.5px] [overflow-wrap:anywhere] whitespace-normal">
-                  {dashboard && item.address ? (
-                    <a
-                      href={`http://${item.address}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline"
-                    >
-                      {item.address}
-                    </a>
-                  ) : (
-                    (item.address ?? `kloud-mesh:${item.port}`)
-                  )}
+                <TableCell className="font-mono text-[12.5px] [overflow-wrap:anywhere] whitespace-normal max-sm:hidden">
+                  {address}
                 </TableCell>
                 <TableCell className="whitespace-normal max-sm:hidden">
                   {nameOf(item.connector_id)}

@@ -199,7 +199,7 @@ function DeploymentTable({
             <TableHead>App and what changed</TableHead>
             <TableHead className="w-[14%] max-sm:hidden">Started by</TableHead>
             <TableHead className="w-[13%] max-desk:hidden">Server</TableHead>
-            <TableHead className="w-[120px]">Result</TableHead>
+            <TableHead className="w-[120px] max-sm:hidden">Result</TableHead>
             <TableHead className="w-[150px] max-sm:hidden">When</TableHead>
             <TableHead className="w-[76px]">
               <span className="sr-only">Log</span>
@@ -245,6 +245,11 @@ function DeploymentTable({
                   <p className="mt-0.5 text-[12.5px] text-dim sm:hidden">
                     {dayAndTime(row.created, now)}, {who(row)}
                   </p>
+                  <StateMark
+                    state={worked ? 'done' : state}
+                    label={worked ? 'Worked' : label}
+                    className="mt-1 sm:hidden"
+                  />
                 </TableCell>
                 <TableCell className="truncate text-[13px] text-muted-foreground max-sm:hidden">
                   {startedBy(row)}
@@ -252,7 +257,7 @@ function DeploymentTable({
                 <TableCell className="truncate text-[13px] text-muted-foreground max-desk:hidden">
                   {row.server_name}
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-sm:hidden">
                   <StateMark
                     state={worked ? 'done' : state}
                     label={worked ? 'Worked' : label}
@@ -416,6 +421,7 @@ export function DeploymentsPage() {
           <ToggleGroup
             type="single"
             aria-label="Result"
+            className="max-sm:col-span-2"
             value={result || 'all'}
             onValueChange={(value) =>
               value && setResult(value === 'all' ? '' : value)

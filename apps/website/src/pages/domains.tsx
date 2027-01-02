@@ -272,7 +272,7 @@ function AddressTable({ routes }: { routes: AppRoute[] }) {
             <TableHead className="w-[17%] max-desk:hidden">
               Certificate
             </TableHead>
-            <TableHead className="w-[180px] max-sm:w-[150px]">State</TableHead>
+            <TableHead className="w-[180px] max-sm:hidden">State</TableHead>
             <TableHead className="w-[60px]">
               <span className="sr-only">Actions</span>
             </TableHead>
@@ -297,7 +297,7 @@ function AddressTable({ routes }: { routes: AppRoute[] }) {
                     href={url}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono text-[12.5px] [overflow-wrap:anywhere] hover:underline"
+                    className="font-semibold [overflow-wrap:anywhere] hover:underline"
                   >
                     {label}
                   </a>
@@ -314,6 +314,11 @@ function AddressTable({ routes }: { routes: AppRoute[] }) {
                   <p className="mt-0.5 text-[12.5px] text-muted-foreground sm:hidden">
                     Leads to {app.name}
                   </p>
+                  <StateMark
+                    state={state}
+                    label={word}
+                    className="mt-1 sm:hidden"
+                  />
                 </TableCell>
                 <TableCell className="truncate max-sm:hidden">
                   <Link
@@ -329,7 +334,7 @@ function AddressTable({ routes }: { routes: AppRoute[] }) {
                 <TableCell className="text-[13px] whitespace-normal text-muted-foreground max-desk:hidden">
                   {routeCertificate(route)}
                 </TableCell>
-                <TableCell>
+                <TableCell className="max-sm:hidden">
                   <StateMark state={state} label={word} />
                 </TableCell>
                 <TableCell className="text-right">

@@ -6,7 +6,6 @@ import { api } from '../api'
 import { CertificateDialog, day } from '../certificate-dialog'
 import { matchingZone } from '../cloudflare-links'
 import { ErrorMessage, useLive } from '../components'
-import { Callout } from '../components/callout'
 import { CopyButton } from '../components/copy-button'
 import { StateMark } from '../components/state-mark'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
@@ -118,12 +117,14 @@ export function Wildcards({ header }: { header: HTMLElement | null }) {
         <Columns
           side={
             !!data.spaces.length && (
-              <Callout
-                tone="warning"
-                title="For people you do not know well, use another domain"
-              >
-                Sites below one domain can set cookies for each other.
-              </Callout>
+              <Card className="gap-1">
+                <p className="font-semibold">
+                  For people you do not know well, use another domain
+                </p>
+                <p className="text-[13px] text-muted-foreground">
+                  Sites below one domain can set cookies for each other.
+                </p>
+              </Card>
             )
           }
         >
@@ -215,7 +216,7 @@ function WildcardCard({
         description="Any app can get a name below it at once, without waiting for DNS or a certificate."
         action={
           <StateMark
-            state={item.ready ? 'running' : broken ? 'failed' : 'deploying'}
+            state={item.ready ? 'done' : broken ? 'failed' : 'deploying'}
             label={
               item.ready ? 'Works' : broken ? 'No certificate' : 'Being set up'
             }
@@ -294,7 +295,7 @@ function WildcardCard({
           <Row
             icon={
               <Layers
-                className="size-4 self-center text-dim"
+                className="size-4 shrink-0 self-center text-dim"
                 aria-hidden="true"
               />
             }
@@ -306,7 +307,7 @@ function WildcardCard({
               key={space.id}
               icon={
                 <Users
-                  className="size-4 self-center text-dim"
+                  className="size-4 shrink-0 self-center text-dim"
                   aria-hidden="true"
                 />
               }

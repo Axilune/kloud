@@ -65,7 +65,7 @@ export function DeviceList({
                 key={device.id}
                 icon={
                   <Laptop
-                    className="size-4 self-center text-dim"
+                    className="size-4 shrink-0 self-center text-dim"
                     aria-hidden="true"
                   />
                 }
@@ -85,10 +85,11 @@ export function DeviceList({
                 }
               >
                 <StateMark
-                  state={connected ? 'running' : 'stopped'}
+                  state={connected ? 'done' : 'stopped'}
                   label={connected ? 'Connected' : 'Offline'}
                 />
                 <Button
+                  variant="ghost"
                   size="sm"
                   disabled={busy}
                   aria-label={`Remove ${device.name}`}
