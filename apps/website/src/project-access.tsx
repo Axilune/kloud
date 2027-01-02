@@ -29,7 +29,7 @@ import {
 } from './components/ui/checkbox-tree'
 import { CollapsibleSection } from './components/ui/collapsible'
 import { useConfirmation } from './components/ui/confirmation-dialog'
-import { Button, Checkbox, Input } from './components/ui/controls'
+import { Button, Checkbox, Input, Label } from './components/ui/controls'
 import {
   Dialog,
   DialogContent,
@@ -649,8 +649,9 @@ function ServiceRights({
   return (
     <>
       <TableCard>
-        <Table className="min-w-[620px]">
-          <TableHeader>
+        {/* On a phone the rights are listed below each app, so none is out of sight. */}
+        <Table className="desk:min-w-[620px] max-desk:block">
+          <TableHeader className="max-desk:hidden">
             <TableRow>
               <TableHead className="w-[30%]">App</TableHead>
               {rights.map((right) => (
@@ -660,25 +661,34 @@ function ServiceRights({
               ))}
             </TableRow>
           </TableHeader>
-          <TableBody>
+          <TableBody className="max-desk:block">
             {rows.map((row) => (
-              <TableRow key={row.slug ?? ''}>
-                <TableCell className="break-words whitespace-normal">
+              <TableRow
+                key={row.slug ?? ''}
+                className="max-desk:grid max-desk:grid-cols-2 max-desk:py-2"
+              >
+                <TableCell className="break-words whitespace-normal max-desk:col-span-2 max-desk:pb-1 max-desk:font-semibold">
                   {row.name}
                 </TableCell>
                 {rights.map(({ capability, label }) => {
                   const everywhere = row.slug !== null && has(capability, null)
                   return (
-                    <TableCell key={capability} className="px-3! text-center">
-                      <Checkbox
-                        aria-label={`${label}: ${row.name}`}
-                        className="align-middle"
-                        checked={everywhere || has(capability, row.slug)}
-                        disabled={everywhere}
-                        onCheckedChange={(on) =>
-                          toggle(capability, row.slug, on === true)
-                        }
-                      />
+                    <TableCell
+                      key={capability}
+                      className="px-3! text-center max-desk:px-4! max-desk:py-1 max-desk:text-left"
+                    >
+                      <Label className="inline-flex items-center gap-2.5 align-middle leading-snug font-normal whitespace-normal max-desk:min-h-9">
+                        <Checkbox
+                          aria-label={`${label}: ${row.name}`}
+                          className="align-middle"
+                          checked={everywhere || has(capability, row.slug)}
+                          disabled={everywhere}
+                          onCheckedChange={(on) =>
+                            toggle(capability, row.slug, on === true)
+                          }
+                        />
+                        <span className="desk:hidden">{label}</span>
+                      </Label>
                     </TableCell>
                   )
                 })}

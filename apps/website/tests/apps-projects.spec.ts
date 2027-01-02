@@ -301,3 +301,114 @@ test('the search finds actions once something is typed, and other spaces', async
   await expect(page).toHaveURL(/\/$/)
   await expect(page.locator('main')).toContainText('1 of 1 app is running')
 })
+
+test('a repository shows what was found, and can be saved without deploying', async ({
+  page,
+}) => {
+  const revision = '60000000-0000-4000-8000-0000000000aa'
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /git-repositories': {
+        can_connect: true,
+        apps: [{ id: 'a', name: 'Kloud' }],
+        repositories: ['me/blog', 'team/shop'].map((name) => ({
+          name,
+          url: `https://github.com/${name}`,
+        })),
+        failed: [],
+        more: false,
+      },
+      'POST /git-link': {
+        access: 'connection',
+        connection_id: '50000000-0000-4000-8000-000000000001',
+        connection: 'Kloud',
+        auto_deploy: true,
+        repository: 'team/shop',
+        repository_id: '1',
+        provider_url: 'https://github.com',
+        branch: 'main',
+        branches: ['main', 'next'],
+        inspection: {
+          framework: 'next',
+          options: [
+            {
+              kind: 'dockerfile',
+              build_file: 'apps/web/Dockerfile',
+              context: '.',
+              app_root: '.',
+              port: 3000,
+              reason: 'apps/web/Dockerfile builds a container.',
+              arguments: ['NPM_TOKEN'],
+            },
+          ],
+        },
+      },
+      'POST /apps': { project: 'front', slug: 'front' },
+      'PUT /projects/front/services/front/configuration': { id: revision },
+    },
+  })
+  await page.goto('/apps/new')
+  await page.getByRole('button', { name: 'GitHub App' }).click()
+  await page.getByRole('combobox', { name: 'Repository' }).click()
+  await expect(page.getByText('team on GitHub')).toBeVisible()
+  await page.getByRole('option', { name: 'team/shop' }).click()
+
+  // What opened it is said in one line, and the other ways are a click away.
+  await expect(page.getByText('GitHub App: Kloud')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'SSH key' })).toHaveCount(0)
+  await expect(page.getByText('Kloud found a Next.js app')).toBeVisible()
+  await expect(page.getByLabel('Dockerfile', { exact: true })).toHaveValue(
+    'apps/web/Dockerfile',
+  )
+  await expect(page.getByLabel('Port the app listens on')).toHaveValue('3000')
+  await expect(page.getByText('NPM_TOKEN still has no value')).toBeVisible()
+  await page.getByRole('button', { name: 'Change paths' }).click()
+  await page
+    .getByLabel('Only deploy a push when these files change')
+    .fill('apps/web/**')
+  await expect(
+    page.getByText('Only if something changed in apps/web/**'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Use another way' }).click()
+  await expect(page.getByRole('button', { name: 'SSH key' })).toBeVisible()
+
+  await page.getByLabel('Name', { exact: true }).fill('Front')
+  await page.getByRole('button', { name: 'Save without deploying' }).click()
+  await page.waitForURL('**/projects/front/applications/front')
+  expect(
+    calls.find((call) => call.path.endsWith('/configuration')),
+  ).toMatchObject({
+    body: {
+      config: {
+        source: {
+          config: {
+            repository: 'team/shop',
+            build_file: 'apps/web/Dockerfile',
+            watch_paths: ['apps/web/**'],
+          },
+        },
+      },
+    },
+  })
+  expect(calls.some((call) => call.path.endsWith('/deploy'))).toBe(false)
+})
+
+test('a project can be made on the way, without sending the new app', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: { 'GET /apps': several, 'POST /admin/projects': {} },
+  })
+  await page.goto('/apps/new?kind=image')
+  await page.getByLabel('Image', { exact: true }).fill('ghcr.io/team/api:1')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('api')
+  await page.getByRole('button', { name: 'New project' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Name').fill('Insights')
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('combobox', { name: 'Project' })).toHaveText(
+    'Insights',
+  )
+  expect(calls.map((call) => call.path)).toEqual(['/admin/projects'])
+})

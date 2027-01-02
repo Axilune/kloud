@@ -1,20 +1,25 @@
 import { SearchSelect } from '../components/ui/search-select'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import { s3App, s3Ports } from '@kloud/protocol/buckets'
 import {
   ArrowRightToLine,
   Box,
-  ChevronRight,
   Database,
-  FileText,
   GitBranch,
   HardDrive,
+  Layers,
+  Network,
+  Rocket,
   Upload,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
-import { siteLimits } from '@kloud/protocol'
+import {
+  dockerfileArguments,
+  dockerfileFrameworks,
+  type DockerfileFramework,
+} from '@kloud/protocol/dockerfiles'
+import { siteLimits, type DeploymentConfig } from '@kloud/protocol'
 import {
   platformConfigSchema,
   type PlatformConfig,
@@ -28,17 +33,23 @@ import {
 import { api, hasServer } from '../api'
 import { matchingZone } from '../cloudflare-links'
 import { bytes, ErrorMessage, useLive } from '../components'
-import { Button, Checkbox, Input, Textarea } from '../components/ui/controls'
+import { Choice, Choices } from '../components/choice'
+import { LinesInput } from '../components/lines-input'
+import { SettingRow } from '../components/setting-row'
+import { StateMark } from '../components/state-mark'
+import { Card } from '../components/ui/card'
+import { Button, Input, Textarea } from '../components/ui/controls'
 import { CollapsibleSection } from '../components/ui/collapsible'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { EnvironmentEditor, type VariableTypes } from '../environment-editor'
 import { organizationSlug } from '../organization-switcher'
-import { Page } from '../page'
+import { Page, Section } from '../page'
 import {
   matches,
   RepositoryDeploymentOptions,
   applyOption,
+  type DeploymentOption,
 } from '../repository-deployment-options'
 import { effectiveAddresses } from '../server-addresses'
 import { newConfig, type Host } from '../service-configuration'
@@ -53,76 +64,62 @@ import {
   useLinkCheck,
   type Place,
 } from './git-source'
-import { cn } from '@/lib/utils'
+import { NewProjectButton } from './project-dialog'
 
 type Kind = 'git' | 'compose' | 'site' | 'image' | 'database' | 's3'
-const groups: {
-  title: string
-  items: { id: Kind; label: string; detail: string; icon: LucideIcon }[]
-}[] = [
+const kinds: { id: Kind; label: string; detail: string; icon: LucideIcon }[] = [
   {
-    title: 'From code',
-    items: [
-      {
-        id: 'git',
-        label: 'Git repository',
-        detail: 'From GitHub, Forgejo or any Git server',
-        icon: GitBranch,
-      },
-      {
-        id: 'compose',
-        label: 'Compose file',
-        detail: 'Paste it or choose the file',
-        icon: FileText,
-      },
-      {
-        id: 'site',
-        label: 'Upload a site',
-        detail: 'A folder or ZIP with HTML',
-        icon: Upload,
-      },
-    ],
+    id: 'git',
+    label: 'Git repository',
+    detail: 'GitHub, Forgejo or any Git server',
+    icon: GitBranch,
   },
   {
-    title: 'Ready to run',
-    items: [
-      {
-        id: 'image',
-        label: 'Docker image',
-        detail: 'From any registry',
-        icon: Box,
-      },
-      {
-        id: 'database',
-        label: 'Database',
-        detail: 'PostgreSQL, MySQL, MongoDB, Redis and more',
-        icon: Database,
-      },
-      {
-        id: 's3',
-        label: 'S3 storage',
-        detail: 'Buckets for uploads, media and backups',
-        icon: HardDrive,
-      },
-    ],
+    id: 'compose',
+    label: 'Compose file',
+    detail: 'Paste it or choose the file',
+    icon: Layers,
+  },
+  {
+    id: 'image',
+    label: 'Docker image',
+    detail: 'From any registry',
+    icon: Box,
+  },
+  {
+    id: 'site',
+    label: 'Upload a site',
+    detail: 'A folder or ZIP of HTML',
+    icon: Upload,
+  },
+  {
+    id: 'database',
+    label: 'Database',
+    detail: `PostgreSQL, MySQL, Valkey and ${databaseEngineNames.length - 3} more`,
+    icon: Database,
+  },
+  {
+    id: 's3',
+    label: 'S3 storage',
+    detail: 'For files, with its own keys',
+    icon: HardDrive,
   },
 ]
+/** Nothing new runs for these, they only get a way in. */
 const outside = [
   {
     kind: 'proxy',
     label: 'Proxy an app',
-    detail: 'Something you already run',
+    detail: 'Already running somewhere else',
     icon: ArrowRightToLine,
   },
   {
     kind: 'forward',
     label: 'Forward a port',
-    detail: 'Game servers and other TCP or UDP',
-    icon: ChevronRight,
+    detail: 'To a container on a server',
+    icon: Network,
   },
 ]
-const choice =
-  'flex h-auto w-full items-center justify-start gap-3.5 rounded-lg border px-4 py-2.5 text-left font-normal'
 
 export function NewAppPage({
   kind: wanted,
@@ -132,75 +129,59 @@ export function NewAppPage({
   project?: string
 }) {
   const { user, space } = useWorkspace()
-  const kind =
-    groups.flatMap((group) => group.items).find((item) => item.id === wanted)
-      ?.id ?? 'git'
+  const navigate = useNavigate()
+  const kind = kinds.find((item) => item.id === wanted)?.id ?? 'git'
   const tunnels = space === ownSpace && hasServer(user, 'connectors.manage')
-  const option = (active: boolean) =>
-    cn(
-      choice,
-      active
-        ? 'border-primary bg-accent'
-        : 'border-border bg-card hover:bg-hover',
-    )
-  const body = (Icon: LucideIcon, label: string, detail: string) => (
-    <>
-      <Icon
-        className="size-[18px] shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <span className="min-w-0">
-        <span className="block font-semibold text-foreground">{label}</span>
-        <span className="block text-[13px] text-muted-foreground">
-          {detail}
-        </span>
-      </span>
-    </>
-  )
   return (
-    <Page title="New" crumbs={[{ label: 'Apps', to: '/apps' }]}>
-      <div className="grid items-start gap-7 desk:grid-cols-[300px_minmax(0,1fr)]">
-        <nav aria-label="What to add" className="flex flex-col gap-6">
-          {groups.map((group) => (
-            <div key={group.title} className="flex flex-col gap-2">
-              <p className="text-[13px] text-muted-foreground">{group.title}</p>
-              {group.items.map((item) => (
-                <Link
+    <Page
+      title="New app"
+      crumbs={[{ label: 'Apps', to: '/apps' }]}
+      lead="Choose what to run. Nothing starts until you press Deploy."
+    >
+      <div className="@container">
+        <div className="grid items-start gap-x-9 gap-y-7 @3xl:grid-cols-[minmax(0,1fr)_280px] @3xl:grid-rows-[auto_1fr]">
+          <Section title="What to add">
+            <Choices label="What to add" className="sm:grid-cols-2">
+              {kinds.map((item) => (
+                <Choice
                   key={item.id}
-                  to="/apps/new"
-                  search={{ kind: item.id, project: startProject }}
-                  aria-current={item.id === kind ? 'true' : undefined}
-                  className={option(item.id === kind)}
-                >
-                  {body(item.icon, item.label, item.detail)}
-                </Link>
+                  icon={item.icon}
+                  title={item.label}
+                  detail={item.detail}
+                  chosen={item.id === kind}
+                  onChoose={() =>
+                    void navigate({
+                      to: '/apps/new',
+                      search: { kind: item.id, project: startProject },
+                    })
+                  }
+                />
               ))}
-            </div>
-          ))}
-          {tunnels && (
-            <div className="flex flex-col gap-2">
-              <p className="text-[13px] text-muted-foreground">
-                Already running
-              </p>
-              {outside.map((item) => (
-                <Link
-                  key={item.kind}
-                  to="/public-access"
-                  search={{ kind: item.kind }}
-                  className={option(false)}
-                >
-                  {body(item.icon, item.label, item.detail)}
-                </Link>
-              ))}
-            </div>
-          )}
-        </nav>
-        <NewForm
-          // Another kind or space starts over, a created app stays behind it.
-          key={`${kind}/${space}`}
-          kind={kind}
-          startProject={startProject}
-        />
+              {tunnels &&
+                outside.map((item) => (
+                  <Choice
+                    key={item.kind}
+                    icon={item.icon}
+                    title={item.label}
+                    detail={item.detail}
+                    chosen={false}
+                    onChoose={() =>
+                      void navigate({
+                        to: '/public-access',
+                        search: { kind: item.kind },
+                      })
+                    }
+                  />
+                ))}
+            </Choices>
+          </Section>
+          <NewForm
+            // Another kind or space starts over, a created app stays behind it.
+            key={`${kind}/${space}`}
+            kind={kind}
+            startProject={startProject}
+          />
+        </div>
       </div>
     </Page>
   )
@@ -224,12 +205,12 @@ interface Server extends Host {
   away?: boolean
 }
 const titles: Record<Kind, string> = {
-  git: 'Deploy from Git',
-  compose: 'Run a Compose file',
-  site: 'Upload a site',
-  image: 'Run a Docker image',
-  database: 'Create a database',
-  s3: 'Create S3 storage',
+  git: 'Repository',
+  compose: 'Compose file',
+  site: 'Site',
+  image: 'Image',
+  database: 'Database',
+  s3: 'S3 storage',
 }
 /** A name for the app, from what the person already entered. */
 function suggestName(kind: Kind, source: string) {
@@ -465,8 +446,11 @@ function NewForm({
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const later =
+      (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') ===
+      'later'
     const hostname = canAddress ? address.trim().toLowerCase() : ''
-    await run('create', async () => {
+    await run(later ? 'later' : 'create', async () => {
       if (!host) throw new Error('Choose a server.')
       if (kind === 'database') {
         const slug = organizationSlug(named)
@@ -553,10 +537,11 @@ function NewForm({
         })
       ).id
       if (hostname) await openAddress(base, place, hostname)
-      await api(`${base}/deploy`, 'POST', {
-        revision: revision.current,
-        request_key: request.current,
-      })
+      if (!later)
+        await api(`${base}/deploy`, 'POST', {
+          revision: revision.current,
+          request_key: request.current,
+        })
       await navigate({
         to: '/projects/$projectSlug/applications/$appSlug',
         params: { projectSlug: place.project, appSlug: place.slug },
@@ -565,409 +550,661 @@ function NewForm({
     setProgress('')
   }
   const ipv4 = effectiveAddresses(host).ipv4
+  const chosen = source && options.find((item) => matches(source, item))
+  const asked = source?.dockerfile
+    ? dockerfileArguments(source.dockerfile)
+    : chosen?.arguments
+  const empties = (asked ?? []).filter((key) => !environment[key])
+  const portField = (
+    <Field>
+      <FieldLabel>Port the app listens on</FieldLabel>
+      <Input
+        type="number"
+        required={!!address}
+        min={1}
+        max={65535}
+        placeholder="3000"
+        className="font-mono"
+        value={port}
+        onChange={(event) => setPort(event.target.value)}
+      />
+    </Field>
+  )
+  const blocked = !!busy || !host || (kind === 'git' && check.checking)
+  const deploys = kind !== 'database'
   return (
     <Form
       onSubmit={(event) => void submit(event)}
-      className="flex min-w-0 flex-col gap-5 rounded-xl border border-border bg-card p-6"
+      // Both parts are placed by the grid of the page.
+      style={{ display: 'contents' }}
+      className="contents"
     >
-      <h2>{titles[kind]}</h2>
-      {kind === 'git' && (
-        <>
-          <RepositoryLink
-            link={link}
-            onLink={setLink}
-            check={check}
-            where={where}
-            prepare={create}
-          />
-          {found && source && (
-            <>
-              {found.branches.length > 1 && (
-                <Field className="max-w-sm">
-                  <FieldLabel>Branch</FieldLabel>
-                  <SearchSelect
-                    value={source.branch}
-                    onChange={(event) =>
-                      setSource({ ...source, branch: event.target.value })
-                    }
-                  >
-                    {found.branches.map((branch) => (
-                      <option key={branch}>{branch}</option>
-                    ))}
-                  </SearchSelect>
-                </Field>
-              )}
-              {options.length > 1 && (
-                <RepositoryDeploymentOptions
-                  value={source}
-                  options={options}
-                  onChange={setSource}
-                />
-              )}
-              {options.length === 1 && (
-                <p className="text-[13px] text-muted-foreground">
-                  {options[0]!.reason}
-                </p>
-              )}
-              {!options.length && (
-                <MissingDockerfile
-                  found={found}
-                  value={source.dockerfile}
-                  onRecheck={check.again}
-                  onChange={(dockerfile, expected) => {
-                    setSource({
-                      ...applyOption(source, {
-                        kind: 'dockerfile',
-                        build_file: 'Dockerfile',
-                        context: '.',
-                        app_root: '.',
-                        reason: '',
-                      }),
-                      dockerfile,
-                    })
-                    if (expected) setPort(String(expected))
-                  }}
-                />
-              )}
-            </>
-          )}
-        </>
-      )}
-      {kind === 'image' && (
-        <Field>
-          <FieldLabel>Image</FieldLabel>
-          <Input
-            required
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="ghcr.io/you/your-app:latest"
-            value={image}
-            onChange={(event) => setImage(event.target.value)}
-          />
-        </Field>
-      )}
-      {kind === 'compose' && (
-        <>
-          <Field>
-            <FieldLabel>Compose file</FieldLabel>
-            <Textarea
-              required
-              rows={12}
-              spellCheck={false}
-              className="font-mono text-[13px]"
-              placeholder={'services:\n  web:\n    image: nginx:alpine'}
-              value={compose}
-              onChange={(event) => setCompose(event.target.value)}
-            />
-          </Field>
-          <Field>
-            <FieldLabel>Or choose the file</FieldLabel>
-            <Input
-              type="file"
-              accept=".yml,.yaml"
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                if (file) void file.text().then(setCompose)
-              }}
-            />
-          </Field>
-        </>
-      )}
-      {kind === 'site' && (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field>
-              <FieldLabel>Folder</FieldLabel>
-              <Input
-                type="file"
-                {...{ webkitdirectory: '' }}
-                onChange={(event) =>
-                  void readFolder([...(event.target.files ?? [])])
-                    .then(setPicked)
-                    .catch((e) => setError(e.message))
-                }
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Or a ZIP file</FieldLabel>
-              <Input
-                type="file"
-                accept=".zip"
-                onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file)
-                    void readZip(file, siteLimits.totalBytes)
-                      .then(setPicked)
-                      .catch((e) => setError(e.message))
-                }}
-              />
-            </Field>
-          </div>
-          <p role="status" className="text-[13px] text-muted-foreground">
-            {picked.length
-              ? `${picked.length} files, ${bytes(picked.reduce((sum, entry) => sum + entry.content.size, 0))}`
-              : 'It needs an index.html at the top level.'}
-          </p>
-        </>
-      )}
-      {kind === 's3' && (
-        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-          For programs that speak S3, the way Amazon stores files. It runs{' '}
-          <a
-            href="https://silo.pgsty.com"
-            target="_blank"
-            rel="noreferrer"
-            className="text-primary hover:underline"
-          >
-            Silo
-          </a>
-          , a community version of MinIO, with its own random password. The
-          files stay on the server you choose, and Kloud does not back them up.
-        </p>
-      )}
-      {kind === 'database' && (
-        <Field>
-          <FieldLabel>Type</FieldLabel>
-          <SearchSelect
-            value={engine}
-            onChange={(event) => {
-              setEngine(event.target.value as DatabaseEngine)
-              setVersion('')
-            }}
-          >
-            {databaseEngineNames.map((id) => (
-              <option key={id} value={id}>
-                {databaseEngines[id].label}
-              </option>
-            ))}
-          </SearchSelect>
-          <FieldDescription>
-            {engineNotes[engine]} It gets{' '}
-            {engine === 'libsql'
-              ? 'its own address and token.'
-              : 'its own username and a random password.'}
-          </FieldDescription>
-        </Field>
-      )}
-      {kind === 'database' && offeredVersions(engine).length > 1 && (
-        <Field className="max-w-sm">
-          <FieldLabel>Version</FieldLabel>
-          <SearchSelect
-            value={version || offeredVersions(engine)[0]}
-            onChange={(event) => setVersion(event.target.value)}
-          >
-            {offeredVersions(engine).map((item, index) => (
-              <option key={item} value={item}>
-                {`${item}${index ? '' : ' (recommended)'}`}
-              </option>
-            ))}
-          </SearchSelect>
-          <FieldDescription>
-            To change to another main version later, restore a backup into a new
-            database.
-          </FieldDescription>
-        </Field>
-      )}
-      <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2">
-        <Field>
-          <FieldLabel>Name</FieldLabel>
-          <Input
-            required
-            maxLength={60}
-            disabled={!!made}
-            value={name || named}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Field>
-          <FieldLabel>Project</FieldLabel>
-          <SearchSelect
-            value={target}
-            disabled={!!made}
-            onChange={(event) => setProject(event.target.value)}
-          >
-            {alone && <option value="">None, keep it standalone</option>}
-            {targets.map((item) => (
-              <option key={item.slug} value={item.slug}>
-                {item.name}
-              </option>
-            ))}
-          </SearchSelect>
-        </Field>
-        <Field>
-          <FieldLabel>Server</FieldLabel>
-          <SearchSelect
-            value={host?.id ?? ''}
-            onChange={(event) => setServer(event.target.value)}
-          >
-            {!host && <option value="">No server available</option>}
-            {usable?.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-                {item.away ? ' (offline)' : ''}
-              </option>
-            ))}
-          </SearchSelect>
-        </Field>
-        {canAddress && (
-          <Field>
-            <FieldLabel>Address (optional)</FieldLabel>
-            <Input
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={kind === 's3' ? 's3.example.com' : 'app.example.com'}
-              value={address}
-              onChange={(event) => setAddress(event.target.value)}
-            />
-            <FieldDescription>
-              {shared
-                ? `An unlisted name on ${shared.server}, which shares its certificate with others.`
-                : address
-                  ? `HTTPS is set up for you. Kloud adds the DNS record if the domain is connected${ipv4 ? `, otherwise point it at ${ipv4}` : ''}.`
-                  : kind === 's3'
-                    ? 'To use it from the internet.'
-                    : 'Leave it empty for bots and anything private.'}
-            </FieldDescription>
-            <GenerateName
-              wildcards={wildcards}
-              label="Generate one"
-              onName={setAddress}
-            />
-          </Field>
-        )}
-        {canAddress && address && !files && kind !== 's3' && (
-          <Field>
-            <FieldLabel>Port the app listens on</FieldLabel>
-            <Input
-              type="number"
-              required
-              min={1}
-              max={65535}
-              placeholder="3000"
-              value={port}
-              onChange={(event) => setPort(event.target.value)}
-            />
-          </Field>
-        )}
-      </div>
-      {stack && (
-        <p className="text-[13px] text-muted-foreground">
-          You can give its services an address under Domains after the first
-          deployment.
-        </p>
-      )}
-      {kind !== 'database' && (
-        <CollapsibleSection title="More options">
-          <div className="flex flex-col gap-5">
-            {kind === 'site' && (
-              <Field orientation="horizontal">
-                <Checkbox
-                  checked={spa}
-                  onCheckedChange={(value) => setSpa(value === true)}
-                />
-                <FieldLabel>
-                  Single-page app: unknown addresses open index.html
-                </FieldLabel>
-              </Field>
-            )}
-            {kind !== 'site' && kind !== 's3' && (
-              <div className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Variables</h3>
-                <EnvironmentEditor
-                  value={environment}
-                  types={variableTypes}
-                  builds={kind === 'git' ? source?.kind : undefined}
-                  asked={
-                    source?.dockerfile
-                      ? dockerfileArguments(source.dockerfile)
-                      : source &&
-                        options.find((item) => matches(source, item))?.arguments
+      <div className="flex min-w-0 flex-col gap-7">
+        <Section title={titles[kind]}>
+          <Card className="gap-5 p-5">
+            {kind === 'git' && (
+              <>
+                <RepositoryLink
+                  link={link}
+                  onLink={setLink}
+                  check={check}
+                  where={where}
+                  prepare={create}
+                  quiet
+                  branch={
+                    found &&
+                    source && (
+                      <Field>
+                        <FieldLabel>Branch</FieldLabel>
+                        <SearchSelect
+                          value={source.branch}
+                          onChange={(event) =>
+                            setSource({ ...source, branch: event.target.value })
+                          }
+                        >
+                          {[...new Set([source.branch, ...found.branches])].map(
+                            (branch) => (
+                              <option key={branch}>{branch}</option>
+                            ),
+                          )}
+                        </SearchSelect>
+                      </Field>
+                    )
                   }
-                  onChange={(values, types) => {
-                    setEnvironment(values)
-                    setVariableTypes(types)
-                  }}
-                  allowPlaintext
                 />
-              </div>
-            )}
-            {!stack && (
-              <Field className="max-w-sm">
-                <FieldLabel>Memory limit in MB</FieldLabel>
-                <Input
-                  type="number"
-                  min={16}
-                  placeholder="No limit"
-                  value={memory}
-                  onChange={(event) => setMemory(event.target.value)}
-                />
-              </Field>
+                {found && source && (
+                  <div className="flex flex-col gap-5 border-t border-border pt-5">
+                    {!!options.length && (
+                      <Detected
+                        option={options.length === 1 ? options[0]! : chosen}
+                        framework={
+                          options.length === 1
+                            ? found.inspection.framework
+                            : null
+                        }
+                        count={options.length}
+                      />
+                    )}
+                    {options.length > 1 && (
+                      <RepositoryDeploymentOptions
+                        value={source}
+                        options={options}
+                        onChange={(next) => {
+                          setSource(next)
+                          const listens = options.find((item) =>
+                            matches(next, item),
+                          )?.port
+                          if (listens) setPort(String(listens))
+                        }}
+                      />
+                    )}
+                    {!options.length && (
+                      <MissingDockerfile
+                        found={found}
+                        value={source.dockerfile}
+                        onRecheck={check.again}
+                        onChange={(dockerfile, expected) => {
+                          setSource({
+                            ...applyOption(source, {
+                              kind: 'dockerfile',
+                              build_file: 'Dockerfile',
+                              context: '.',
+                              app_root: '.',
+                              reason: '',
+                            }),
+                            dockerfile,
+                          })
+                          if (expected) setPort(String(expected))
+                        }}
+                      />
+                    )}
+                    {source.kind !== 'static' && (
+                      <div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
+                        {!!options.length && (
+                          <>
+                            <Field>
+                              <FieldLabel>
+                                {source.kind === 'compose'
+                                  ? 'Compose file'
+                                  : 'Dockerfile'}
+                              </FieldLabel>
+                              <Input
+                                required
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="font-mono"
+                                value={source.build_file}
+                                onChange={(event) =>
+                                  setSource({
+                                    ...source,
+                                    build_file: event.target.value,
+                                  })
+                                }
+                              />
+                            </Field>
+                            <Field>
+                              <FieldLabel>Folder to build in</FieldLabel>
+                              <Input
+                                required
+                                autoComplete="off"
+                                spellCheck={false}
+                                className="font-mono"
+                                value={source.context}
+                                onChange={(event) =>
+                                  setSource({
+                                    ...source,
+                                    context: event.target.value,
+                                  })
+                                }
+                              />
+                            </Field>
+                          </>
+                        )}
+                        {!stack &&
+                          (!!options.length || source.dockerfile) &&
+                          portField}
+                      </div>
+                    )}
+                    <Pushes
+                      value={source}
+                      possible={found.auto_deploy}
+                      open={found.access === 'public'}
+                      onChange={setSource}
+                    />
+                  </div>
+                )}
+              </>
             )}
             {kind === 'image' && (
-              <div className="grid gap-4 sm:grid-cols-3">
-                {(['server', 'username', 'password'] as const).map((field) => (
-                  <Field key={field}>
-                    <FieldLabel>
-                      {field === 'server'
-                        ? 'Private registry'
-                        : field === 'username'
-                          ? 'Username'
-                          : 'Password'}
-                    </FieldLabel>
+              <>
+                <Field>
+                  <FieldLabel>Image</FieldLabel>
+                  <Input
+                    required
+                    autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="ghcr.io/you/your-app:latest"
+                    value={image}
+                    onChange={(event) => setImage(event.target.value)}
+                  />
+                </Field>
+                <CollapsibleSection title="Private registry">
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    {(['server', 'username', 'password'] as const).map(
+                      (field) => (
+                        <Field key={field}>
+                          <FieldLabel>
+                            {field === 'server'
+                              ? 'Private registry'
+                              : field === 'username'
+                                ? 'Username'
+                                : 'Password'}
+                          </FieldLabel>
+                          <Input
+                            type={field === 'password' ? 'password' : 'text'}
+                            autoComplete={
+                              field === 'password' ? 'new-password' : 'off'
+                            }
+                            placeholder={
+                              field === 'server' ? 'ghcr.io' : undefined
+                            }
+                            value={registry[field]}
+                            onChange={(event) =>
+                              setRegistry({
+                                ...registry,
+                                [field]: event.target.value,
+                              })
+                            }
+                          />
+                        </Field>
+                      ),
+                    )}
+                  </div>
+                </CollapsibleSection>
+              </>
+            )}
+            {kind === 'compose' && (
+              <>
+                <Field>
+                  <FieldLabel>Compose file</FieldLabel>
+                  <Textarea
+                    required
+                    rows={12}
+                    spellCheck={false}
+                    className="font-mono text-[13px]"
+                    placeholder={'services:\n  web:\n    image: nginx:alpine'}
+                    value={compose}
+                    onChange={(event) => setCompose(event.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel>Or choose the file</FieldLabel>
+                  <Input
+                    type="file"
+                    accept=".yml,.yaml"
+                    onChange={(event) => {
+                      const file = event.target.files?.[0]
+                      if (file) void file.text().then(setCompose)
+                    }}
+                  />
+                </Field>
+              </>
+            )}
+            {kind === 'site' && (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel>Folder</FieldLabel>
                     <Input
-                      type={field === 'password' ? 'password' : 'text'}
-                      autoComplete={
-                        field === 'password' ? 'new-password' : 'off'
-                      }
-                      placeholder={field === 'server' ? 'ghcr.io' : undefined}
-                      value={registry[field]}
+                      type="file"
+                      {...{ webkitdirectory: '' }}
                       onChange={(event) =>
-                        setRegistry({
-                          ...registry,
-                          [field]: event.target.value,
-                        })
+                        void readFolder([...(event.target.files ?? [])])
+                          .then(setPicked)
+                          .catch((e) => setError(e.message))
                       }
                     />
                   </Field>
-                ))}
-              </div>
+                  <Field>
+                    <FieldLabel>Or a ZIP file</FieldLabel>
+                    <Input
+                      type="file"
+                      accept=".zip"
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        if (file)
+                          void readZip(file, siteLimits.totalBytes)
+                            .then(setPicked)
+                            .catch((e) => setError(e.message))
+                      }}
+                    />
+                  </Field>
+                </div>
+                <p role="status" className="text-[13px] text-muted-foreground">
+                  {picked.length
+                    ? `${picked.length} files, ${bytes(picked.reduce((sum, entry) => sum + entry.content.size, 0))}`
+                    : 'It needs an index.html at the top level.'}
+                </p>
+                <SettingRow
+                  title="Single-page app"
+                  detail="Unknown addresses open index.html"
+                  checked={spa}
+                  onChange={setSpa}
+                />
+              </>
             )}
-          </div>
-        </CollapsibleSection>
-      )}
-      <ErrorMessage message={error || hostsError} />
-      {usable && !usable.length && (
-        <p role="status" className="text-[13px] text-muted-foreground">
-          {kind === 'database'
-            ? hosts?.some((item) => item.capabilities.includes('postgres'))
-              ? `Update the connector on your server to run ${databaseEngines[engine].label}.`
-              : 'No connected server can run databases yet.'
-            : kind === 's3' && hosts?.length
-              ? 'Update the connector on your server to run S3 storage.'
-              : 'No server is connected yet, and apps need one to run on.'}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-4">
-        {progress && (
-          <span role="status" className="mr-auto text-[13px] text-dim">
-            {progress}
-          </span>
+            {kind === 's3' && (
+              <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+                For programs that speak S3, the way Amazon stores files. It runs{' '}
+                <a
+                  href="https://silo.pgsty.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  Silo
+                </a>
+                , a community version of MinIO, with its own random password.
+                The files stay on the server you choose, and Kloud does not back
+                them up.
+              </p>
+            )}
+            {kind === 'database' && (
+              <Field>
+                <FieldLabel>Type</FieldLabel>
+                <SearchSelect
+                  value={engine}
+                  onChange={(event) => {
+                    setEngine(event.target.value as DatabaseEngine)
+                    setVersion('')
+                  }}
+                >
+                  {databaseEngineNames.map((id) => (
+                    <option key={id} value={id}>
+                      {databaseEngines[id].label}
+                    </option>
+                  ))}
+                </SearchSelect>
+                <FieldDescription>
+                  {engineNotes[engine]} It gets{' '}
+                  {engine === 'libsql'
+                    ? 'its own address and token.'
+                    : 'its own username and a random password.'}
+                </FieldDescription>
+              </Field>
+            )}
+            {kind === 'database' && offeredVersions(engine).length > 1 && (
+              <Field className="max-w-sm">
+                <FieldLabel>Version</FieldLabel>
+                <SearchSelect
+                  value={version || offeredVersions(engine)[0]}
+                  onChange={(event) => setVersion(event.target.value)}
+                >
+                  {offeredVersions(engine).map((item, index) => (
+                    <option key={item} value={item}>
+                      {`${item}${index ? '' : ' (recommended)'}`}
+                    </option>
+                  ))}
+                </SearchSelect>
+                <FieldDescription>
+                  To change to another main version later, restore a backup into
+                  a new database.
+                </FieldDescription>
+              </Field>
+            )}
+          </Card>
+        </Section>
+        {(kind === 'image' ||
+          kind === 'compose' ||
+          (kind === 'git' && !!source)) && (
+          <Section
+            title="Variables"
+            description={
+              asked?.length
+                ? 'The Dockerfile names some of them itself. Add any others your app needs.'
+                : 'Settings and secrets that your app reads, as a list or a whole .env file.'
+            }
+          >
+            <EnvironmentEditor
+              value={environment}
+              types={variableTypes}
+              builds={kind === 'git' ? source?.kind : undefined}
+              asked={asked}
+              onChange={(values, types) => {
+                setEnvironment(values)
+                setVariableTypes(types)
+              }}
+              allowPlaintext
+            />
+          </Section>
         )}
-        <Button type="button" disabled={!!busy} onClick={() => void cancel()}>
-          Cancel
-        </Button>
-        <Button
-          variant="primary"
-          disabled={!!busy || !host || (kind === 'git' && check.checking)}
-        >
-          {busy === 'create'
-            ? 'Working…'
-            : kind === 'database' || kind === 's3'
-              ? 'Create'
-              : 'Deploy'}
-        </Button>
+        {deploys && !stack && (
+          <CollapsibleSection title="More options">
+            <Field className="max-w-sm">
+              <FieldLabel>Memory limit in MB</FieldLabel>
+              <Input
+                type="number"
+                min={16}
+                placeholder="No limit"
+                value={memory}
+                onChange={(event) => setMemory(event.target.value)}
+              />
+            </Field>
+          </CollapsibleSection>
+        )}
+      </div>
+      <div className="min-w-0 @3xl:sticky @3xl:top-6 @3xl:col-start-2 @3xl:row-span-2 @3xl:row-start-1">
+        <Section title="Where it goes">
+          <Card className="gap-5 p-5">
+            <Field>
+              <FieldLabel>Name</FieldLabel>
+              <Input
+                required
+                maxLength={60}
+                disabled={!!made}
+                value={name || named}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>Project</FieldLabel>
+              <SearchSelect
+                value={target}
+                disabled={!!made}
+                onChange={(event) => setProject(event.target.value)}
+              >
+                {alone && <option value="">None, on its own</option>}
+                {targets.map((item) => (
+                  <option key={item.slug} value={item.slug}>
+                    {item.name}
+                  </option>
+                ))}
+              </SearchSelect>
+              {!made && (
+                <div>
+                  <NewProjectButton onMade={setProject}>
+                    <Button
+                      type="button"
+                      variant="link"
+                      className="h-auto min-h-0 self-start p-0 text-[13px]"
+                    >
+                      New project
+                    </Button>
+                  </NewProjectButton>
+                </div>
+              )}
+            </Field>
+            <Field>
+              <FieldLabel>Server</FieldLabel>
+              <SearchSelect
+                value={host?.id ?? ''}
+                onChange={(event) => setServer(event.target.value)}
+              >
+                {!host && <option value="">No server available</option>}
+                {usable?.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                    {item.away ? ' (offline)' : ''}
+                  </option>
+                ))}
+              </SearchSelect>
+            </Field>
+            {canAddress && (
+              <Field>
+                <FieldLabel>Address (optional)</FieldLabel>
+                <Input
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={
+                    kind === 's3' ? 's3.example.com' : 'app.example.com'
+                  }
+                  value={address}
+                  onChange={(event) => setAddress(event.target.value)}
+                />
+                <FieldDescription>
+                  {shared
+                    ? `An unlisted name on ${shared.server}, which shares its certificate with others.`
+                    : address
+                      ? `HTTPS is set up for you. Kloud adds the DNS record if the domain is connected${ipv4 ? `, otherwise point it at ${ipv4}` : ''}.`
+                      : kind === 's3'
+                        ? 'To use it from the internet.'
+                        : 'Leave it empty for bots and anything private.'}
+                </FieldDescription>
+                <GenerateName
+                  wildcards={wildcards}
+                  label="Generate one"
+                  onName={setAddress}
+                />
+              </Field>
+            )}
+            {kind === 'image' && address && portField}
+            {stack && (
+              <p className="text-[13px] text-muted-foreground">
+                You can give its services an address under Domains after the
+                first deployment.
+              </p>
+            )}
+            <div className="flex flex-col gap-2.5 border-t border-border pt-4">
+              {!!empties.length && (
+                <StateMark
+                  state="stopped"
+                  className="items-baseline whitespace-normal"
+                  label={
+                    empties.length === 1
+                      ? `${empties[0]} still has no value`
+                      : `${empties.length} names of the Dockerfile still have no value`
+                  }
+                />
+              )}
+              <ErrorMessage message={error || hostsError} />
+              {usable && !usable.length && (
+                <p role="status" className="text-[13px] text-muted-foreground">
+                  {kind === 'database'
+                    ? hosts?.some((item) =>
+                        item.capabilities.includes('postgres'),
+                      )
+                      ? `Update the connector on your server to run ${databaseEngines[engine].label}.`
+                      : 'No connected server can run databases yet.'
+                    : kind === 's3' && hosts?.length
+                      ? 'Update the connector on your server to run S3 storage.'
+                      : 'No server is connected yet, and apps need one to run on.'}
+                </p>
+              )}
+              {progress && (
+                <span role="status" className="text-[13px] text-dim">
+                  {progress}
+                </span>
+              )}
+              <Button variant="primary" className="w-full" disabled={blocked}>
+                {deploys && kind !== 's3' && <Rocket aria-hidden="true" />}
+                {busy === 'create'
+                  ? 'Working…'
+                  : kind === 'database' || kind === 's3'
+                    ? 'Create'
+                    : 'Deploy'}
+              </Button>
+              {deploys && (
+                <Button
+                  variant="ghost"
+                  className="w-full"
+                  name="when"
+                  value="later"
+                  disabled={blocked}
+                >
+                  {busy === 'later' ? 'Saving…' : 'Save without deploying'}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full"
+                disabled={!!busy}
+                onClick={() => void cancel()}
+              >
+                Cancel
+              </Button>
+            </div>
+          </Card>
+        </Section>
       </div>
     </Form>
+  )
+}
+
+/** What Kloud read in the repository, and how the app would run. */
+function Detected({
+  option,
+  framework,
+  count,
+}: {
+  option?: DeploymentOption
+  framework?: DockerfileFramework | null
+  count: number
+}) {
+  const title =
+    count > 1
+      ? `Kloud found ${count} ways to run this`
+      : framework
+        ? `Kloud found a ${framework === 'node' ? 'Node.js' : dockerfileFrameworks[framework].label} app`
+        : option?.kind === 'compose'
+          ? 'Kloud found a Compose file'
+          : option?.kind === 'static'
+            ? 'Kloud found a site'
+            : 'Kloud found a Dockerfile'
+  const asks = option?.arguments?.length
+  const more = [
+    option?.port && `listens on port ${option.port}`,
+    asks && `asks for ${asks} build ${asks === 1 ? 'value' : 'values'}`,
+  ].filter(Boolean)
+  return (
+    <div role="status">
+      <StateMark
+        state="done"
+        label={title}
+        className="text-sm font-semibold whitespace-normal"
+      />
+      {option && (
+        <p className="ml-[18px] text-[13px] leading-normal break-words text-muted-foreground">
+          {[
+            count === 1 && option.reason,
+            more.length && `It ${more.join(' and ')}.`,
+          ]
+            .filter(Boolean)
+            .join(' ')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Whether a push deploys, and which files have to change for that. */
+function Pushes({
+  value,
+  possible,
+  open,
+  onChange,
+}: {
+  value: DeploymentConfig
+  possible: boolean
+  /** Opened without a connection, so another way can still bring pushes. */
+  open: boolean
+  onChange: (value: DeploymentConfig) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const paths = value.watch_paths ?? []
+  return (
+    <div className="flex flex-col gap-4">
+      <SettingRow
+        title={`Deploy when somebody pushes to ${value.branch}`}
+        checked={possible && value.enabled}
+        disabled={!possible}
+        onChange={(enabled) => onChange({ ...value, enabled })}
+        detail={
+          !possible
+            ? open
+              ? 'Kloud does not hear about pushes to a public link. Use another way above to connect it.'
+              : 'Kloud does not hear about pushes through this connection.'
+            : !value.enabled
+              ? 'You deploy it yourself.'
+              : paths.length
+                ? `Only if something changed in ${paths.length > 3 ? `${paths.slice(0, 2).join(', ')} and ${paths.length - 2} more` : paths.join(', ')}`
+                : 'Every push deploys on its own.'
+        }
+      >
+        {possible && value.enabled && (
+          <Button
+            type="button"
+            aria-expanded={editing}
+            onClick={() => setEditing(!editing)}
+          >
+            {editing ? 'Done' : 'Change paths'}
+          </Button>
+        )}
+      </SettingRow>
+      {possible && value.enabled && editing && (
+        <Field>
+          <FieldLabel>Only deploy a push when these files change</FieldLabel>
+          <LinesInput
+            autoFocus
+            rows={3}
+            className="font-mono text-xs"
+            placeholder={'apps/web/**\npackages/**'}
+            value={paths}
+            onChange={(next) =>
+              onChange({
+                ...value,
+                watch_paths: next.length ? next : undefined,
+              })
+            }
+          />
+          <FieldDescription>
+            One folder, file or pattern per line, from the top of the
+            repository. Start a line with ! to leave files out. Empty means
+            every push.
+          </FieldDescription>
+        </Field>
+      )}
+    </div>
   )
 }
