@@ -98,18 +98,14 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
       page.getByRole('heading', { name: 'Account and security', exact: true }),
     ).toBeVisible()
     await expect(
-      page.getByRole('button', { name: 'Enable Email', exact: true }),
+      page.getByRole('button', { name: 'Turn on codes by email', exact: true }),
     ).toBeDisabled()
-    await expect(
-      page.getByRole('button', { name: 'Add passkey', exact: true }),
-    ).toBeDisabled()
+    await page
+      .getByRole('button', { name: 'Turn on the authenticator app' })
+      .click()
     await page.getByLabel('Current password', { exact: true }).fill(password)
-    await page
-      .getByRole('button', { name: 'Confirm identity', exact: true })
-      .click()
-    await page
-      .getByRole('button', { name: 'Enable authenticator app', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
+    await page.getByRole('button', { name: 'Show the QR code' }).click()
     await expect(
       page.getByRole('img', {
         name: 'Scan this QR code with your authenticator app',
@@ -120,7 +116,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
       .getByLabel('Verification code', { exact: true })
       .fill(new TOTP({ secret: Secret.fromBase32(secret) }).generate())
     await page
-      .getByRole('button', { name: 'Verify and enable', exact: true })
+      .getByRole('button', { name: 'Verify and turn on', exact: true })
       .click()
     await expect(
       page.getByRole('heading', { name: 'Save your recovery codes' }),
@@ -128,10 +124,9 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     const recovery = await page.locator('ul.font-mono li').allTextContents()
     expect(recovery).toHaveLength(10)
     await page.getByRole('button', { name: 'I have saved these codes' }).click()
+    await page.getByRole('button', { name: 'Add passkey', exact: true }).click()
     await page.getByLabel('Current password', { exact: true }).fill(password)
-    await page
-      .getByRole('button', { name: 'Confirm identity', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page
       .getByRole('radio', { name: 'Recovery code', exact: true })
       .click()

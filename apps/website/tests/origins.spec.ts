@@ -62,10 +62,9 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
     expect(
       (await context.cookies()).find((c) => c.name === 'session')?.secure,
     ).toBe(false)
+    await page.getByRole('button', { name: 'Add passkey', exact: true }).click()
     await page.getByLabel('Current password', { exact: true }).fill(password)
-    await page
-      .getByRole('button', { name: 'Confirm identity', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await page.getByLabel('Passkey name').fill('Local device')
     await page.getByRole('button', { name: 'Add passkey', exact: true }).click()
     await expect(
@@ -83,10 +82,9 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
         (c) => c.name === 'session' && c.domain === 'kloud.example.test',
       )?.secure,
     ).toBe(true)
+    await page.getByRole('button', { name: 'Add passkey', exact: true }).click()
     await page.getByLabel('Current password', { exact: true }).fill(password)
-    await page
-      .getByRole('button', { name: 'Confirm identity', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Continue', exact: true }).click()
     await recover(recovery[1]!)
     await page.getByLabel('Passkey name').fill('Tunnel device')
     await page.getByRole('button', { name: 'Add passkey', exact: true }).click()

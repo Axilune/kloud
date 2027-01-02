@@ -1,17 +1,14 @@
-import { useConfirmation } from '../components/ui/confirmation-dialog'
-import { Alert, AlertDescription } from '../components/ui/alert'
-import {
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  CardContent,
-} from '@/components/ui/card'
-import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Form } from '@/components/ui/form'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent } from 'react'
 import { startRegistration } from '@simplewebauthn/browser'
+import {
+  Fingerprint,
+  Lock,
+  Mail,
+  Smartphone,
+  type LucideIcon,
+} from 'lucide-react'
 import QRCode from 'qrcode'
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type {
   AuthenticationResult,
   FactorMethod,
@@ -19,13 +16,22 @@ import type {
 } from '@kloud/protocol/auth'
 import { api, ApiError, session } from '../api'
 import { ErrorMessage } from '../components'
-import { Page } from '../page'
+import { FactorVerification } from '../components/factor-verification'
+import { StateIcon, StateMark } from '../components/state-mark'
+import { Alert, AlertDescription } from '../components/ui/alert'
 import { Card } from '../components/ui/card'
 import { Button, Input } from '../components/ui/controls'
 import {
-  FactorVerification,
-  factorLabels,
-} from '../components/factor-verification'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '../components/ui/dialog'
+import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
+import { Form } from '../components/ui/form'
+import { Columns, Page, Row, RowList, Section } from '../page'
 
 export const Route = createFileRoute('/_app/account/security')({
   remountDeps: ({ params }) => params,
@@ -36,8 +42,57 @@ export const Route = createFileRoute('/_app/account/security')({
   component: AccountSecurity,
 })
 type Enrollment = { method: 'email' | 'totp'; secret?: string; qr?: string }
+/** What the open window does, once you have confirmed who you are. */
+type Task =
+  | { kind: 'passkey' | 'totp' | 'email' | 'codes' }
+  | { kind: 'remove'; method: 'email' | 'totp' | 'all' }
+  | { kind: 'remove'; method: 'passkey'; id: string; name: string }
+
+const titles = {
+  passkey: [
+    'Add a passkey',
+    'Sign in with only your fingerprint, face or PIN. After your password, a passkey is also one of the second steps.',
+  ],
+  totp: [
+    'Use an authenticator app',
+    'An app on your phone makes a new code of six digits every 30 seconds. Kloud asks for one after your password.',
+  ],
+  email: [
+    'Get codes by email',
+    'Kloud sends a code to this address after your password.',
+  ],
+  codes: [
+    'Make new recovery codes',
+    'You get ten new codes. The ones that you have now stop working.',
+  ],
+} as const
+function describe(task: Task): readonly [title: string, text: string] {
+  if (task.kind !== 'remove') return titles[task.kind]
+  if (task.method === 'passkey')
+    return [
+      `Remove ${task.name}`,
+      'This passkey can no longer be used to sign in.',
+    ]
+  if (task.method === 'all')
+    return [
+      'Turn off every second step',
+      'Your passkeys, authenticator app, codes by email and recovery codes are removed. After that, your password alone is enough to sign in.',
+    ]
+  return task.method === 'totp'
+    ? [
+        'Turn off the authenticator app',
+        'Kloud no longer asks for its codes when you sign in.',
+      ]
+    : [
+        'Turn off codes by email',
+        'Kloud no longer sends codes when you sign in.',
+      ]
+}
+const count = (number: number, word: string) =>
+  `${number} ${word}${number === 1 ? '' : 's'}`
+
 function AccountSecurity() {
-  const { confirm: confirmAction, confirmationDialog } = useConfirmation()
+  const [task, setTask] = useState<Task>()
   const { user, security: initial } = Route.useLoaderData()
   const [security, setSecurity] = useState(initial),
     [unlocked, setUnlocked] = useState(false)
@@ -101,13 +156,31 @@ function AccountSecurity() {
       else setChallenge(result)
     })
   }
+  function open(next: Task) {
+    setError('')
+    setNotice('')
+    setCode('')
+    setName('')
+    setEnrollment(undefined)
+    setEmail(security.email ?? savedEmail)
+    setTask(next)
+  }
+  function close() {
+    if (busy || codes) return
+    setTask(undefined)
+    setChallenge(undefined)
+    setEnrollment(undefined)
+    setError('')
+  }
   async function finish(result: { recoveryCodes?: string[] }) {
     setCodes(result.recoveryCodes)
     setUnlocked(false)
     setEnrollment(undefined)
     setCode('')
     setSecurity(await api<SecurityStatus>('/auth/security'))
-    setNotice('Security settings updated. Other sessions have been signed out.')
+    setNotice('Saved. Every other browser has been signed out.')
+    // New codes are shown only once, so the window stays until they are saved.
+    if (!result.recoveryCodes) setTask(undefined)
   }
   async function enroll(method: FactorMethod) {
     await run(async () => {
@@ -147,115 +220,322 @@ function AccountSecurity() {
       finish(await api('/auth/security/confirm', 'POST', { code })),
     )
   }
-  const disabled = busy || !unlocked
-  return (
-    <>
-      {confirmationDialog}
-      <Page title="Account and security">
-        <div className="flex w-full max-w-3xl flex-col gap-6">
-          <p className="text-muted-foreground">
-            {savedEmail
-              ? 'You sign in with your email address. '
-              : 'You still sign in with your old username. Add your email address below to sign in with that from then on. '}
-            Enable any combination of second factors for additional protection.
-          </p>
-          <ErrorMessage message={error} />
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>Your name</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Form
-                className="flex flex-col gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  void run(async () => {
-                    const saved = await api<{ name: string }>(
-                      '/auth/profile/name',
-                      'PUT',
-                      { name: displayName },
-                    )
-                    setSavedName(saved.name)
-                    setDisplayName(saved.name)
-                    setNotice('Your name is saved.')
-                    void router.invalidate()
-                  })
-                }}
-              >
-                <Field>
-                  <FieldLabel>Display name</FieldLabel>
-                  <Input
-                    autoComplete="name"
-                    required
-                    maxLength={60}
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                    disabled={busy}
-                  />
-                  <FieldDescription>
-                    Other people see this instead of your email address, for
-                    example next to your deployments.
-                  </FieldDescription>
-                </Field>
+  const remove = (gone: Extract<Task, { kind: 'remove' }>) =>
+    run(async () =>
+      finish(
+        await api('/auth/security/remove', 'POST', {
+          method: gone.method,
+          ...(gone.method === 'passkey' ? { credentialId: gone.id } : {}),
+        }),
+      ),
+    )
+  const on = (method: FactorMethod) => security.methods.includes(method)
+  const left = security.recoveryCodesRemaining
+  /** What the window shows after you have confirmed who you are. */
+  function step(now: Task) {
+    const cancel = (
+      <Button type="button" disabled={busy} onClick={close}>
+        Cancel
+      </Button>
+    )
+    if (enrollment)
+      return (
+        <>
+          {enrollment.qr && (
+            <img
+              src={enrollment.qr}
+              width={240}
+              height={240}
+              alt="Scan this QR code with your authenticator app"
+              className="max-w-full self-center rounded-md"
+            />
+          )}
+          {enrollment.secret && (
+            <p className="text-[13px] text-muted-foreground">
+              Or enter this key in the app:{' '}
+              <code className="break-all text-foreground">
+                {enrollment.secret}
+              </code>
+            </p>
+          )}
+          <Form
+            onSubmit={(event) => void confirm(event)}
+            className="flex flex-col gap-4"
+          >
+            <Field>
+              <FieldLabel>Verification code</FieldLabel>
+              <Input
+                autoComplete="one-time-code"
+                inputMode="numeric"
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                required
+                maxLength={6}
+              />
+            </Field>
+            <DialogFooter>
+              {cancel}
+              {enrollment.method === 'email' && (
                 <Button
-                  disabled={
-                    busy ||
-                    !displayName.trim() ||
-                    displayName.trim() === savedName
-                  }
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void enroll('email')}
                 >
-                  Save name
+                  Send it again
                 </Button>
-              </Form>
-            </CardContent>
-          </Card>
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>Email address</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-sm text-muted-foreground">
-                You sign in with this address, and invitations go to it. Your
-                account and security settings are the same in every
-                organization.
-              </p>
-              <Form
-                className="flex flex-col gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  const form = event.currentTarget
-                  const password = new FormData(form).get('password')
-                  void run(async () => {
-                    await api('/auth/profile', 'PATCH', {
-                      email: profileEmail,
-                      password,
-                    })
-                    setSavedEmail(profileEmail)
-                    form.reset()
-                    setNotice(
-                      `Saved. From now on you sign in with ${profileEmail}.`,
-                    )
-                  })
-                }}
+              )}
+              <Button variant="primary" disabled={busy}>
+                Verify and turn on
+              </Button>
+            </DialogFooter>
+          </Form>
+        </>
+      )
+    if (now.kind === 'remove')
+      return (
+        <DialogFooter>
+          {cancel}
+          <Button
+            variant="destructive"
+            disabled={busy}
+            onClick={() => void remove(now)}
+          >
+            {now.method === 'passkey' ? 'Remove passkey' : 'Turn off'}
+          </Button>
+        </DialogFooter>
+      )
+    if (now.kind === 'codes')
+      return (
+        <DialogFooter>
+          {cancel}
+          <Button
+            variant="primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () =>
+                finish(await api('/auth/security/recovery-codes', 'POST')),
+              )
+            }
+          >
+            Make new codes
+          </Button>
+        </DialogFooter>
+      )
+    const method = now.kind
+    return (
+      <Form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void enroll(method)
+        }}
+      >
+        {method === 'passkey' && (
+          <Field>
+            <FieldLabel>Passkey name</FieldLabel>
+            <Input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={100}
+              placeholder="MacBook"
+            />
+            <FieldDescription>
+              So that you can tell your devices apart.
+            </FieldDescription>
+          </Field>
+        )}
+        {method === 'email' && (
+          <Field>
+            <FieldLabel>Send codes to</FieldLabel>
+            <Input
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              maxLength={254}
+            />
+          </Field>
+        )}
+        <DialogFooter>
+          {cancel}
+          <Button variant="primary" disabled={busy}>
+            {method === 'passkey'
+              ? 'Add passkey'
+              : method === 'email'
+                ? 'Send a code'
+                : 'Show the QR code'}
+          </Button>
+        </DialogFooter>
+      </Form>
+    )
+  }
+  const [title, text] = codes
+    ? [
+        'Save your recovery codes',
+        'Each code works once, after your password. They are shown only now, so keep them somewhere safe.',
+      ]
+    : task
+      ? describe(task)
+      : ['', '']
+  return (
+    <Page
+      title="Account and security"
+      lead="The same in every organization you belong to."
+      actions={
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              await api('/auth/logout', 'POST')
+              location.assign('/login')
+            })
+          }
+        >
+          Sign out
+        </Button>
+      }
+    >
+      <ErrorMessage message={task ? '' : error} />
+      {notice && !task && (
+        <Alert role="status">
+          <AlertDescription>{notice}</AlertDescription>
+        </Alert>
+      )}
+      <Columns
+        side={
+          <>
+            <Section title="If you lose your devices">
+              <Card>
+                <div>
+                  <p className="font-semibold">
+                    {security.methods.length
+                      ? `${count(left, 'recovery code')} left`
+                      : 'No recovery codes yet'}
+                  </p>
+                  <p className="mt-1 text-[13px] text-muted-foreground">
+                    {security.methods.length
+                      ? 'Each one works once, after your password.'
+                      : 'You get ten when you turn on a second step.'}
+                  </p>
+                </div>
+                {!!security.methods.length && (
+                  <Button
+                    size="sm"
+                    className="self-start"
+                    onClick={() => open({ kind: 'codes' })}
+                  >
+                    Make new ones
+                  </Button>
+                )}
+              </Card>
+            </Section>
+            <Section title="Security">
+              <Card>
+                <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px]">
+                  <Check done={on('passkey')}>Two ways to sign in</Check>
+                  <Check done={!!security.methods.length}>
+                    A second step after the password
+                  </Check>
+                  <Check done={left > 0}>Recovery codes for an emergency</Check>
+                </ul>
+                {!!security.methods.length && (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    className="self-start"
+                    onClick={() => open({ kind: 'remove', method: 'all' })}
+                  >
+                    Turn off every second step
+                  </Button>
+                )}
+              </Card>
+            </Section>
+          </>
+        }
+      >
+        <Section title="You">
+          <Card className="gap-5">
+            <Form
+              className="flex flex-col gap-3"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void run(async () => {
+                  const saved = await api<{ name: string }>(
+                    '/auth/profile/name',
+                    'PUT',
+                    { name: displayName },
+                  )
+                  setSavedName(saved.name)
+                  setDisplayName(saved.name)
+                  setNotice('Your name is saved.')
+                  void router.invalidate()
+                })
+              }}
+            >
+              <Field>
+                <FieldLabel>Your name</FieldLabel>
+                <Input
+                  autoComplete="name"
+                  required
+                  maxLength={60}
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  disabled={busy}
+                />
+                <FieldDescription>What other people see.</FieldDescription>
+              </Field>
+              <Button
+                className="self-start"
+                disabled={
+                  busy ||
+                  !displayName.trim() ||
+                  displayName.trim() === savedName
+                }
               >
+                Save name
+              </Button>
+            </Form>
+            <Form
+              className="flex flex-col gap-3 border-t border-border pt-5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const password = new FormData(event.currentTarget).get(
+                  'password',
+                )
+                void run(async () => {
+                  await api('/auth/profile', 'PATCH', {
+                    email: profileEmail,
+                    password,
+                  })
+                  setSavedEmail(profileEmail)
+                  setNotice(
+                    `Saved. From now on you sign in with ${profileEmail}.`,
+                  )
+                })
+              }}
+            >
+              <Field>
+                <FieldLabel>Email address</FieldLabel>
+                <Input
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  value={profileEmail}
+                  onChange={(event) => setProfileEmail(event.target.value)}
+                  disabled={busy}
+                />
+                <FieldDescription>
+                  {savedEmail
+                    ? 'You sign in with it, and invitations go to it.'
+                    : 'You still sign in with your old username. Add your email address to sign in with that from then on.'}
+                </FieldDescription>
+              </Field>
+              {profileEmail !== savedEmail && (
                 <Field>
-                  <FieldLabel>Account email address</FieldLabel>
-                  <Input
-                    type="email"
-                    autoComplete="email"
-                    required
-                    maxLength={254}
-                    value={profileEmail}
-                    onChange={(event) => setProfileEmail(event.target.value)}
-                    disabled={busy}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel>Current password for account email</FieldLabel>
+                  <FieldLabel>Current password</FieldLabel>
                   <Input
                     name="password"
                     type="password"
@@ -265,38 +545,166 @@ function AccountSecurity() {
                     disabled={busy}
                   />
                 </Field>
+              )}
+              <Button
+                className="self-start"
+                disabled={busy || !profileEmail || profileEmail === savedEmail}
+              >
+                Save email address
+              </Button>
+            </Form>
+          </Card>
+        </Section>
+        <Section
+          title="How you sign in"
+          description="Changes here ask for your password first."
+        >
+          <RowList>
+            <Way
+              icon={Fingerprint}
+              title="Passkeys"
+              detail={
+                security.passkeyAvailable === false
+                  ? 'Passkeys require HTTPS on a domain name or localhost. Use another second step at this address.'
+                  : security.passkeys.length
+                    ? 'Enough on their own, without your password'
+                    : 'Sign in with your fingerprint, face or PIN'
+              }
+            >
+              <Button
+                size="sm"
+                disabled={security.passkeyAvailable === false}
+                onClick={() => open({ kind: 'passkey' })}
+              >
+                {security.passkeys.length ? 'Add another' : 'Add passkey'}
+              </Button>
+            </Way>
+            {security.passkeys.map((key) => (
+              <Way
+                key={key.id}
+                title={key.name}
+                detail={key.rpId ? `For ${key.rpId}` : undefined}
+              >
                 <Button
-                  disabled={
-                    busy || !profileEmail || profileEmail === savedEmail
+                  size="sm"
+                  aria-label={`Remove ${key.name}`}
+                  onClick={() =>
+                    open({
+                      kind: 'remove',
+                      method: 'passkey',
+                      id: key.id,
+                      name: key.name,
+                    })
                   }
                 >
-                  Save account email
+                  Remove
                 </Button>
-              </Form>
-            </CardContent>
-          </Card>
-          {notice && (
-            <Alert role="status">
-              <AlertDescription>{notice}</AlertDescription>
-            </Alert>
+              </Way>
+            ))}
+            <Way
+              icon={Lock}
+              title="Password"
+              detail="You also need it to change anything here"
+            >
+              <StateMark state="done" label="Set" />
+            </Way>
+            <Way
+              icon={Smartphone}
+              title="Authenticator app"
+              detail={
+                security.totpAvailable
+                  ? 'A code of six digits, after your password'
+                  : 'An administrator must set AUTH_ENCRYPTION_KEY on the dashboard first'
+              }
+            >
+              <OnOff on={on('totp')} />
+              <Button
+                size="sm"
+                disabled={!security.totpAvailable}
+                aria-label={
+                  on('totp')
+                    ? 'Replace the authenticator app'
+                    : 'Turn on the authenticator app'
+                }
+                onClick={() => open({ kind: 'totp' })}
+              >
+                {on('totp') ? 'Replace' : 'Turn on'}
+              </Button>
+              {on('totp') && (
+                <Button
+                  size="sm"
+                  aria-label="Turn off the authenticator app"
+                  onClick={() => open({ kind: 'remove', method: 'totp' })}
+                >
+                  Turn off
+                </Button>
+              )}
+            </Way>
+            <Way
+              icon={Mail}
+              title="Code by email"
+              detail={
+                !security.emailAvailable
+                  ? 'An administrator must set up sending email (SMTP) first'
+                  : on('email') && security.email
+                    ? `To ${security.email}, after your password`
+                    : 'A code to your email address, after your password'
+              }
+            >
+              <OnOff on={on('email')} />
+              <Button
+                size="sm"
+                disabled={!security.emailAvailable}
+                aria-label={
+                  on('email')
+                    ? 'Change the address for codes'
+                    : 'Turn on codes by email'
+                }
+                onClick={() => open({ kind: 'email' })}
+              >
+                {on('email') ? 'Change' : 'Turn on'}
+              </Button>
+              {on('email') && (
+                <Button
+                  size="sm"
+                  aria-label="Turn off codes by email"
+                  onClick={() => open({ kind: 'remove', method: 'email' })}
+                >
+                  Turn off
+                </Button>
+              )}
+            </Way>
+          </RowList>
+        </Section>
+      </Columns>
+      <Dialog
+        open={!!task}
+        onOpenChange={(next) => {
+          if (!next) close()
+        }}
+      >
+        <DialogContent
+          showCloseButton={!codes}
+          onInteractOutside={(event) => event.preventDefault()}
+        >
+          <DialogHeader className="pr-6">
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{text}</DialogDescription>
+          </DialogHeader>
+          <ErrorMessage message={error} />
+          {notice && !codes && (
+            <p role="status" className="text-[13px]">
+              {notice}
+            </p>
           )}
-          {codes && (
-            <Card className="flex flex-col gap-4">
-              <CardHeader>
-                <CardTitle asChild>
-                  <h2>Save your recovery codes</h2>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p>
-                  Each code can be used once after your password. These codes
-                  are shown only now. Store them somewhere safe.
-                </p>
-                <ul className="grid gap-2 font-mono sm:grid-cols-2">
-                  {codes.map((value) => (
-                    <li key={value}>{value}</li>
-                  ))}
-                </ul>
+          {codes ? (
+            <>
+              <ul className="m-0 grid list-none gap-2 rounded-md bg-rail p-3.5 font-mono text-[13px] sm:grid-cols-2">
+                {codes.map((value) => (
+                  <li key={value}>{value}</li>
+                ))}
+              </ul>
+              <DialogFooter>
                 <Button
                   onClick={() => {
                     const url = URL.createObjectURL(
@@ -311,324 +719,106 @@ function AccountSecurity() {
                 >
                   Download recovery codes
                 </Button>
-                <Button onClick={() => setCodes(undefined)}>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setCodes(undefined)
+                    setTask(undefined)
+                  }}
+                >
                   I have saved these codes
                 </Button>
-              </CardContent>
-            </Card>
-          )}
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>Confirm your identity</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {unlocked ? (
-                <p role="status">
-                  Security settings unlocked for up to five minutes. Confirm
-                  again after each change.
-                </p>
-              ) : challenge ? (
-                <FactorVerification
-                  challenge={challenge}
-                  onComplete={() => {
-                    setChallenge(undefined)
-                    setUnlocked(true)
-                  }}
-                  onCancel={() => setChallenge(undefined)}
-                />
-              ) : (
-                <Form
-                  onSubmit={(e) => void reauth(e)}
-                  className="flex flex-col gap-3"
-                >
-                  <Field>
-                    <FieldLabel>Current password</FieldLabel>
-                    <Input
-                      name="password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      maxLength={256}
-                    />
-                  </Field>
-                  <Button disabled={busy}>Confirm identity</Button>
-                </Form>
-              )}
-            </CardContent>
-          </Card>
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>
-                  Email{' '}
-                  {security.methods.includes('email') ? 'is on' : 'is off'}
-                </h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              {security.email && <p>Verified address: {security.email}</p>}
-              {!security.emailAvailable && (
-                <p className="text-muted-foreground">
-                  Email verification is unavailable until an administrator
-                  configures SMTP delivery.
-                </p>
-              )}
-              <Field data-disabled={disabled || !security.emailAvailable}>
-                <FieldLabel>Email address</FieldLabel>
+              </DialogFooter>
+            </>
+          ) : !task ? null : unlocked ? (
+            step(task)
+          ) : challenge ? (
+            <FactorVerification
+              challenge={challenge}
+              onComplete={() => {
+                setChallenge(undefined)
+                setUnlocked(true)
+              }}
+              onCancel={() => setChallenge(undefined)}
+            />
+          ) : (
+            <Form
+              onSubmit={(event) => void reauth(event)}
+              className="flex flex-col gap-4"
+            >
+              <Field>
+                <FieldLabel>Current password</FieldLabel>
                 <Input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  maxLength={254}
-                  disabled={disabled || !security.emailAvailable}
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  maxLength={256}
                 />
+                <FieldDescription>
+                  Kloud asks for it before every change to how you sign in.
+                </FieldDescription>
               </Field>
-              <Button
-                className="self-start"
-                disabled={disabled || !security.emailAvailable || !email}
-                onClick={() => void enroll('email')}
-              >
-                {enrollment?.method === 'email'
-                  ? 'Resend verification email'
-                  : security.methods.includes('email')
-                    ? 'Change verified email'
-                    : 'Enable Email'}
-              </Button>
-              {security.methods.includes('email') && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    void run(async () =>
-                      finish(
-                        await api('/auth/security/remove', 'POST', {
-                          method: 'email',
-                        }),
-                      ),
-                    )
-                  }
-                >
-                  Disable Email
+              <DialogFooter>
+                <Button type="button" disabled={busy} onClick={close}>
+                  Cancel
                 </Button>
-              )}
-            </CardContent>
-          </Card>
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>
-                  Authenticator app{' '}
-                  {security.methods.includes('totp') ? 'is on' : 'is off'}
-                </h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-muted-foreground">
-                Use a TOTP app to generate a new six-digit code every 30
-                seconds.
-              </p>
-              {!security.totpAvailable && (
-                <p className="text-muted-foreground">
-                  An administrator must configure AUTH_ENCRYPTION_KEY before
-                  using authenticator verification.
-                </p>
-              )}
-              <Button
-                disabled={disabled || !security.totpAvailable}
-                onClick={() => void enroll('totp')}
-              >
-                {security.methods.includes('totp')
-                  ? 'Replace authenticator'
-                  : 'Enable authenticator app'}
-              </Button>
-              {security.methods.includes('totp') && (
-                <Button
-                  disabled={disabled}
-                  onClick={() =>
-                    void run(async () =>
-                      finish(
-                        await api('/auth/security/remove', 'POST', {
-                          method: 'totp',
-                        }),
-                      ),
-                    )
-                  }
-                >
-                  Disable authenticator app
+                <Button variant="primary" disabled={busy}>
+                  Continue
                 </Button>
-              )}
-            </CardContent>
-          </Card>
-          {enrollment && (
-            <Card className="flex flex-col gap-4">
-              <CardHeader>
-                <CardTitle asChild>
-                  <h2>Verify {factorLabels[enrollment.method]}</h2>
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {enrollment.qr && (
-                  <img
-                    src={enrollment.qr}
-                    width={240}
-                    height={240}
-                    alt="Scan this QR code with your authenticator app"
-                  />
-                )}
-                {enrollment.secret && (
-                  <p>
-                    Manual setup key:{' '}
-                    <code className="break-all">{enrollment.secret}</code>
-                  </p>
-                )}
-                <Form
-                  onSubmit={(e) => void confirm(e)}
-                  className="flex flex-col gap-3"
-                >
-                  <Field>
-                    <FieldLabel>Verification code</FieldLabel>
-                    <Input
-                      autoComplete="one-time-code"
-                      inputMode="numeric"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value)}
-                      required
-                      maxLength={6}
-                    />
-                  </Field>
-                  <Button disabled={disabled}>Verify and enable</Button>
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => setEnrollment(undefined)}
-                  >
-                    Cancel enrollment
-                  </Button>
-                </Form>
-              </CardContent>
-            </Card>
+              </DialogFooter>
+            </Form>
           )}
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>
-                  Passkeys{' '}
-                  {security.methods.includes('passkey') ? 'are on' : 'are off'}
-                </h2>
-              </CardTitle>
-              <CardDescription>
-                Sign in with only your fingerprint, face or PIN. If you use your
-                password instead, a passkey is one of the second steps.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {security.passkeyAvailable === false && (
-                <p className="text-muted-foreground">
-                  Passkeys require HTTPS on a domain name or localhost. Enable
-                  TOTP or Email, or save recovery codes, for direct-IP access.
-                </p>
-              )}
-              <ul className="flex flex-col gap-2">
-                {security.passkeys.map((key) => (
-                  <li
-                    key={key.id}
-                    className="flex items-center justify-between gap-3"
-                  >
-                    <span>
-                      {key.name}
-                      {key.rpId && (
-                        <small className="ml-2 text-muted-foreground">
-                          {key.rpId}
-                        </small>
-                      )}
-                    </span>
-                    <Button
-                      disabled={disabled}
-                      onClick={() =>
-                        void run(async () =>
-                          finish(
-                            await api('/auth/security/remove', 'POST', {
-                              method: 'passkey',
-                              credentialId: key.id,
-                            }),
-                          ),
-                        )
-                      }
-                    >
-                      Remove {key.name}
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-              <Field data-disabled={disabled}>
-                <FieldLabel>Passkey name</FieldLabel>
-                <Input
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  maxLength={100}
-                  disabled={disabled}
-                  placeholder="Personal device"
-                />
-              </Field>
-              <Button
-                disabled={disabled || security.passkeyAvailable === false}
-                onClick={() => void enroll('passkey')}
-              >
-                Add passkey
-              </Button>
-            </CardContent>
-          </Card>
-          <Card className="flex flex-col gap-4">
-            <CardHeader>
-              <CardTitle asChild>
-                <h2>Recovery and password-only login</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p>{security.recoveryCodesRemaining} recovery codes remaining.</p>
-              <Button
-                disabled={disabled || !security.methods.length}
-                onClick={() =>
-                  void run(async () =>
-                    finish(await api('/auth/security/recovery-codes', 'POST')),
-                  )
-                }
-              >
-                Generate new recovery codes
-              </Button>
-              <p className="text-muted-foreground">
-                Generating new codes invalidates your previous set. Disabling
-                all second factors allows login with your password alone.
-              </p>
-              <Button
-                disabled={disabled || !security.methods.length}
-                onClick={async () => {
-                  if (
-                    await confirmAction({
-                      title: 'Disable second factors',
-                      description:
-                        'Disable all second factors and allow password-only login?',
-                      actionLabel: 'Disable second factors',
-                      variant: 'destructive',
-                    })
-                  )
-                    void run(async () =>
-                      finish(
-                        await api('/auth/security/remove', 'POST', {
-                          method: 'all',
-                        }),
-                      ),
-                    )
-                }}
-              >
-                Disable all second factors
-              </Button>
-            </CardContent>
-          </Card>
-        </div>
-      </Page>
-    </>
+        </DialogContent>
+      </Dialog>
+    </Page>
+  )
+}
+
+function OnOff({ on }: { on: boolean }) {
+  return on ? (
+    <StateMark state="done" label="On" />
+  ) : (
+    <StateMark state="new" label="Off" />
+  )
+}
+/** One way to sign in. Without an icon it belongs to the row above. */
+function Way({
+  icon: Icon,
+  title,
+  detail,
+  children,
+}: {
+  icon?: LucideIcon
+  title: string
+  detail?: string
+  children: ReactNode
+}) {
+  return (
+    <Row
+      icon={
+        <span
+          aria-hidden="true"
+          className="w-[18px] shrink-0 self-start pt-0.5 text-muted-foreground"
+        >
+          {Icon && <Icon className="size-[18px]" />}
+        </span>
+      }
+      title={title}
+      detail={detail}
+    >
+      {children}
+    </Row>
+  )
+}
+function Check({ done, children }: { done: boolean; children: string }) {
+  return (
+    <li className="flex items-baseline gap-2">
+      <StateIcon state={done ? 'done' : 'new'} />
+      <span className={done ? undefined : 'text-muted-foreground'}>
+        {children}
+        {!done && <span className="sr-only">, not yet</span>}
+      </span>
+    </li>
   )
 }

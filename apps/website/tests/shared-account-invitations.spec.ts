@@ -180,13 +180,13 @@ test('profile email changes require the current account password', async ({
   const calls = await fixtures(page)
   await page.goto('/account/security')
   await page
-    .getByLabel('Account email address', { exact: true })
+    .getByLabel('Email address', { exact: true })
     .fill('new@example.com')
   await page
-    .getByLabel('Current password for account email', { exact: true })
+    .getByLabel('Current password', { exact: true })
     .fill('the current account password')
   await page
-    .getByRole('button', { name: 'Save account email', exact: true })
+    .getByRole('button', { name: 'Save email address', exact: true })
     .click()
   await expect
     .poll(() => calls.find((call) => call.path === '/auth/profile')?.body)

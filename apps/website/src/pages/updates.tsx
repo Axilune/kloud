@@ -1,17 +1,26 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isNewer, isRelease } from '@kloud/protocol/version'
 import { api, hasServer, type Connector } from '../api'
 import { ErrorMessage, useLive } from '../components'
-import { StateMark } from '../components/state-mark'
+import { SettingRow } from '../components/setting-row'
+import { StateIcon, type State } from '../components/state-mark'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
-import { Card } from '../components/ui/card'
+import { Card, TableCard } from '../components/ui/card'
 import { Button } from '../components/ui/controls'
-import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
-import { Switch } from '../components/ui/switch'
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/table'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { versionName } from '../kloud-version'
-import { Row, RowList, Section } from '../page'
+import { Columns, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, useWorkspace } from '../workspace'
 
@@ -88,16 +97,38 @@ function Notes({ text }: { text: string }) {
   )
 }
 
+/** What happened, in words that stand on their own in the list. */
 const results = {
-  complete: { state: 'running', label: 'Installed' },
-  back: { state: 'failed', label: 'Went back to the version from before' },
-  failed: { state: 'failed', label: 'Did not work' },
-} as const
+  complete: (from: string, to: string) => ['done', `From ${from} to ${to}`],
+  back: (from: string, to: string) => [
+    'warning',
+    `Went back from ${to} to ${from}`,
+  ],
+  failed: (from: string, to: string) => [
+    'failed',
+    `${from} to ${to} did not work`,
+  ],
+} as const satisfies Record<
+  string,
+  (from: string, to: string) => readonly [State, string]
+>
+function took(from: string, to: string) {
+  const seconds = Math.round((Date.parse(to) - Date.parse(from)) / 1000)
+  if (!(seconds > 0)) return ''
+  const minutes = Math.round(seconds / 60)
+  return minutes
+    ? `, ${minutes} minute${minutes === 1 ? '' : 's'}`
+    : `, ${seconds} second${seconds === 1 ? '' : 's'}`
+}
 
 /** How the connector of a server compares with this dashboard. */
-function serverVersion(server: Connector, kloud: Overview) {
+function serverVersion(
+  server: Connector,
+  kloud: Overview,
+): { name: string; note: string; state: State } {
   const status = server.agent_status
-  if (!status) return { name: 'Not known', note: 'Not connected yet' }
+  if (!status)
+    return { name: 'Not known', note: 'Not connected yet', state: 'new' }
   const automatic = server.auto_update ?? status.updater.enabled
   const name = versionName({
     ...status,
@@ -109,17 +140,18 @@ function serverVersion(server: Connector, kloud: Overview) {
     return {
       name,
       note: status.updater.error ?? 'The last update did not work',
-      bad: true,
+      state: 'failed',
     }
   if (!kloud.release || !isRelease(status.version))
     return {
       name,
       note: automatic ? 'Updates by itself' : 'Does not update by itself',
+      state: 'done',
     }
   if (status.version === kloud.version)
-    return { name, note: 'Same as the dashboard' }
+    return { name, note: 'Same as the dashboard', state: 'done' }
   if (isNewer(status.version, kloud.version))
-    return { name, note: 'Newer than the dashboard' }
+    return { name, note: 'Newer than the dashboard', state: 'done' }
   return {
     name,
     note: automatic
@@ -127,7 +159,7 @@ function serverVersion(server: Connector, kloud: Overview) {
         ? 'Updating, once its jobs are finished'
         : 'Older than the dashboard, updates soon'
       : 'Older than the dashboard, and does not update by itself',
-    old: true,
+    state: 'warning',
   }
 }
 
@@ -186,222 +218,266 @@ export function Updates() {
         </Alert>
       )}
       {!current && newest && (
+        <section className="flex flex-col gap-4 rounded-xl border border-selected-border bg-selected px-5 py-[18px]">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3.5">
+            <div className="min-w-0 flex-[1_1_320px]">
+              <h2>Kloud {newest.version} is ready</h2>
+              <p className="mt-1 max-w-[72ch] text-[13px] leading-normal text-muted-foreground">
+                Kloud backs itself up and then updates the dashboard. Your apps
+                keep running. If the new version does not start, it goes back to{' '}
+                {data.version}.
+                {newest.published &&
+                  ` Released ${new Date(newest.published).toLocaleDateString()}.`}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button asChild variant="ghost">
+                <a href={newest.url} target="_blank" rel="noreferrer">
+                  Open it on GitHub
+                  <ExternalLink aria-hidden="true" />
+                </a>
+              </Button>
+              <Button
+                variant="primary"
+                disabled={!!busy || !!data.obstacle}
+                onClick={() => void install(newest)}
+              >
+                Update now
+              </Button>
+            </div>
+          </div>
+          {data.obstacle && (
+            <div className="flex max-w-[72ch] flex-col gap-2 text-[13px]">
+              <p>
+                Kloud cannot update itself here. {data.obstacle} To update it by
+                hand, run this in its folder:
+              </p>
+              <code className="break-words">
+                docker compose -f compose.dashboard.yaml pull && docker compose
+                -f compose.dashboard.yaml up -d
+              </code>
+            </div>
+          )}
+          {data.newer.slice(0, 5).map((release) => (
+            <div
+              key={release.version}
+              className="flex flex-col gap-2 border-t border-selected-border pt-4"
+            >
+              <h3 className="font-semibold">
+                {data.newer.length > 1
+                  ? `What is new in ${release.version}`
+                  : 'What is new'}
+              </h3>
+              <Notes
+                text={release.notes || 'This release has no description.'}
+              />
+            </div>
+          ))}
+        </section>
+      )}
+      <Columns
+        side={
+          <>
+            <Section title="Automatic updates">
+              <Card>
+                <SettingRow
+                  title="Install new releases by themselves"
+                  detail="Kloud waits until nothing is being deployed, then updates the dashboard. Your servers follow with the same release, unless you turned that off in the settings of a server."
+                  checked={data.automatic}
+                  disabled={!!busy}
+                  onChange={(automatic) =>
+                    void run('automatic', () =>
+                      api('/kloud-updates', 'PUT', { automatic }),
+                    )
+                  }
+                />
+                {data.obstacle && !newest && (
+                  <p className="text-[13px] text-status-warning">
+                    This cannot work here yet. {data.obstacle}
+                  </p>
+                )}
+              </Card>
+            </Section>
+            {data.notes && (
+              <Section title={`What came with ${data.version}`}>
+                <Card>
+                  <Notes
+                    text={
+                      data.notes.notes || 'This release has no description.'
+                    }
+                  />
+                </Card>
+              </Section>
+            )}
+          </>
+        }
+      >
         <Section
-          title={`Kloud ${newest.version} is available`}
+          title="Versions"
           description={
-            newest.published &&
-            `Released ${new Date(newest.published).toLocaleDateString()}`
+            data.problem
+              ? `New releases could not be looked up. ${data.problem}.`
+              : data.checked
+                ? `${newest ? 'Looked' : 'Nothing newer. Looked'} for releases ${ago(data.checked)}.`
+                : undefined
           }
           action={
             <Button
-              variant="primary"
-              disabled={!!busy || !!data.obstacle}
-              onClick={() => void install(newest)}
+              size="sm"
+              disabled={!!busy}
+              onClick={() =>
+                void run('check', () => api('/kloud-updates/check', 'POST'))
+              }
             >
-              Update now
+              {busy === 'check' ? 'Looking…' : 'Look for updates'}
             </Button>
           }
         >
-          <Card>
-            {data.obstacle && (
-              <div className="flex max-w-[72ch] flex-col gap-2 text-[13px]">
-                <p>
-                  Kloud cannot update itself here. {data.obstacle} To update it
-                  by hand, run this in its folder:
-                </p>
-                <code className="break-words">
-                  docker compose -f compose.dashboard.yaml pull && docker
-                  compose -f compose.dashboard.yaml up -d
-                </code>
-              </div>
-            )}
-            {data.newer.slice(0, 5).map((release) => (
-              <div key={release.version} className="flex flex-col gap-2">
-                <h3 className="font-semibold">
-                  {data.newer.length > 1
-                    ? `What changed in ${release.version}`
-                    : 'What changed'}
-                </h3>
-                <Notes
-                  text={release.notes || 'This release has no description.'}
+          <TableCard>
+            <Table>
+              <TableCaption className="sr-only">
+                Versions of the dashboard and of your servers
+              </TableCaption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Part</TableHead>
+                  <TableHead>Version</TableHead>
+                  <TableHead className="max-desk:hidden">State</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <Version
+                  part="Dashboard"
+                  name={versionName(data)}
+                  state={newest ? 'warning' : 'done'}
+                  note={
+                    data.release
+                      ? newest
+                        ? `${newest.version} is ready`
+                        : 'The newest release'
+                      : 'Not a numbered release, so it does not update by itself'
+                  }
                 />
-              </div>
-            ))}
-            <a
-              href={newest.url}
-              target="_blank"
-              rel="noreferrer"
-              className="self-start text-[13px] underline underline-offset-4"
-            >
-              Open it on GitHub
-            </a>
-          </Card>
+                {servers
+                  ?.filter((server) => !server.revoked)
+                  .map((server) => {
+                    const found = serverVersion(server, data)
+                    const away = server.stale && server.seen
+                    return (
+                      <Version
+                        key={server.id}
+                        part={
+                          <Link
+                            to="/servers/$serverId"
+                            params={{ serverId: server.id }}
+                            search={{ tab: 'settings' }}
+                            className="hover:underline"
+                          >
+                            {server.name}
+                          </Link>
+                        }
+                        name={found.name}
+                        state={
+                          away && found.state === 'done'
+                            ? 'unreachable'
+                            : found.state
+                        }
+                        note={`${found.note}${away ? `. Offline, last seen ${ago(server.seen)}` : ''}`}
+                      />
+                    )
+                  })}
+              </TableBody>
+            </Table>
+          </TableCard>
         </Section>
-      )}
-      <Section
-        title="Versions"
-        description={
-          data.problem
-            ? `New releases could not be looked up. ${data.problem}.`
-            : data.checked
-              ? `${newest ? 'Looked' : 'Nothing newer. Looked'} for releases ${ago(data.checked)}.`
-              : undefined
-        }
-        action={
-          <Button
-            disabled={!!busy}
-            onClick={() =>
-              void run('check', () => api('/kloud-updates/check', 'POST'))
-            }
-          >
-            {busy === 'check' ? 'Looking…' : 'Look for updates'}
-          </Button>
-        }
-      >
-        <RowList>
-          <Row
-            title="Dashboard"
-            detail={
-              data.release
-                ? newest
-                  ? `${newest.version} is available`
-                  : 'The newest release'
-                : 'Not a numbered release, so it does not update by itself'
-            }
-          >
-            <span className="tabular-nums">{versionName(data)}</span>
-          </Row>
-          {servers
-            ?.filter((server) => !server.revoked)
-            .map((server) => {
-              const { name, note, bad, old } = serverVersion(server, data) as {
-                name: string
-                note: string
-                bad?: boolean
-                old?: boolean
-              }
-              return (
-                <Row
-                  key={server.id}
-                  title={
-                    <Link
-                      to="/servers/$serverId"
-                      params={{ serverId: server.id }}
-                      search={{ tab: 'settings' }}
-                      className="hover:underline"
-                    >
-                      {server.name}
-                    </Link>
-                  }
-                  detail={
-                    <span
-                      className={
-                        bad
-                          ? 'text-status-danger'
-                          : old
-                            ? 'text-status-warning'
-                            : undefined
-                      }
-                    >
-                      {note}
-                      {server.stale && server.seen
-                        ? `. Offline, last seen ${ago(server.seen)}`
-                        : ''}
-                    </span>
-                  }
-                >
-                  <span className="tabular-nums">{name}</span>
-                </Row>
-              )
-            })}
-        </RowList>
-      </Section>
-      <Section title="Automatic updates">
-        <Card>
-          <Field orientation="horizontal" className="items-start">
-            <Switch
-              checked={data.automatic}
-              disabled={!!busy}
-              onCheckedChange={(automatic) =>
-                void run('automatic', () =>
-                  api('/kloud-updates', 'PUT', { automatic }),
+        {!!data.history.length && (
+          <Section title="Updates so far">
+            <RowList>
+              {data.history.map((item) => {
+                const [state, title] = (
+                  results[item.state as keyof typeof results] ?? results.failed
+                )(item.from_version, item.to_version)
+                return (
+                  <Row
+                    key={item.id}
+                    icon={<StateIcon state={state} />}
+                    title={title}
+                    detail={
+                      <>
+                        {new Date(item.finished!).toLocaleString()}
+                        {took(item.created, item.finished!)},{' '}
+                        {item.automatic
+                          ? 'by itself'
+                          : `started by ${item.requested_by}`}
+                        {item.error && (
+                          <span className="block max-w-[72ch] text-status-danger">
+                            {item.error}
+                          </span>
+                        )}
+                        {item.log && open === item.id && (
+                          <pre
+                            tabIndex={0}
+                            aria-label="Log of this update"
+                            className="mt-2 max-h-80 overflow-auto rounded-md bg-rail p-3 font-mono text-[12.5px] whitespace-pre-wrap"
+                          >
+                            {item.log}
+                          </pre>
+                        )}
+                      </>
+                    }
+                  >
+                    {item.log && (
+                      <Button
+                        size="sm"
+                        aria-expanded={open === item.id}
+                        aria-label={`${open === item.id ? 'Hide the log' : 'Log'} of ${item.from_version} to ${item.to_version}`}
+                        onClick={() =>
+                          setOpen(open === item.id ? undefined : item.id)
+                        }
+                      >
+                        {open === item.id ? 'Hide the log' : 'Log'}
+                      </Button>
+                    )}
+                  </Row>
                 )
-              }
-            />
-            <div className="flex flex-col gap-1">
-              <FieldLabel>Install new releases by themselves</FieldLabel>
-              <FieldDescription>
-                Kloud waits until nothing is being deployed, then updates the
-                dashboard. Your servers follow with the same release, unless you
-                turned that off in the settings of a server. Apps keep running.
-              </FieldDescription>
-            </div>
-          </Field>
-          {data.obstacle && !newest && (
-            <p className="text-[13px] text-status-warning">
-              This cannot work here yet. {data.obstacle}
-            </p>
-          )}
-        </Card>
-      </Section>
-      {data.notes && (
-        <Section title={`What came with ${data.version}`}>
-          <Card>
-            <Notes
-              text={data.notes.notes || 'This release has no description.'}
-            />
-          </Card>
-        </Section>
-      )}
-      {!!data.history.length && (
-        <Section title="Updates so far">
-          <RowList>
-            {data.history.map((item) => {
-              const result = results[item.state as keyof typeof results]
-              return (
-                <Row
-                  key={item.id}
-                  title={`${item.from_version} to ${item.to_version}`}
-                  detail={
-                    <>
-                      {new Date(item.finished!).toLocaleString()},{' '}
-                      {item.automatic
-                        ? 'by itself'
-                        : `started by ${item.requested_by}`}
-                      {item.error && (
-                        <span className="block max-w-[72ch] text-status-danger">
-                          {item.error}
-                        </span>
-                      )}
-                      {item.log && open === item.id && (
-                        <pre
-                          tabIndex={0}
-                          aria-label="Log of this update"
-                          className="mt-2 max-h-80 overflow-auto rounded-md bg-rail p-3 font-mono text-[12.5px] whitespace-pre-wrap"
-                        >
-                          {item.log}
-                        </pre>
-                      )}
-                    </>
-                  }
-                >
-                  <StateMark state={result.state} label={result.label} />
-                  {item.log && (
-                    <Button
-                      aria-expanded={open === item.id}
-                      onClick={() =>
-                        setOpen(open === item.id ? undefined : item.id)
-                      }
-                    >
-                      {open === item.id ? 'Hide the log' : 'Show the log'}
-                    </Button>
-                  )}
-                </Row>
-              )
-            })}
-          </RowList>
-        </Section>
-      )}
+              })}
+            </RowList>
+          </Section>
+        )}
+      </Columns>
     </>
+  )
+}
+
+function Version({
+  part,
+  name,
+  state,
+  note,
+}: {
+  part: ReactNode
+  name: string
+  state: State
+  note: string
+}) {
+  const text = (
+    <span className="inline-flex items-baseline gap-[7px] text-[13px] text-muted-foreground">
+      <StateIcon state={state} />
+      <span className="min-w-0">{note}</span>
+    </span>
+  )
+  return (
+    <TableRow>
+      <TableCell className="pl-[18px] align-top whitespace-normal">
+        <span className="font-semibold break-words">{part}</span>
+        <div className="mt-0.5 desk:hidden">{text}</div>
+      </TableCell>
+      <TableCell className="align-top font-mono text-[12.5px] whitespace-normal">
+        {name}
+      </TableCell>
+      <TableCell className="pr-[18px] align-top whitespace-normal max-desk:hidden">
+        {text}
+      </TableCell>
+    </TableRow>
   )
 }
