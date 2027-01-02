@@ -27,7 +27,7 @@ export function SettingRow({
         aria-labelledby={`${id}-title`}
         aria-describedby={detail ? `${id}-detail` : undefined}
       />
-      <div className="min-w-0 flex-[1_1_240px]">
+      <div className="min-w-0 flex-[1_1_170px]">
         <div id={`${id}-title`} className="font-medium">
           {title}
         </div>
