@@ -1169,6 +1169,21 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     },
   })
   registry.registerPath({
+    method: 'get',
+    path: '/projects/{project}/databases/{id}/logs',
+    summary:
+      'Stream bounded database logs without passwords; access is rechecked for each event',
+    tags: ['Projects'],
+    security: [{ session: [] }],
+    responses: {
+      200: {
+        description: 'Bounded log snapshots; unavailable event ends access',
+        content: { 'text/event-stream': { schema: z.string() } },
+      },
+      403: { description: 'Database read permission required' },
+    },
+  })
+  registry.registerPath({
     method: 'post',
     path: '/hooks/github/{id}',
     summary: 'Receive a GitHub webhook signed over the raw body',

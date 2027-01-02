@@ -82,6 +82,10 @@ export interface Detail {
   public?: { hostname: string; port: number } | null
   items?: Item[] | null
   items_read?: string | null
+  /** Missing while its container is not there. */
+  runtime?: { state: string } | null
+  /** Whether its server can show the log as it happens. */
+  live_logs?: boolean
   jobs: {
     id: string
     kind: string

@@ -1,10 +1,12 @@
 import { libsqlToken } from '@kloud/protocol/libsql'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { pool, transaction } from './db.js'
-import { requireUser, type Env, type User } from './auth.js'
+import { currentUser, requireUser, type Env, type User } from './auth.js'
+import { connectorRpc } from './connector-rpc.js'
 import {
   permissionTransaction,
   projectAccess,
@@ -422,6 +424,18 @@ recovery.post(base, async (c) => {
   )
   return c.json(result, 202)
 })
+/** The container of a database, as its server last reported it. */
+const databaseRuntime = async (id: string) =>
+  (
+    await pool.query(
+      `SELECT i.container_id,i.data->>'state' AS state,i.data->>'health' AS health,c.docker_seen AS seen,
+         (c.docker_seen IS NULL OR c.docker_seen<now()-interval '20 seconds') AS stale,
+         (NOT c.revoked AND 'runtime'=ANY(c.capabilities)) AS live,r.connector_id,r.engine,r.encrypted_credentials
+       FROM database_resources r JOIN inventory i ON i.connector_id=r.connector_id AND i.data->>'name'='kloud-' || r.engine || '-' || r.id::text
+       JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1`,
+      [id],
+    )
+  ).rows[0] ?? null
 recovery.get(`${base}/:id`, async (c) => {
   const id = uuid.parse(c.req.param('id'))
   await demandDatabase(c.get('user'), c.req.param('project'), 'read', id)
@@ -449,20 +463,85 @@ recovery.get(`${base}/:id`, async (c) => {
       [id],
     )
   ).rows
-  const runtime =
-    (
-      await pool.query(
-        "SELECT i.data->>'state' AS state,i.data->>'health' AS health,c.docker_seen AS seen,(c.docker_seen IS NULL OR c.docker_seen<now()-interval '20 seconds') AS stale FROM database_resources r JOIN inventory i ON i.connector_id=r.connector_id AND i.data->>'name'='kloud-' || r.engine || '-' || r.id::text JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1",
-        [id],
-      )
-    ).rows[0] ?? null
+  const container = await databaseRuntime(id)
   return c.json({
     ...row,
     jobs,
     archives,
     policies,
-    runtime,
+    runtime: container && {
+      state: container.state,
+      health: container.health,
+      seen: container.seen,
+      stale: container.stale,
+    },
+    live_logs: !!(
+      await pool.query(
+        "SELECT 1 FROM connectors WHERE id=$1 AND NOT revoked AND 'runtime'=ANY(capabilities)",
+        [row.connector_id],
+      )
+    ).rowCount,
     public: await publicAccess(pool, id),
+  })
+})
+/** Passwords never appear in what Kloud shows of a log. */
+function withoutSecrets(log: string, encrypted: string, engine?: string) {
+  const { password, adminPassword } = unseal(encrypted)
+  return [
+    password,
+    adminPassword,
+    engine === 'libsql' && password && libsqlToken(password),
+  ]
+    .filter(Boolean)
+    .reduce((text, secret) => text.split(secret).join('[redacted]'), log)
+}
+recovery.get(`${base}/:id/logs`, async (c) => {
+  const id = uuid.parse(c.req.param('id'))
+  const project = c.req.param('project')
+  await demandDatabase(c.get('user'), project, 'read', id)
+  c.header('X-Accel-Buffering', 'no')
+  return streamSSE(c, async (stream) => {
+    const reader = async () => {
+      const user = await currentUser(c)
+      if (!user) throw new HTTPException(401)
+      await demandDatabase(user, project, 'read', id)
+      return user
+    }
+    while (!stream.aborted) {
+      try {
+        const user = await reader()
+        // Looked up each time, because an update replaces the container.
+        const runtime = await databaseRuntime(id)
+        if (!runtime || runtime.stale || !runtime.live)
+          throw new HTTPException(409)
+        const { output } = await connectorRpc(runtime.connector_id, {
+          kind: 'runtime',
+          action: 'logs',
+          container: runtime.container_id,
+          owner: user.id,
+        })
+        // Access may have ended while the server answered.
+        await reader()
+        if (!stream.aborted)
+          await stream.writeSSE({
+            data: JSON.stringify({
+              output: withoutSecrets(
+                String(output ?? ''),
+                runtime.encrypted_credentials,
+                runtime.engine,
+              ),
+            }),
+          })
+      } catch {
+        if (!stream.aborted)
+          await stream.writeSSE({
+            event: 'unavailable',
+            data: 'Log access ended or host unavailable',
+          })
+        break
+      }
+      await stream.sleep(1500)
+    }
   })
 })
 recovery.get(`${base}/:id/credentials`, async (c) => {
@@ -1432,17 +1511,13 @@ recoveryWorker.post('/connectors/recovery/:id/result', async (c) => {
   await transaction(async (db) => {
     const row = (
       await db.query(
-        "SELECT j.*,r.encrypted_credentials FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.id=$1 AND j.connector_id=$2 AND j.state='running' FOR UPDATE OF j",
+        "SELECT j.*,r.encrypted_credentials,r.engine FROM database_jobs j JOIN database_resources r ON r.id=j.resource WHERE j.id=$1 AND j.connector_id=$2 AND j.state='running' FOR UPDATE OF j",
         [uuid.parse(c.req.param('id')), c.get('connector')],
       )
     ).rows[0]
     if (!row) return
-    // Worker logs are deliberately bounded and passwords never appear in API output.
-    const credentials = unseal(row.encrypted_credentials)
-    const log = [credentials.password, credentials.adminPassword].reduce(
-      (text, secret) => text.split(secret).join('[redacted]'),
-      body.log,
-    )
+    // Worker logs are deliberately bounded.
+    const log = withoutSecrets(body.log, row.encrypted_credentials, row.engine)
     await db.query(
       'UPDATE database_jobs SET state=$2,log=$3,result=$4,finished=now() WHERE id=$1',
       [row.id, body.state, log, body.result],

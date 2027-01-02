@@ -1912,3 +1912,45 @@ test('a running deployment can be cancelled, and then shows that it stops', asyn
     .toContain(`${service}/runs/${run}/cancel`)
   await expect(page.getByText(/Cancelling/).first()).toBeVisible()
 })
+
+test('the log of a database is shown as it happens', async ({ page }) => {
+  const store = '/projects/shop/databases/40000000-0000-4000-8000-000000000001'
+  const detail = (live_logs: boolean) => ({
+    id: store.split('/').pop(),
+    name: 'Data',
+    slug: 'data',
+    engine: 'postgres',
+    version: '17.6',
+    connector_id: cloud,
+    state: 'ready',
+    jobs: [],
+    archives: [],
+    policies: [],
+    runtime: { state: 'running' },
+    live_logs,
+    public: null,
+  })
+  const ask = page.getByRole('button', { name: 'Read the database log' })
+  const log = page.getByLabel('Log of Data')
+  await workspace(page, { answers: { [`GET ${store}`]: detail(true) } })
+  await page.route(`**/api${store}/logs`, (route) =>
+    route.fulfill({
+      contentType: 'text/event-stream',
+      body: ['starting', 'starting\nready for connections']
+        .map((output) => `data: ${JSON.stringify({ output })}\n\n`)
+        .join(''),
+    }),
+  )
+  await page.goto(`${store}?tab=logs`)
+  await expect(log).toContainText('ready for connections')
+  await expect(ask).toHaveCount(0)
+  await page.getByLabel('Find in the log').fill('ready')
+  await expect(log).not.toContainText('starting')
+
+  // A server without live logs is still asked each time.
+  await page.unrouteAll()
+  await workspace(page, { answers: { [`GET ${store}`]: detail(false) } })
+  await page.reload()
+  await expect(ask).toBeVisible()
+  await expect(log).toHaveCount(0)
+})

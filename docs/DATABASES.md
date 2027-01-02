@@ -46,6 +46,13 @@ Disk backups live below `BACKUP_DISK_ROOT` of the connector, and temporary files
 `BACKUP_STAGING_ROOT`. S3 storages need HTTPS, and PUT, GET, HEAD and DELETE in the chosen
 prefix. Test a storage before you rely on it.
 
+## Logs
+
+**Logs** shows what the database prints, as it happens, with its passwords left out. It
+needs `read` access, and `RUNTIME_ENABLED=true` on the connector, which
+`compose.connector.yaml` has by default. Without it, **Read the database log** asks the
+server once.
+
 ## Permissions
 
 Project administrators manage databases. Others get `read`, `manage`, `backup`, `restore`,

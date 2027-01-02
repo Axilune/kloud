@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { CopyButton } from '../components/copy-button'
+import { LogStream } from '../components/log-stream'
 import { runState, StateMark } from '../components/state-mark'
 import { Card } from '../components/ui/card'
 import { CollapsibleSection } from '../components/ui/collapsible'
@@ -290,6 +291,18 @@ export function DatabasePage({
         />
       )}
       {resource && tab === 'settings' && <ClickhouseSettings path={path} />}
+      {resource &&
+        tab === 'logs' &&
+        detail?.live_logs &&
+        (detail.runtime ? (
+          <LogStream path={`${path}/logs`} label={`Log of ${resource.name}`} />
+        ) : (
+          <Nothing title={`${resource.name} is not running yet`}>
+            <p className="text-[13px] text-muted-foreground">
+              Its output shows up here as soon as it has started.
+            </p>
+          </Nothing>
+        ))}
       {resource && tab === 'logs' && (
         <EndedContainers
           path={`/projects/${project}/ended`}
@@ -300,12 +313,15 @@ export function DatabasePage({
         <Section
           title="What happened"
           action={
-            <Button
-              disabled={!!action.busy}
-              onClick={() => post('logs', '/operations', { action: 'logs' })}
-            >
-              Read the database log
-            </Button>
+            // Only a server without live logs needs to be asked each time.
+            detail?.live_logs === false && (
+              <Button
+                disabled={!!action.busy}
+                onClick={() => post('logs', '/operations', { action: 'logs' })}
+              >
+                Read the database log
+              </Button>
+            )
           }
         >
           {detail?.jobs.map((job) => (

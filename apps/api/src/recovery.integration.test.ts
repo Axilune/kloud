@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import pg from 'pg'
 
 test(
@@ -111,6 +112,56 @@ test(
         artifacts: [],
         pruned: [],
       })
+      // The log arrives by itself, without the password, and only for readers.
+      const shown = async () =>
+        (await (await request(`/${data.resource}`)).json()) as any
+      assert.equal((await shown()).live_logs, false)
+      await pool.query(
+        "UPDATE connectors SET capabilities=capabilities||'runtime'::text,docker_seen=now()",
+      )
+      await pool.query(
+        'INSERT INTO inventory(connector_id,container_id,data) VALUES($1,$2,$3)',
+        [
+          host,
+          'a'.repeat(64),
+          { name: `kloud-postgres-${data.resource}`, state: 'running' },
+        ],
+      )
+      const live = await shown()
+      assert.equal(live.live_logs, true)
+      assert.equal(live.runtime.state, 'running')
+      assert.ok(!('encrypted_credentials' in live.runtime))
+      assert.equal(
+        (await request(`/${data.resource}/logs`, 'GET', undefined, 1)).status,
+        403,
+      )
+      const { registerRpc, acceptRpc, disconnectConnector } =
+        await import('./connector-rpc.js')
+      const asked: any[] = []
+      const socket = Object.assign(new EventEmitter(), {
+        readyState: 1,
+        terminate() {},
+        send(value: string) {
+          const message = JSON.parse(value)
+          asked.push(message.operation)
+          setImmediate(() =>
+            acceptRpc(host, {
+              id: message.id,
+              result: { output: `ready ${credentials.password}` },
+            }),
+          )
+        },
+      })
+      registerRpc(host, socket as any)
+      const log = await request(`/${data.resource}/logs`)
+      assert.equal(log.status, 200)
+      const reader = log.body!.getReader()
+      const event = new TextDecoder().decode((await reader.read()).value)
+      assert.match(event, /ready \[redacted\]/)
+      assert.equal(asked[0].action, 'logs')
+      assert.equal(asked[0].container, 'a'.repeat(64))
+      await reader.cancel()
+      disconnectConnector(host)
       const destination = await request('/destinations', 'POST', {
         name: 'Disk',
         connector_id: host,
