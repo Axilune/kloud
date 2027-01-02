@@ -1529,7 +1529,7 @@ test('a variable is for the build, for running or both, also by its comment', as
   const used = page.getByRole('combobox', { name: 'Used for' })
   await expect(used).toHaveCount(2)
   // The Dockerfile asks for it, and nobody chose something else.
-  await expect(used.first()).toContainText('Automatic: build and runtime')
+  await expect(used.first()).toContainText('Automatic: build and running')
   await expect(page.getByText('Found for API_URL.')).toBeVisible()
   // A saved value comes from the server only when asked for, and can be edited.
   const value = page.getByLabel('Value', { exact: true }).first()
@@ -1547,12 +1547,12 @@ test('a variable is for the build, for running or both, also by its comment', as
   await expect(value).toHaveValue('https://api.example.test/v2')
   await used.first().click()
   await page
-    .getByRole('option', { name: 'Build and runtime', exact: true })
+    .getByRole('option', { name: 'Build and running', exact: true })
     .first()
     .click()
-  await page.getByRole('radio', { name: 'Developer .env' }).click()
+  await page.getByRole('radio', { name: '.env file' }).click()
   await page.getByRole('button', { name: 'Reveal variables' }).click()
-  const text = page.getByLabel('Complete .env document')
+  const text = page.getByLabel('Complete .env file')
   await expect(text).toHaveValue(/# kloud: build, runtime\nAPI_URL=/)
   await expect(text).toHaveValue(/# kloud: build secret\nTOKEN=/)
   // An ordinary comment means nothing, and no comment changes nothing.
@@ -1561,8 +1561,8 @@ test('a variable is for the build, for running or both, also by its comment', as
   )
   await page.getByRole('switch', { name: 'Type comments' }).click()
   await expect(text).not.toHaveValue(/# kloud/)
-  await page.getByRole('radio', { name: 'Normal' }).click()
-  await expect(used).toHaveText([/Build and runtime/, /Build secret/, /Build/])
+  await page.getByRole('radio', { name: 'List' }).click()
+  await expect(used).toHaveText([/Build and running/, /Build secret/, /Build/])
   expect(calls).toEqual([])
 })
 

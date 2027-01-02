@@ -627,6 +627,8 @@ export function AppPage({
             key={latest ?? 'new'}
             value={config.runtime.environment}
             types={config.variable_types}
+            original={draft.saved && draft.original}
+            originalTypes={draft.saved?.variable_types}
             builds={
               config.source.type === 'github'
                 ? config.source.config.kind
