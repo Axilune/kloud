@@ -74,6 +74,17 @@ export const buildInputsSchema = z
       .default([]),
   })
   .strict()
+/**
+ * When a variable is used. Without an entry it is there while the app runs.
+ * `build` and `both` are build arguments, `secret` and `secret-both` are
+ * mounted for the build and never become part of the image.
+ */
+export const variableTypeSchema = z.enum([
+  'build',
+  'both',
+  'secret',
+  'secret-both',
+])
 export const deploymentPolicySchema = z
   .object({
     strategy: z.enum(['blue-green', 'stop-first']).default('blue-green'),
@@ -236,6 +247,9 @@ export const platformConfigSchema = z
         .strict(),
     ]),
     runtime: runtimeSchema,
+    variable_types: z
+      .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), variableTypeSchema)
+      .optional(),
   })
   .strict()
   .superRefine((config, ctx) => {

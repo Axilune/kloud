@@ -1,3 +1,4 @@
+import { nameOf } from './account-names.js'
 import { accountsEnabled } from './global-accounts.js'
 import { inviteAccount, accountTable } from './account-invitations.js'
 import {
@@ -123,13 +124,13 @@ projectPermissions.get('/projects/:project/access', async (c) => {
   const settings = await demandProjectAdmin(c.get('user'), project)
   const members = (
     await pool.query(
-      `SELECT u.id,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.disabled,m.role,
+      `SELECT u.id,${nameOf('u.id')} AS name,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.disabled,m.role,
     COALESCE((SELECT json_agg(json_build_object('capability',g.capability,'app',g.app) ORDER BY g.capability,g.app) FROM pm2_grants g WHERE g.user_id=u.id AND g.project_slug=m.project_slug),'[]') AS pm2_grants,
     COALESCE((SELECT json_agg(dg.rule) FROM dns_member_grants dg WHERE dg.user_id=u.id AND dg.project_slug=m.project_slug),'[]') AS dns_grants,
     COALESCE((SELECT json_agg(json_build_object('capability',sg.capability,'service',sg.service) ORDER BY sg.capability,sg.service) FROM service_grants sg WHERE sg.user_id=u.id AND sg.project_slug=m.project_slug),'[]') AS service_grants,
     COALESCE((SELECT json_agg(json_build_object('capability',g.capability,'kind',g.kind,'connector_id',g.connector_id,'target',g.target) ORDER BY g.capability,g.kind,g.target)
       FROM container_grants g WHERE g.user_id=u.id AND g.project_slug=m.project_slug),'[]') AS grants
-    FROM memberships m JOIN users u ON u.id=m.user_id ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} WHERE m.project_slug=$1 ORDER BY u.username`,
+    FROM memberships m JOIN users u ON u.id=m.user_id ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} WHERE m.project_slug=$1 ORDER BY lower(${nameOf('u.id')}),u.id`,
       [project],
     )
   ).rows

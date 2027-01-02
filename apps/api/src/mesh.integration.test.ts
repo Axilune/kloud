@@ -140,6 +140,23 @@ test(
           .status,
         200,
       )
+      // One that only dials out may still get its own visitors, until it says so.
+      const visitors = async () =>
+        ((await (await request('/mesh')).json()) as any).nodes.find(
+          (node: any) => node.id === home,
+        ).visitors
+      assert.equal(await visitors(), false)
+      for (const [body, expected] of [
+        [{ endpoint: null, visitors: true }, true],
+        [{ endpoint: null }, true],
+        [{ endpoint: null, visitors: false }, false],
+      ] as const) {
+        assert.equal(
+          (await request(`/mesh/nodes/${home}`, 'PUT', body)).status,
+          200,
+        )
+        assert.equal(await visitors(), expected)
+      }
       await sync(vps)
       const atHome = await sync(home)
       assert.equal(atHome.node?.listen_port, null)

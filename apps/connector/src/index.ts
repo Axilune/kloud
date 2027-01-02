@@ -244,6 +244,7 @@ try {
                           'volumes-v1',
                           's3-v1',
                           'remove-database-v1',
+                          'build-variables-v1',
                         ]
                       : []),
                   ]

@@ -42,6 +42,12 @@ import { inventoryQuery } from './dashboard.js'
 import { containerName, jobNames } from './runtime-names.js'
 import { connectorRpc } from './connector-rpc.js'
 import { seal, unseal, redact } from './platform-secrets.js'
+import {
+  applyVariableTypes,
+  demandVariableTypes,
+  liftBuildValues,
+  pruneTypes,
+} from './variable-types.js'
 import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
@@ -128,7 +134,7 @@ platform.get('/projects/:project/hosts', async (c) => {
   const servers = await allowedServers(pool, c.req.param('project'))
   const hosts = (
     await pool.query(
-      'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id AND n.endpoint IS NOT NULL) AS mesh_public FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
+      'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id AND (n.endpoint IS NOT NULL OR n.visitors)) AS mesh_public FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
       [servers],
     )
   ).rows
@@ -205,7 +211,7 @@ platform.get(`${base}/configuration/:revision`, async (c) => {
     )
   ).rows[0]
   if (!row) throw new HTTPException(404)
-  const config = unseal(row.encrypted_config)
+  const config: any = liftBuildValues(unseal(row.encrypted_config))
   // Configuration is write-only for secrets. Editing preserves masked values server-side.
   for (const key of Object.keys(config.runtime.environment))
     config.runtime.environment[key] = '********'
@@ -293,6 +299,8 @@ platform.put(`${base}/configuration`, async (c) => {
           'Update the connector on this host before deploying this source.',
       })
     demandCommand(body.config, connector.capabilities)
+    pruneTypes(body.config)
+    demandVariableTypes(body.config, connector.capabilities)
     if (body.config.source.type === 'static')
       await requireSiteRelease(
         db,
@@ -340,7 +348,7 @@ platform.put(`${base}/configuration`, async (c) => {
         )
       ).rows[0]
       if (!old) throw new HTTPException(404)
-      const config = unseal(old.encrypted_config)
+      const config: any = liftBuildValues(unseal(old.encrypted_config))
       preserveBuildInputs(body.config, config)
       const removed = environmentChanges(
         config.runtime.environment,
@@ -461,7 +469,9 @@ platform.get(`${base}/variables/:revision`, async (c) => {
       )
     ).rows[0]
     if (!row) throw new HTTPException(404)
-    return formatEnvironment(unseal(row.encrypted_config).runtime.environment)
+    return formatEnvironment(
+      liftBuildValues(unseal(row.encrypted_config)).runtime.environment,
+    )
   })
   c.header('Cache-Control', 'no-store')
   return c.json({ text })
@@ -513,7 +523,7 @@ platform.put(`${base}/variables`, async (c) => {
       throw new HTTPException(409, {
         message: 'This draft has changed. Reload before saving.',
       })
-    const config = unseal(row.encrypted_config)
+    const config: any = liftBuildValues(unseal(row.encrypted_config))
     const removed = environmentChanges(
       config.runtime.environment,
       environment,
@@ -526,6 +536,7 @@ platform.put(`${base}/variables`, async (c) => {
         message: 'Review and confirm removed variable keys before saving.',
       })
     config.runtime.environment = environment
+    pruneTypes(config)
     platformConfigSchema.parse(config)
     const revision = randomUUID()
     await db.query(
@@ -686,6 +697,7 @@ platform.post(`${base}/deploy`, async (c) => {
           'Update the connector on this host before deploying this source.',
       })
     demandCommand(config, activeHost.capabilities)
+    demandVariableTypes(config, activeHost.capabilities)
     if (config.source.type === 'static' && !body.rollback)
       await requireSiteRelease(
         db,
@@ -1390,7 +1402,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       return {
         ...rest,
         ...(await jobNames(db, interrupted.project, interrupted.service)),
-        config: unseal(encrypted_config),
+        config: applyVariableTypes(unseal(encrypted_config)),
         reconcile: { candidate, previous, stage, details },
         serving: previous,
       }
@@ -1428,7 +1440,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       [row.id],
     )
     const { encrypted_config, encrypted_dispatch_secrets, ...rest } = row
-    const desired = unseal(encrypted_config)
+    const desired = applyVariableTypes(unseal(encrypted_config))
     let source_auth
     let site
     let guest

@@ -28,7 +28,7 @@ test('localhost, HTTPS tunnel domain and direct IP log in with separate cookies 
   })
   const login = async (origin: string) => {
     await page.goto(origin + '/login?next=/account/security')
-    await page.getByLabel('Username', { exact: true }).fill(username)
+    await page.getByLabel('Email address', { exact: true }).fill(username)
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   }

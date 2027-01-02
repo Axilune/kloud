@@ -25,6 +25,7 @@ for (const storageAvailable of [true, false]) {
         json: path.endsWith('/auth/invitation')
           ? {
               username: 'invited-member',
+              name: 'invited-member',
               email: null,
               existing_account: false,
               organization: { slug: 'default', name: 'Example' },
@@ -46,7 +47,7 @@ for (const storageAvailable of [true, false]) {
       .getByRole('button', { name: 'Set password', exact: true })
       .click()
     await page.getByRole('link', { name: 'Continue to sign in' }).click()
-    const username = page.getByLabel('Username', { exact: true })
+    const username = page.getByLabel('Email address', { exact: true })
     await expect(username).toHaveValue(storageAvailable ? 'invited-member' : '')
     await expect(page.getByLabel('Password', { exact: true })).toHaveValue('')
     if (storageAvailable) {

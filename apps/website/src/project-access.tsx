@@ -96,6 +96,7 @@ export function ProjectAccessPage({
   const members =
     data?.members.filter((member) =>
       [
+        member.name,
         member.username,
         member.email ?? '',
         member.role,
@@ -225,10 +226,10 @@ export function ProjectAccessPage({
                       className="border-b border-border last:border-0"
                     >
                       <TableCell className="p-4 font-medium">
-                        <span className="break-all">{member.username}</span>
-                        {member.email && (
+                        <span className="break-words">{member.name}</span>
+                        {(member.email ?? member.username) && (
                           <p className="break-all text-xs font-normal text-muted-foreground">
-                            {member.email}
+                            {member.email ?? member.username}
                           </p>
                         )}
                         <p className="text-xs font-normal text-muted-foreground desk:hidden">
@@ -266,12 +267,12 @@ export function ProjectAccessPage({
                             type="button"
                             variant="destructive"
                             size="icon"
-                            aria-label={`Remove ${member.username}`}
+                            aria-label={`Remove ${member.name}`}
                             onClick={async () => {
                               if (
                                 await confirmAction({
                                   title: 'Remove project member',
-                                  description: `Remove ${member.username} from this project?`,
+                                  description: `Remove ${member.name} from this project?`,
                                   actionLabel: 'Remove member',
                                   variant: 'destructive',
                                 })
@@ -340,7 +341,7 @@ function MemberDialog(props: MemberEditorProps) {
         type="button"
         variant={props.member ? 'outline' : 'primary'}
         size={props.member ? 'icon' : 'default'}
-        aria-label={props.member ? `Edit ${props.member.username}` : undefined}
+        aria-label={props.member ? `Edit ${props.member.name}` : undefined}
         onClick={() => setOpen(true)}
       >
         {props.member ? (
@@ -366,7 +367,7 @@ function MemberDialog(props: MemberEditorProps) {
         <DialogHeader className="pr-6">
           <DialogTitle className="break-all">
             {props.member
-              ? `Edit ${props.member.username}`
+              ? `Edit ${props.member.name}`
               : 'Invite or add a member'}
           </DialogTitle>
           <DialogDescription>
@@ -482,7 +483,7 @@ function MemberEditor({
         <FieldGroup className="flex flex-wrap items-end gap-4 flex-row">
           {member ? (
             <strong className="break-all">
-              {member.username}
+              {member.name} ({member.email ?? member.username})
               {member.disabled && ' (disabled)'}
             </strong>
           ) : (

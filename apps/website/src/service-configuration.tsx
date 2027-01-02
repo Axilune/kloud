@@ -9,7 +9,6 @@ import { RepositorySource } from './pages/repository-source'
 import { BuildInputsFields } from './build-inputs-fields'
 import { newServicePolicy } from './deployment-policy-fields'
 import type { ServerAddresses } from './server-addresses'
-import { EnvironmentEditor } from './environment-editor'
 import { Children, isValidElement, useState, type ReactNode } from 'react'
 import type { PlatformConfig, RuntimeConfig } from '@kloud/protocol/platform'
 import { Button, Checkbox, Input, Textarea } from './components/ui/controls'
@@ -462,53 +461,33 @@ export function SourceFields({
                 }
               />
             </Field>
-            {source.config.kind !== 'compose' && (
+            {!!Object.keys(source.config.build_arguments ?? {}).length && (
               <Field>
-                <FieldLabel>Public build arguments (JSON object)</FieldLabel>
-                <Textarea
-                  defaultValue={JSON.stringify(
-                    source.config.build_arguments ?? {},
-                    null,
-                    2,
-                  )}
-                  onChange={(e) => {
-                    try {
-                      const value = JSON.parse(e.target.value || '{}')
-                      if (
-                        !value ||
-                        Array.isArray(value) ||
-                        typeof value !== 'object' ||
-                        Object.values(value).some(
-                          (v) => typeof v !== 'string',
-                        ) ||
-                        Object.keys(value).some(
-                          (k) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k),
-                        )
-                      )
-                        throw new Error(
-                          'Use a JSON object with variable names and string values.',
-                        )
-                      e.target.setCustomValidity('')
-                      onChange({
-                        ...config,
-                        source: {
-                          ...source,
-                          config: { ...source.config, build_arguments: value },
+                <FieldLabel>Older build arguments</FieldLabel>
+                <FieldDescription>
+                  {Object.keys(source.config.build_arguments!).join(', ')}: the
+                  build uses another value than the running app, so these could
+                  not move to the Variables tab. Change the type of the variable
+                  there and remove them here to use one value for both.
+                </FieldDescription>
+                <Button
+                  type="button"
+                  className="self-start"
+                  onClick={() =>
+                    onChange({
+                      ...config,
+                      source: {
+                        ...source,
+                        config: {
+                          ...source.config,
+                          build_arguments: undefined,
                         },
-                      })
-                    } catch {
-                      e.target.setCustomValidity(
-                        'Use a JSON object with variable names and string values.',
-                      )
-                    }
-                  }}
-                />
-                <span className="text-xs text-muted-foreground">
-                  Public values such as NEXT_PUBLIC_* and VITE_*. A committed
-                  Dockerfile must declare ARG for each. Never enter credentials
-                  here; these values can appear in image history and browser
-                  bundles.
-                </span>
+                      },
+                    })
+                  }
+                >
+                  Remove older build arguments
+                </Button>
               </Field>
             )}
           </CreationSettings>
@@ -520,7 +499,7 @@ export function SourceFields({
         </p>
       )}
       {source.type !== 'static' && (
-        <CollapsibleSection title="Build secrets and private registries">
+        <CollapsibleSection title="Private registries">
           <BuildInputsFields
             project={project}
             service={service}
@@ -533,22 +512,16 @@ export function SourceFields({
   )
 }
 export type RuntimeSection =
-  'variables' | 'resources' | 'ports' | 'volumes' | 'networks' | 'health'
+  'resources' | 'ports' | 'volumes' | 'networks' | 'health'
 export function RuntimeFields({
   value,
   onChange,
   compact = false,
-  revealUrl,
-  onReveal,
-  allowPlaintext = false,
   sections,
 }: {
   value: RuntimeConfig
   onChange: (value: RuntimeConfig) => void
   compact?: boolean
-  revealUrl?: string
-  onReveal?: (original: Record<string, string>) => void
-  allowPlaintext?: boolean
   /** Shows only these, when a page spreads the settings over tabs. */
   sections?: RuntimeSection[]
 }) {
@@ -556,26 +529,6 @@ export function RuntimeFields({
     !sections || sections.includes(section)
   return (
     <div className="flex flex-col gap-5">
-      {shows('variables') && (
-        <CreationSettings
-          compact={compact}
-          card
-          title="Environment and secrets"
-          count={Object.keys(value.environment).length}
-        >
-          <h2 className="font-semibold">Environment and secrets</h2>
-          <p className="text-xs text-muted-foreground">
-            Values are encrypted and masked on later reads.
-          </p>
-          <EnvironmentEditor
-            value={value.environment}
-            onChange={(environment) => onChange({ ...value, environment })}
-            revealUrl={revealUrl}
-            onReveal={onReveal}
-            allowPlaintext={allowPlaintext}
-          />
-        </CreationSettings>
-      )}
       {shows('resources') && (
         <CreationSettings
           compact={compact}

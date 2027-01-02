@@ -166,9 +166,19 @@ export function HomePage() {
           />
         )}
       </div>
-      {!!attention.length && (
+      {(!!attention.length || !user.email) && (
         <Section title="Needs you">
           <RowList>
+            {!user.email && (
+              <Row
+                title="Add your email address"
+                detail="Usernames are going away. With an email address you can sign in and get invitations."
+              >
+                <Button asChild>
+                  <Link to="/account/security">Add it</Link>
+                </Button>
+              </Row>
+            )}
             {attention.map((item) => (
               <AttentionRow key={item.id} item={item} />
             ))}

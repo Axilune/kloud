@@ -1,16 +1,25 @@
 import { z } from 'zod'
 export const factorMethodSchema = z.enum(['email', 'totp', 'passkey'])
+/** How other people see someone. It need not be unique. */
+export const displayNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(60)
+  .regex(/^[^\p{C}]+$/u, 'Use letters, digits, spaces and signs')
+/** `username` is an email address, or the old username of an older account. */
 export const credentialsSchema = z.object({
-  username: z.string().min(1).max(100),
+  username: z.string().trim().min(1).max(254),
   password: z.string().min(1).max(256),
 })
 export const setupSchema = z.object({
-  email: z.email().max(254).optional(),
-  username: z.string().regex(/^[a-zA-Z0-9_.@-]{1,100}$/),
+  email: z.email().max(254),
+  name: displayNameSchema.optional(),
   password: z.string().min(12).max(256),
 })
 export const enrollmentSchema = z.object({
   token: z.string().min(32).max(100),
+  name: displayNameSchema.optional(),
   password: z.string().min(12).max(256),
 })
 export const factorRequestSchema = z.object({ method: factorMethodSchema })

@@ -43,6 +43,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     .object({
       id: z.string().uuid(),
       username: z.string(),
+      name: z.string(),
       email: z.string().nullable().optional(),
       organization_member: z.boolean().optional(),
       admin: z.boolean(),
@@ -478,6 +479,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     z.object({
       email: z.string().nullable(),
       username: z.string(),
+      name: z.string(),
       existing_account: z.boolean(),
       organization: z.object({ slug: z.string(), name: z.string() }),
     }),
@@ -660,6 +662,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
         z.object({
           id: z.string().uuid(),
           username: z.string(),
+          name: z.string(),
           disabled: z.boolean(),
           role: z.enum(['admin', 'member']),
           grants: z.array(grantSchema),
@@ -1054,7 +1057,10 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     '/mesh/nodes/{connector}',
     'Add a server to the private network or change its public address',
     flexible,
-    z.object({ endpoint: meshEndpointSchema.nullable() }),
+    z.object({
+      endpoint: meshEndpointSchema.nullable(),
+      visitors: z.boolean().optional(),
+    }),
   )
   route(
     'delete',

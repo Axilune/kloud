@@ -2,6 +2,7 @@
  * Room for a friend on this Kloud: their own projects, with limits, and
  * without any role in the organization that would show them other projects.
  */
+import { nameOf } from './account-names.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -141,6 +142,8 @@ spaces.use('/spaces/*', requireUser)
 spaces.get('/spaces', async (c) => {
   const user = c.get('user')
   const manage = hasServer(user, 'projects.manage')
+  // Others in a space see names, but no email addresses.
+  const sees = manage || hasServer(user, 'users.manage')
   const list = await memberSpaces(pool, user)
   const ids = list.map((space) => space.id)
   const [servers, usage, members, projects] = await Promise.all([
@@ -151,8 +154,8 @@ spaces.get('/spaces', async (c) => {
       [ids],
     ),
     pool.query(
-      `SELECT m.space,u.id,${accountsEnabled() ? 'g.username' : 'u.username'},${accountsEnabled() ? 'u.invitation_pending' : 'u.password_hash IS NULL'} AS pending,u.disabled FROM space_members m JOIN users u ON u.id=m.user_id
-       ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} WHERE m.space=ANY($1) ORDER BY 3`,
+      `SELECT m.space,u.id,${nameOf('u.id')} AS name,${sees ? (accountsEnabled() ? 'COALESCE(g.account_email,g.username)' : 'u.username') : 'NULL'} AS login,${accountsEnabled() ? 'u.invitation_pending' : 'u.password_hash IS NULL'} AS pending,u.disabled FROM space_members m JOIN users u ON u.id=m.user_id
+       ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} WHERE m.space=ANY($1) ORDER BY lower(${nameOf('u.id')}),u.id`,
       [ids],
     ),
     pool.query(

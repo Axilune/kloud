@@ -1,6 +1,6 @@
 # Organizations
 
-Use one account to access multiple organizations. An account has a stable user ID, username, email address, password, and authentication factors. Each organization assigns its own administrator role, permissions, project memberships, and grants to that user ID. Switching organizations keeps the same signed-in account and applies the destination organization's permissions.
+Use one account to access multiple organizations. An account has a stable user ID, a display name that others see, an email address to sign in with, a password, and authentication factors. An account from before this that has no email address signs in with its old username until it gets one. Each organization assigns its own administrator role, permissions, project memberships, and grants to that user ID. Switching organizations keeps the same signed-in account and applies the destination organization's permissions.
 
 Organizations isolate connectors/servers, discovery inventory, projects, app permissions, saved Git and registry connections, DNS providers, deployments, databases, recovery schedules, and forwarding settings. Organization Administrators manage resources and access only within their organization. Saved connections can be shared across projects within an organization; they are not shared between organizations.
 
@@ -44,7 +44,7 @@ Existing accounts are preserved by user ID during migration. Organizations with 
 Recovery CLI commands accept an optional organization slug:
 
 ```sh
-pnpm --filter @kloud/api cli recover owner acme
+pnpm --filter @kloud/api cli recover owner@example.com acme
 ```
 
 The host recovery CLI resets the shared account across all organizations; organization administrators cannot reset another account’s global password or factors. Disabling a member applies only to that organization.

@@ -6,9 +6,9 @@ import {
   CardTitle,
   CardContent,
 } from '@/components/ui/card'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 import { startRegistration } from '@simplewebauthn/browser'
 import QRCode from 'qrcode'
@@ -49,6 +49,9 @@ function AccountSecurity() {
     [error, setError] = useState(''),
     [notice, setNotice] = useState('')
   const [savedEmail, setSavedEmail] = useState(user.email ?? '')
+  const [savedName, setSavedName] = useState(user.name)
+  const [displayName, setDisplayName] = useState(user.name)
+  const router = useRouter()
   const [profileEmail, setProfileEmail] = useState(user.email ?? '')
   const [email, setEmail] = useState(initial.email ?? ''),
     [name, setName] = useState(''),
@@ -151,21 +154,74 @@ function AccountSecurity() {
       <Page title="Account and security">
         <div className="flex w-full max-w-3xl flex-col gap-6">
           <p className="text-muted-foreground">
-            Sign in with your username and password. Enable any combination of
-            second factors for additional protection.
+            {savedEmail
+              ? 'You sign in with your email address. '
+              : 'You still sign in with your old username. Add your email address below to sign in with that from then on. '}
+            Enable any combination of second factors for additional protection.
           </p>
           <ErrorMessage message={error} />
           <Card className="flex flex-col gap-4">
             <CardHeader>
               <CardTitle asChild>
-                <h2>Shared account</h2>
+                <h2>Your name</h2>
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <Form
+                className="flex flex-col gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void run(async () => {
+                    const saved = await api<{ name: string }>(
+                      '/auth/profile/name',
+                      'PUT',
+                      { name: displayName },
+                    )
+                    setSavedName(saved.name)
+                    setDisplayName(saved.name)
+                    setNotice('Your name is saved.')
+                    void router.invalidate()
+                  })
+                }}
+              >
+                <Field>
+                  <FieldLabel>Display name</FieldLabel>
+                  <Input
+                    autoComplete="name"
+                    required
+                    maxLength={60}
+                    value={displayName}
+                    onChange={(event) => setDisplayName(event.target.value)}
+                    disabled={busy}
+                  />
+                  <FieldDescription>
+                    Other people see this instead of your email address, for
+                    example next to your deployments.
+                  </FieldDescription>
+                </Field>
+                <Button
+                  disabled={
+                    busy ||
+                    !displayName.trim() ||
+                    displayName.trim() === savedName
+                  }
+                >
+                  Save name
+                </Button>
+              </Form>
+            </CardContent>
+          </Card>
+          <Card className="flex flex-col gap-4">
+            <CardHeader>
+              <CardTitle asChild>
+                <h2>Email address</h2>
               </CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
-                Your account and security settings follow you across
-                organizations. Use this email address for organization
-                invitations.
+                You sign in with this address, and invitations go to it. Your
+                account and security settings are the same in every
+                organization.
               </p>
               <Form
                 className="flex flex-col gap-3"
@@ -181,7 +237,7 @@ function AccountSecurity() {
                     setSavedEmail(profileEmail)
                     form.reset()
                     setNotice(
-                      'Account email updated. Your organization memberships are unchanged.',
+                      `Saved. From now on you sign in with ${profileEmail}.`,
                     )
                   })
                 }}

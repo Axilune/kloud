@@ -2,8 +2,47 @@
 
 The normal editor and developer `.env` editor update the same encrypted, versioned
 service draft. Saving never deploys or restarts the app. The service shows when its
-saved configuration has not been deployed successfully. Runtime variables, public
-build arguments and private BuildKit secrets remain distinct inputs.
+saved configuration has not been deployed successfully.
+
+## What a variable is used for
+
+Each variable of an app that Kloud builds has a type, under **Used for**:
+
+| Type                     | While building                      | While running |
+| ------------------------ | ----------------------------------- | ------------- |
+| Runtime (the default)    | No                                  | Yes           |
+| Build                    | As a build argument                 | No            |
+| Build and runtime        | As a build argument                 | Yes           |
+| Build secret             | As a secret mount, not in the image | No            |
+| Build secret and runtime | As a secret mount, not in the image | Yes           |
+
+- A Dockerfile reads a build argument only after an `ARG NAME` line, below the
+  `FROM` of the stage that needs it. The deployment log names variables that no
+  Dockerfile uses.
+- Build arguments can end up in the image and its history, and names starting with
+  `NEXT_PUBLIC_` or `VITE_` in the browser. Use a build secret for passwords:
+  `RUN --mount=type=secret,id=NAME ...` finds it in `/run/secrets/NAME`.
+- In a Compose app, every service that is built gets the build arguments, and the
+  file can use them as `${NAME}` under `build`. This needs an updated connector.
+- A changed build value needs a new deployment. A restart is not enough.
+- Build arguments and build secrets from before this existed are shown here too.
+
+In developer mode, a comment right above a variable says its type, so that a pasted
+document brings its types along. Everywhere else these are ordinary comments:
+
+```sh
+# kloud: build, runtime
+NEXT_PUBLIC_API_URL=https://api.example.com
+# kloud: build secret
+NPM_TOKEN=...
+```
+
+The words are `runtime`, `build`, `build, runtime`, `build secret` and
+`build secret, runtime`. A variable without such a comment keeps the type it has, and
+a new one is for runtime. Other comments mean nothing to Kloud. The **Type comments**
+switch turns them off: Kloud then neither writes nor reads them.
+
+## Editing
 
 Normal editing is available with service deployment/configuration authority. Existing
 values appear masked; keeping a mask preserves its saved value, and removing a row
@@ -39,5 +78,5 @@ conflict and must be reloaded instead of overwriting a newer revision.
 The developer document is a full replacement, including deletion of omitted keys.
 Switching editor modes preserves values. Public build arguments must be declared
 with `ARG` in the committed Dockerfile and can appear in image metadata/browser
-bundles. Private dependency credentials belong in BuildKit secrets or scoped registry
+bundles. Private dependency credentials belong in build secrets or scoped registry
 connections; suggestions reference secret mounts rather than credential literals.

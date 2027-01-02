@@ -3,13 +3,20 @@
 ## Built-in private network
 
 **Administration / Private network** connects servers with WireGuard. Choose **Add to
-network** for each one. Give at least one server a public address; it needs UDP port 51820
-open in its provider's firewall. Servers behind a home router leave the address empty.
-Two such servers reach each other through one that has an address, which then forwards
-their traffic and can read it, so use HTTPS or client-side encryption for sensitive data.
+network** for each one, and how it connects:
 
-- **Domains**: visitors arrive at the server that runs the service. If that one has no
-  public address here and another server does, they arrive at that one instead. You can
+- **Other servers connect to it**: fill in its own public address. It needs UDP port 51820
+  open in its provider's firewall. At least one server must be like this.
+- **It connects to the others**: nothing to open. Choose this for a server at home, or for
+  a VPS when everything should go through one main server.
+
+Two servers that only connect to others reach each other through one that is open, which
+then forwards their traffic and can read it, so use HTTPS or client-side encryption for
+sensitive data.
+
+- **Domains**: visitors arrive at the server that runs the service. If that one only
+  connects to the others, turn on **Visitors can reach it from the internet** when its
+  ports 80 and 443 are open. Otherwise they arrive at a server that can be reached. You can
   choose another server when adding the domain.
 - **Shared services**: publish one address or container, such as storage at home, on a port
   of the private network. Add the Docker network `kloud-mesh` to a service and connect to

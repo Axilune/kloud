@@ -53,7 +53,7 @@ test('canceling a passkey leaves other second-factor methods available', async (
     })
   })
   await page.goto('/login')
-  await page.getByLabel('Username', { exact: true }).fill('cancel-test')
+  await page.getByLabel('Email address', { exact: true }).fill('cancel-test')
   await page.getByLabel('Password', { exact: true }).fill('some password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('radio', { name: 'Passkey', exact: true }).click()
@@ -91,7 +91,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
       },
     })
     await page.goto('/login?next=/account/security')
-    await page.getByLabel('Username', { exact: true }).fill(username)
+    await page.getByLabel('Email address', { exact: true }).fill(username)
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(
@@ -144,7 +144,7 @@ test('account security enables TOTP, recovery and passkeys while Email is unavai
     ).toBeVisible()
     await context.clearCookies()
     await page.goto('/login?next=/account/security')
-    await page.getByLabel('Username', { exact: true }).fill(username)
+    await page.getByLabel('Email address', { exact: true }).fill(username)
     await page.getByLabel('Password', { exact: true }).fill(password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await expect(

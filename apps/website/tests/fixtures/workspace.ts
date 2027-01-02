@@ -105,7 +105,8 @@ export async function workspace(
     'GET /auth/me': {
       id: '10000000-0000-4000-8000-000000000001',
       username: friend ? 'friend' : 'owner',
-      email: null,
+      name: friend ? 'Sam' : 'Dana',
+      email: friend ? 'sam@example.test' : 'dana@example.test',
       admin: !friend,
       capabilities: [],
       organization_member: true,
@@ -155,6 +156,7 @@ export async function workspace(
       {
         id: invited,
         username: 'new@example.test',
+        name: 'new',
         email: 'new@example.test',
         admin: false,
         capabilities: [],

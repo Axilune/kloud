@@ -3,6 +3,7 @@ import { migrateServerAccess } from './server-setup.js'
 import { migrateGates } from './gates.js'
 import { migrateWildcards } from './wildcards.js'
 import { migrateServerAdmins } from './server-admins.js'
+import { migrateDisplayNames } from './account-names.js'
 import { migrateStorage, migrateVolumeRight } from './storage.js'
 import { migrateKloudUpdates } from './kloud-updates.js'
 import { migrateIntegrations } from './connection-health.js'
@@ -20,7 +21,7 @@ import { migrateApps } from './apps.js'
 import { migrateSpaces } from './spaces.js'
 import { migrateConnectorUpdates } from './migrations-connector-updates.js'
 import { migrateForwarding } from './forwarding.js'
-import { migrateMesh, migrateMeshDevices } from './mesh.js'
+import { migrateMesh, migrateMeshDevices, migrateMeshVisitors } from './mesh.js'
 import { migrateCloudflareTunnels } from './cloudflare-tunnels.js'
 import { migrateTunnels } from './tunnels.js'
 import { migrateMoves } from './moves.js'
@@ -385,9 +386,11 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateGates(db)
   await migrateServerAccess(db)
   await migrateVolumeRight(db)
+  await migrateDisplayNames(db)
+  await migrateMeshVisitors(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 65
+export const latestMigration = 67
 export async function migrate() {
   await transaction(migrateDatabase)
 }

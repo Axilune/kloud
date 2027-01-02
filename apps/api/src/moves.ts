@@ -3,6 +3,7 @@
  * Its containers keep running. What a server calls them stays the same too, so
  * storage, routes and history still belong to it afterwards.
  */
+import { runningVariables } from './variable-types.js'
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
@@ -696,7 +697,7 @@ async function inspect(item: Item, moved: Relocated): Promise<Inspection> {
                 `kloud-db-${item.project}`,
                 `kloud-db-${moved.project}`,
               ),
-              environment: found.config!.runtime.environment,
+              environment: runningVariables(found.config!),
             },
           }
         : {}),

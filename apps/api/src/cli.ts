@@ -11,17 +11,21 @@ import {
   organizationBrowserQuery,
 } from './organization-context.js'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import { pool, transaction } from './db.js'
 import { token, digest, publicOrigin } from './security.js'
 import { clearFactors } from './auth-factors.js'
-const [command, username, organization] = process.argv.slice(2)
+const [command, login, organization] = process.argv.slice(2)
 try {
   if (
     !['bootstrap', 'recover'].includes(command ?? '') ||
-    !username ||
-    !/^[a-zA-Z0-9_.@-]{1,100}$/.test(username)
+    !login ||
+    !/^[^\s]{1,254}$/.test(login)
   )
-    throw new Error('Usage: cli bootstrap|recover <username> [organization]')
+    throw new Error('Usage: cli bootstrap|recover <email> [organization]')
+  const who = login.toLowerCase()
+  if (command === 'bootstrap' && !z.email().safeParse(who).success)
+    throw new Error('Enter the email address of the new administrator')
   if (organization)
     organizationContext.enterWith(await findOrganization(organization))
   const registered = (
@@ -30,13 +34,19 @@ try {
     )
   ).rows[0].registered
   if (registered) await initializeGlobalAccounts()
-  const localUser =
+  // An older account without an email address is found by its username.
+  const known =
     command === 'recover'
-      ? (
-          await pool.query('SELECT id FROM users WHERE username=$1', [
-            username.toLowerCase(),
-          ])
-        ).rows[0]
+      ? (accountsEnabled() &&
+          (
+            await withAccounts(() =>
+              pool.query('SELECT id FROM users WHERE lower(account_email)=$1', [
+                who,
+              ]),
+            )
+          ).rows[0]) ||
+        (await pool.query('SELECT id FROM users WHERE username=$1', [who]))
+          .rows[0]
       : null
   if (
     accountsEnabled() &&
@@ -61,16 +71,18 @@ try {
           )
         id = randomUUID()
         await db.query(
-          'INSERT INTO users(id,username,admin) VALUES($1,$2,true)',
-          [id, username.toLowerCase()],
+          accountsEnabled()
+            ? 'INSERT INTO users(id,username,account_email,admin) VALUES($1,$2,$2,true)'
+            : 'INSERT INTO users(id,username,admin) VALUES($1,$2,true)',
+          [id, who],
         )
       } else {
         const user = (
           await db.query(
-            localUser
+            known
               ? 'SELECT id FROM users WHERE id=$1 FOR UPDATE'
               : 'SELECT id FROM users WHERE username=$1 FOR UPDATE',
-            [localUser?.id ?? username.toLowerCase()],
+            [known?.id ?? who],
           )
         ).rows[0]
         if (!user) throw new Error('User does not exist')
@@ -94,7 +106,8 @@ try {
         db,
         {
           id: accountId!,
-          username: username.toLowerCase(),
+          username: who,
+          email: who,
           password_hash: null,
         },
         { admin: true, capabilities: [] },

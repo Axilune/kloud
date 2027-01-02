@@ -147,7 +147,7 @@ test(
           assert.equal(
             (
               await request('/auth/setup', 'POST', {
-                username: 'owner',
+                email: 'owner@example.com',
                 password: 'short',
               })
             ).status,
@@ -156,7 +156,7 @@ test(
           const attempts = await Promise.all(
             [1, 2].map(() =>
               request('/auth/setup', 'POST', {
-                username: 'First.Admin',
+                email: 'First.Admin@example.com',
                 password: 'correct horse battery staple',
               }),
             ),
@@ -164,7 +164,7 @@ test(
           assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 409])
           const users = await pool.query('SELECT * FROM users')
           assert.equal(users.rowCount, 1)
-          assert.equal(users.rows[0].username, 'first.admin')
+          assert.equal(users.rows[0].username, 'first.admin@example.com')
           assert.equal(users.rows[0].admin, true)
           assert.equal((await pool.query('SELECT 1 FROM passkeys')).rowCount, 0)
           assert.deepEqual(await (await request('/auth/setup')).json(), {

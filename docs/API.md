@@ -28,9 +28,9 @@ Connector management adds `PUT /connectors/:connector/updates` with `{ enabled: 
 | Method/path                          | Input                                                | Result                                                                                                                                                                        |
 | ------------------------------------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /auth/setup`                    | None                                                 | `{ required: boolean }`                                                                                                                                                       |
-| `POST /auth/setup`                   | `{ username, email, password }`                      | Creates the first administrator atomically; password 12–256 characters                                                                                                        |
-| `POST /auth/enroll`                  | `{ token, password }`                                | Consumes an invitation and sets a password; sign in afterward                                                                                                                 |
-| `POST /auth/password`                | `{ username, password }`                             | `{ status: 'authenticated' }` and session, or `{ status: 'second_factor_required', methods, emailAvailable, totpAvailable, passkeyAvailable }` and five-minute pending cookie |
+| `POST /auth/setup`                   | `{ email, name?, password }`                         | Creates the first administrator atomically; password 12–256 characters                                                                                                        |
+| `POST /auth/enroll`                  | `{ token, name?, password }`                         | Consumes an invitation and sets a password; sign in afterward                                                                                                                 |
+| `POST /auth/password`                | `{ username, password }`; `username` is the email    | `{ status: 'authenticated' }` and session, or `{ status: 'second_factor_required', methods, emailAvailable, totpAvailable, passkeyAvailable }` and five-minute pending cookie |
 | `POST /auth/factor/challenge`        | `{ method: 'email'                                   | 'totp'                                                                                                                                                                        | 'passkey' }`        | Sends email or returns `{ options }` for a passkey assertion        |
 | `POST /auth/factor/verify`           | `{ method: 'email'                                   | 'totp'                                                                                                                                                                        | 'recovery', code }` | Verifies one-time code and issues session or reauthentication grant |
 | `POST /auth/verify`                  | SimpleWebAuthn authentication response               | Verifies passkey and issues session or reauthentication grant                                                                                                                 |
@@ -43,7 +43,7 @@ Connector management adds `PUT /connectors/:connector/updates` with `{ enabled: 
 | `POST /auth/security/remove`         | Session + grant, `{ method: 'email'                  | 'totp'                                                                                                                                                                        | 'passkey'           | 'all', credentialId? }`                                             | Removes factor(s) and rotates session |
 | `POST /auth/security/recovery-codes` | Session + grant                                      | Replaces recovery codes, returns ten plaintext codes once, rotates session                                                                                                    |
 | `POST /auth/logout`                  | None                                                 | Deletes session and clears authentication cookies                                                                                                                             |
-| `GET /auth/me`                       | Session                                              | `{ id, username, email, admin, capabilities, organization_member? }`                                                                                                          |
+| `GET /auth/me`                       | Session                                              | `{ id, username, name, email, admin, capabilities, organization_member? }`                                                                                                    |
 
 The former mandatory-passkey setup/enrollment endpoints are removed. Deploy API and
 website together. Users without enabled factors receive an eight-hour session after
@@ -157,13 +157,13 @@ an accessible project returns 403.
 
 The following routes require Project Administrator or `projects.manage`:
 
-| Method/path                                      | Input or result                                                       |
-| ------------------------------------------------ | --------------------------------------------------------------------- |
-| `GET /projects/{project}/access`                 | `{ grant_mode, members: [{ id, username, disabled, role, grants }] }` |
-| `PUT /projects/{project}/access/settings`        | `{ grant_mode: "id" \| "name" }`                                      |
-| `POST /projects/{project}/access/members`        | `{ username, role, grants }`; 201 with `{ ok: true, enrollmentUrl? }` |
-| `PUT /projects/{project}/access/members/{id}`    | `{ role, grants }`; replaces this membership's role and grants        |
-| `DELETE /projects/{project}/access/members/{id}` | Removes only this membership and its grants                           |
+| Method/path                                      | Input or result                                                             |
+| ------------------------------------------------ | --------------------------------------------------------------------------- |
+| `GET /projects/{project}/access`                 | `{ grant_mode, members: [{ id, name, username, disabled, role, grants }] }` |
+| `PUT /projects/{project}/access/settings`        | `{ grant_mode: "id" \| "name" }`                                            |
+| `POST /projects/{project}/access/members`        | `{ username, role, grants }`; 201 with `{ ok: true, enrollmentUrl? }`       |
+| `PUT /projects/{project}/access/members/{id}`    | `{ role, grants }`; replaces this membership's role and grants              |
+| `DELETE /projects/{project}/access/members/{id}` | Removes only this membership and its grants                                 |
 
 Invitations create ordinary accounts or add an existing account to the project.
 Only newly created accounts receive an enrollment link (valid for 24 hours).

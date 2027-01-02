@@ -1,24 +1,66 @@
 import { useConfirmation } from './components/ui/confirmation-dialog'
-import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
-import { useEffect, useState } from 'react'
+import {
+  FieldDescription,
+  FieldGroup,
+  Field,
+  FieldLabel,
+} from '@/components/ui/field'
+import { useEffect, useRef, useState } from 'react'
 import {
   parseEnvironment,
+  parseTypedEnvironment,
   formatEnvironment,
+  type AnyVariableType,
 } from '@kloud/protocol/environment'
+import type { VariableType } from '@kloud/protocol/platform'
 import { api } from './api'
 import { ErrorMessage } from './components'
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
 import { Button, Input, Textarea } from './components/ui/controls'
+import { SearchSelect } from './components/ui/search-select'
+import { Switch } from './components/ui/switch'
+
+export type VariableTypes = Record<string, VariableType>
+const typeNames: Record<AnyVariableType, string> = {
+  runtime: 'Runtime',
+  build: 'Build',
+  both: 'Build and runtime',
+  secret: 'Build secret',
+  'secret-both': 'Build secret and runtime',
+}
+const commentsKey = 'kloud-type-comments'
+function savedComments() {
+  try {
+    return localStorage.getItem(commentsKey) !== 'off'
+  } catch {
+    return true
+  }
+}
+type Row = [key: string, value: string, type: AnyVariableType]
+const typed = (types: VariableTypes | undefined, key: string) =>
+  types && Object.hasOwn(types, key) ? types[key]! : 'runtime'
+const toRows = (values: Record<string, string>, types?: VariableTypes): Row[] =>
+  Object.entries(values).map(([key, value]) => [key, value, typed(types, key)])
+/** Only what differs from a variable for the running app is kept. */
+const toTypes = (entries: [string, AnyVariableType][]) =>
+  Object.fromEntries(
+    entries.filter(([key, type]) => key && type !== 'runtime'),
+  ) as VariableTypes
 
 export function EnvironmentEditor({
   value,
+  types,
+  builds,
   onChange,
   revealUrl,
   onReveal,
   allowPlaintext = false,
 }: {
   value: Record<string, string>
-  onChange: (value: Record<string, string>) => void
+  types?: VariableTypes
+  /** What Kloud builds. Without it there is no choice of when one is used. */
+  builds?: 'dockerfile' | 'compose' | 'static'
+  onChange: (value: Record<string, string>, types: VariableTypes) => void
   revealUrl?: string
   onReveal?: (original: Record<string, string>) => void
   /** New, locally entered values do not require revealing saved secrets. */
@@ -26,19 +68,42 @@ export function EnvironmentEditor({
 }) {
   const { confirm, confirmationDialog } = useConfirmation()
   const [mode, setMode] = useState<'normal' | 'developer'>('normal')
-  const [rows, setRows] = useState(() => Object.entries(value))
+  const [rows, setRows] = useState(() => toRows(value, types))
   const [text, setText] = useState('')
   const [error, setError] = useState('')
   const [revealed, setRevealed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [comments, setComments] = useState(savedComments)
+  const commented = !!builds && comments
+  // Text that does not mention a type leaves the variable as it was.
+  const before = useRef<VariableTypes>({})
+  function read(text: string): [Record<string, string>, VariableTypes] {
+    const { values, types: said } = commented
+      ? parseTypedEnvironment(text)
+      : { values: parseEnvironment(text), types: {} }
+    return [
+      values,
+      toTypes(
+        Object.keys(values).map((key) => [
+          key,
+          Object.hasOwn(said, key) ? said[key]! : typed(before.current, key),
+        ]),
+      ),
+    ]
+  }
+  function show(values: Record<string, string>, on = commented) {
+    before.current = types ?? {}
+    setText(formatEnvironment(values, on ? (types ?? {}) : undefined))
+    setMode('developer')
+  }
   useEffect(() => {
     if (mode === 'normal')
       setRows((previous) => [
-        ...Object.entries(value),
+        ...toRows(value, types),
         ...previous.filter(([key]) => !key),
       ])
-  }, [value])
-  function update(next: [string, string][]) {
+  }, [value, types])
+  function update(next: Row[]) {
     setRows(next)
     const names = next.map(([key]) => key).filter(Boolean)
     if (new Set(names).size !== names.length) {
@@ -52,7 +117,12 @@ export function EnvironmentEditor({
       return
     }
     setError('')
-    onChange(Object.fromEntries(next.filter(([key]) => key)))
+    onChange(
+      Object.fromEntries(
+        next.filter(([key]) => key).map(([key, v]) => [key, v]),
+      ),
+      toTypes(next.map(([key, , type]) => [key, type])),
+    )
   }
   async function developer() {
     setError('')
@@ -80,19 +150,17 @@ export function EnvironmentEditor({
               : v,
           ]),
         )
-        onChange(next)
+        onChange(next, types ?? {})
         onReveal?.(original)
         setRevealed(true)
-        setText(formatEnvironment(next))
-        setMode('developer')
+        show(next)
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Unable to reveal variables')
       } finally {
         setBusy(false)
       }
     } else {
-      setText(formatEnvironment(value))
-      setMode('developer')
+      show(value)
     }
   }
   return (
@@ -110,9 +178,9 @@ export function EnvironmentEditor({
             return
           }
           try {
-            const next = parseEnvironment(text)
-            onChange(next)
-            setRows(Object.entries(next))
+            const [next, nextTypes] = read(text)
+            onChange(next, nextTypes)
+            setRows(toRows(next, nextTypes))
             setError('')
             setMode('normal')
           } catch (e) {
@@ -138,38 +206,67 @@ export function EnvironmentEditor({
       )}
       <ErrorMessage message={error} />
       {mode === 'developer' ? (
-        <Field>
-          <FieldLabel>Complete .env document</FieldLabel>
-          <Textarea
-            placeholder="Paste your existing .env here"
-            validationMessage={error}
-            rows={16}
-            value={text}
-            spellCheck={false}
-            onChange={(e) => {
-              setText(e.target.value)
-              try {
-                onChange(parseEnvironment(e.target.value))
-                setError('')
-              } catch (e) {
-                setError(e instanceof Error ? e.message : 'Invalid document')
-              }
-            }}
-          />
-          <span className="text-xs text-muted-foreground">
-            {allowPlaintext
-              ? 'Paste your complete .env to import its variables. '
-              : 'Omitted keys are deleted after review. '}
-            Dollar signs are literal. Double quotes support escaped newlines,
-            tabs, quotes and backslashes; quoted values may span lines.
-          </span>
-        </Field>
+        <>
+          {builds && (
+            <Field orientation="horizontal" className="items-start">
+              <Switch
+                checked={comments}
+                disabled={!!error}
+                onCheckedChange={(on) => {
+                  setComments(on)
+                  show(value, on)
+                  try {
+                    localStorage.setItem(commentsKey, on ? 'on' : 'off')
+                  } catch {}
+                }}
+              />
+              <div className="flex min-w-0 flex-col gap-1">
+                <FieldLabel>Type comments</FieldLabel>
+                <FieldDescription>
+                  {comments
+                    ? 'A comment such as "# kloud: build, runtime" above a variable sets its type, also in another app you paste it into. You can use runtime, build or build secret, and add runtime to the last two.'
+                    : 'Comments are ignored. Variables keep the type they have, and new ones are for runtime.'}
+                </FieldDescription>
+              </div>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel>Complete .env document</FieldLabel>
+            <Textarea
+              placeholder="Paste your existing .env here"
+              validationMessage={error}
+              rows={16}
+              value={text}
+              spellCheck={false}
+              onChange={(e) => {
+                setText(e.target.value)
+                try {
+                  onChange(...read(e.target.value))
+                  setError('')
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Invalid document')
+                }
+              }}
+            />
+            <span className="text-xs text-muted-foreground">
+              {allowPlaintext
+                ? 'Paste your complete .env to import its variables. '
+                : 'Omitted keys are deleted after review. '}
+              Dollar signs are literal. Double quotes support escaped newlines,
+              tabs, quotes and backslashes; quoted values may span lines.
+            </span>
+          </Field>
+        </>
       ) : (
         <>
-          {rows.map(([key, v], index) => (
+          {rows.map(([key, v, type], index) => (
             <FieldGroup
               key={index}
-              className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end"
+              className={
+                builds
+                  ? 'grid min-w-0 gap-3 max-lg:border-b max-lg:border-border max-lg:pb-4 sm:grid-cols-2 sm:items-end lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_14rem_auto]'
+                  : 'grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end'
+              }
             >
               <Field className="min-w-0 flex-1">
                 <FieldLabel>Variable name</FieldLabel>
@@ -181,7 +278,7 @@ export function EnvironmentEditor({
                   onChange={(e) =>
                     update(
                       rows.map((row, i) =>
-                        i === index ? [e.target.value, row[1]] : row,
+                        i === index ? [e.target.value, row[1], row[2]] : row,
                       ),
                     )
                   }
@@ -196,14 +293,42 @@ export function EnvironmentEditor({
                   onChange={(e) =>
                     update(
                       rows.map((row, i) =>
-                        i === index ? [row[0], e.target.value] : row,
+                        i === index ? [row[0], e.target.value, row[2]] : row,
                       ),
                     )
                   }
                 />
               </Field>
+              {builds && (
+                <Field className="min-w-0">
+                  <FieldLabel>Used for</FieldLabel>
+                  <SearchSelect
+                    value={type}
+                    onChange={(e) =>
+                      update(
+                        rows.map((row, i) =>
+                          i === index
+                            ? [
+                                row[0],
+                                row[1],
+                                e.target.value as AnyVariableType,
+                              ]
+                            : row,
+                        ),
+                      )
+                    }
+                  >
+                    {Object.entries(typeNames).map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </SearchSelect>
+                </Field>
+              )}
               <Button
                 type="button"
+                className="justify-self-start"
                 onClick={() => update(rows.filter((_, i) => i !== index))}
               >
                 Remove
@@ -213,12 +338,69 @@ export function EnvironmentEditor({
           <Button
             type="button"
             className="self-start"
-            onClick={() => setRows([...rows, ['', '']])}
+            onClick={() => setRows([...rows, ['', '', 'runtime']])}
           >
             Add variable
           </Button>
         </>
       )}
+      {builds && (
+        <BuildHelp builds={builds} types={Object.values(types ?? {})} />
+      )}
+    </div>
+  )
+}
+
+/** What a person still has to do so that their build finds these values. */
+function BuildHelp({
+  builds,
+  types,
+}: {
+  builds: 'dockerfile' | 'compose' | 'static'
+  types: VariableType[]
+}) {
+  if (!types.length) return null
+  const code = 'rounded-sm bg-muted px-1 py-0.5 font-mono text-xs break-words'
+  return (
+    <div className="flex max-w-[72ch] flex-col gap-2 text-[13px] text-muted-foreground">
+      {types.some((type) => type === 'build' || type === 'both') && (
+        <p>
+          <strong className="font-medium text-foreground">Build:</strong>{' '}
+          {builds === 'static' ? (
+            'your build command can read these.'
+          ) : (
+            <>
+              your Dockerfile needs a line such as{' '}
+              <code className={code}>ARG NAME</code> after FROM for each of
+              these.
+              {builds === 'compose' &&
+                ' Every service that is built gets them, and your Compose file can use them as ${NAME} under build.'}
+            </>
+          )}{' '}
+          They can end up in the image, or in the browser if the name starts
+          with NEXT_PUBLIC_ or VITE_, so use Build secret for passwords.
+        </p>
+      )}
+      {types.some((type) => type === 'secret' || type === 'secret-both') && (
+        <p>
+          <strong className="font-medium text-foreground">Build secret:</strong>{' '}
+          {builds === 'static' ? (
+            <>
+              only one named npmrc is used here, to sign in to private npm
+              packages.
+            </>
+          ) : (
+            <>
+              stays out of the image. A step that needs it starts with{' '}
+              <code className={code}>RUN --mount=type=secret,id=NAME</code> and
+              finds it in <code className={code}>/run/secrets/NAME</code>.
+            </>
+          )}
+        </p>
+      )}
+      <p>
+        A changed build value needs a new deployment. A restart is not enough.
+      </p>
     </div>
   )
 }

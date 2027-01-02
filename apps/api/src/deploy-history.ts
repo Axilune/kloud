@@ -1,3 +1,4 @@
+import { nameOf } from './account-names.js'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
@@ -24,19 +25,19 @@ export const firstLine = (message: string | undefined) =>
   message?.split('\n')[0]!.trim().slice(0, 200) || null
 
 /** Every deployment that `$1` may see. `$2` is true for someone who sees all. */
-const visible = `
+const visible = () => `
   SELECT * FROM (
     SELECT r.id,'run' AS kind,v.project,v.service,s.name,p.name AS project_name,p.standalone,p.space,
       r.connector_id AS server,c.name AS server_name,
-      CASE WHEN r.status='failed' AND r.log='${cancelledLog}' THEN 'cancelled' ELSE r.status END AS status,r.created,r.started,r.finished,r.commit,r.message,r.manual,u.username AS actor,
+      CASE WHEN r.status='failed' AND r.log='${cancelledLog}' THEN 'cancelled' ELSE r.status END AS status,r.created,r.started,r.finished,r.commit,r.message,r.manual,${nameOf('r.requested_by')} AS actor,
       r.revision,r.artifacts IS NOT NULL AS kept,r.receipt_order
       FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN services s ON s.project_slug=v.project AND s.slug=v.service
-      JOIN projects p ON p.slug=v.project LEFT JOIN connectors c ON c.id=r.connector_id LEFT JOIN users u ON u.id=r.requested_by
+      JOIN projects p ON p.slug=v.project LEFT JOIN connectors c ON c.id=r.connector_id
     UNION ALL
     SELECT b.id,'build',d.project,d.application,s.name,p.name,p.standalone,p.space,
-      c.id,c.name,b.status,b.created,b.started,b.finished,b.commit,NULL,false,u.username,NULL,false,0
+      c.id,c.name,b.status,b.created,b.started,b.finished,b.commit,NULL,false,${nameOf('b.requested_by')},NULL,false,0
       FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id JOIN services s ON s.project_slug=d.project AND s.slug=d.application
-      JOIN projects p ON p.slug=d.project LEFT JOIN connectors c ON c.id::text=b.config->>'connector_id' LEFT JOIN users u ON u.id=b.requested_by
+      JOIN projects p ON p.slug=d.project LEFT JOIN connectors c ON c.id::text=b.config->>'connector_id'
   ) item WHERE ($2::boolean
     OR EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=$1 AND m.project_slug=item.project AND m.role='admin')
     OR EXISTS(SELECT 1 FROM memberships m JOIN service_grants g ON g.user_id=m.user_id AND g.project_slug=m.project_slug
@@ -147,7 +148,7 @@ deployHistory.get('/deployments', async (c) => {
     .parse(c.req.query())
   const rows = (
     await pool.query(
-      `SELECT *,${mayDeploy} FROM (${visible}) deployment
+      `SELECT *,${mayDeploy} FROM (${visible()}) deployment
        WHERE ($3::text IS NULL OR COALESCE(space::text,'own')=$3)
          AND ($4::text IS NULL OR project=$4) AND ($5::text IS NULL OR service=$5)
          AND ($6::uuid IS NULL OR server=$6) AND ($7::text[] IS NULL OR status=ANY($7))
@@ -166,7 +167,7 @@ deployHistory.get('/deployments', async (c) => {
   // Only servers that something this person may see was deployed to.
   const servers = (
     await pool.query(
-      `SELECT DISTINCT server AS id,server_name AS name FROM (${visible}) deployment WHERE server IS NOT NULL ORDER BY name`,
+      `SELECT DISTINCT server AS id,server_name AS name FROM (${visible()}) deployment WHERE server IS NOT NULL ORDER BY name`,
       scope(c.get('user')),
     )
   ).rows
@@ -188,7 +189,7 @@ deployHistory.get('/deployments/now', async (c) => {
     await pool.query(
       `SELECT *,${mayDeploy},extract(epoch FROM now()-finished)::int AS ended FROM (
          SELECT DISTINCT ON (project,service,status IN ('queued','running'),CASE WHEN status IN ('queued','running') THEN id END) *
-         FROM (${visible}) item
+         FROM (${visible()}) item
          WHERE created>now()-interval '2 days' OR status IN ('queued','running')
          ORDER BY project,service,status IN ('queued','running'),CASE WHEN status IN ('queued','running') THEN id END,created DESC
        ) deployment
@@ -226,7 +227,7 @@ deployHistory.get('/deployments/:id', async (c) => {
         (SELECT r.id FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=deployment.project AND v.service=deployment.service
           AND r.status='succeeded' ORDER BY r.receipt_order DESC LIMIT 1) AS live,
         (SELECT v.id FROM service_revisions v WHERE v.project=deployment.project AND v.service=deployment.service ORDER BY v.revision_number DESC LIMIT 1) AS latest
-       FROM (${visible}) deployment WHERE id=$3`,
+       FROM (${visible()}) deployment WHERE id=$3`,
       [...scope(c.get('user')), id],
     )
   ).rows[0]

@@ -84,7 +84,7 @@ test(
       }
     }
     const owner = client()
-    const login = async (name = 'owner') => {
+    const login = async (name = 'owner@example.com') => {
       const c = client(),
         response = await c.request('/auth/password', {
           username: name,
@@ -150,7 +150,7 @@ test(
           assert.equal(
             (
               await owner.request('/auth/setup', {
-                username: 'owner',
+                email: 'owner@example.com',
                 password,
               })
             ).status,
@@ -159,14 +159,14 @@ test(
           assert.equal(
             (
               await owner.request('/auth/setup', {
-                username: 'other',
+                email: 'other@example.com',
                 password,
               })
             ).status,
             409,
           )
           const r = await owner.request('/auth/password', {
-            username: 'OWNER',
+            username: 'OWNER@example.com',
             password,
           })
           assert.deepEqual(await r.json(), { status: 'authenticated' })
@@ -190,7 +190,7 @@ test(
           ]) {
             const c = client(origin)
             const response = await c.request('/auth/password', {
-              username: 'owner',
+              username: 'owner@example.com',
               password,
             })
             assert.equal(response.status, 200, await response.clone().text())
@@ -240,7 +240,7 @@ test(
           assert.equal(
             (
               await evil.request('/auth/password', {
-                username: 'owner',
+                username: 'owner@example.com',
                 password,
               })
             ).status,
@@ -253,12 +253,12 @@ test(
               'x-forwarded-proto': 'https',
               'content-type': 'application/json',
             },
-            body: JSON.stringify({ username: 'owner', password }),
+            body: JSON.stringify({ username: 'owner@example.com', password }),
           })
           assert.equal(missing.status, 403)
           const direct = client('http://203.0.113.10:8080')
           await direct.request('/auth/password', {
-            username: 'owner',
+            username: 'owner@example.com',
             password,
           })
           const invite = await direct.request('/admin/users', {
@@ -486,7 +486,7 @@ test(
           const local = client('http://localhost:8080'),
             remote = client('https://kloud.example.com')
           const r = await local.request('/auth/password', {
-            username: 'owner',
+            username: 'owner@example.com',
             password,
           })
           assert.equal((await r.json()).status, 'second_factor_required')

@@ -88,7 +88,7 @@ one per minute and five per 15 minutes per user. A server without working SMTP o
 original TOTP encryption key retains enrolled protection; it does not downgrade users
 to password-only login.
 
-Administrator enrollment reset and `pnpm --filter @kloud/api cli recover <username>`
+Administrator enrollment reset and `pnpm --filter @kloud/api cli recover <email>`
 clear the password and all factors/codes, terminate sessions, and issue a fresh
 password-enrollment invitation. Deploy the API and website together and run migrations
 before starting the updated API; the authentication response format has changed.

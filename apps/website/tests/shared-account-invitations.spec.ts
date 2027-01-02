@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test'
 const owner = {
   id: 'owner-id',
   username: 'owner',
+  name: 'Dana',
   email: 'owner@example.com',
   admin: true,
   capabilities: [],
@@ -71,6 +72,7 @@ async function fixtures(
                         ? {
                             email: options.invitedEmail ?? owner.email,
                             username: owner.username,
+                            name: owner.name,
                             existing_account: options.existing ?? true,
                             organization: {
                               slug: 'default',
@@ -101,13 +103,13 @@ async function fixtures(
   return calls
 }
 
-test('enrollment shows the assigned username before and after setting a password', async ({
+test('enrollment shows the email address before and after setting a password', async ({
   page,
 }) => {
   const calls = await fixtures(page, { signedIn: false, existing: false })
   await page.goto('/enroll#new-account-token')
-  const username = page.getByLabel('Username', { exact: true })
-  await expect(username).toHaveValue(owner.username)
+  const username = page.getByLabel('Email address', { exact: true })
+  await expect(username).toHaveValue(owner.email)
   await expect(username).toHaveAttribute('readonly', '')
   await page
     .getByLabel('Password', { exact: true })
@@ -118,11 +120,12 @@ test('enrollment shows the assigned username before and after setting a password
   await page.getByRole('button', { name: 'Set password', exact: true }).click()
   await expect(
     page.getByText(
-      `Sign in with username ${owner.username} and the password you just created.`,
+      `Sign in with ${owner.email} and the password you just created.`,
     ),
   ).toBeVisible()
   expect(calls.find((call) => call.path === '/auth/enroll')?.body).toEqual({
     token: 'new-account-token',
+    name: 'Dana',
     password: 'a secure new password',
   })
   await expect(
@@ -192,8 +195,6 @@ test('profile email changes require the current account password', async ({
       password: 'the current account password',
     })
   await expect(
-    page.getByText(
-      'Account email updated. Your organization memberships are unchanged.',
-    ),
+    page.getByText('Saved. From now on you sign in with new@example.com.'),
   ).toBeVisible()
 })

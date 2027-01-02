@@ -91,8 +91,8 @@ function Login() {
         }
         setPhase('Creating account')
         await api('/auth/setup', 'POST', {
-          username: data.get('username'),
-          email: data.get('email'),
+          email: data.get('username'),
+          name: data.get('name') || undefined,
           password: data.get('password'),
         })
         setCreated(true)
@@ -135,7 +135,7 @@ function Login() {
             {created
               ? 'Your Organization Administrator account is ready. Sign in with your password.'
               : setup
-                ? 'No accounts exist yet. Choose a username and password to get started. You can enable two-factor authentication in account security.'
+                ? 'No accounts exist yet. Enter your email address and choose a password to get started. You can enable two-factor authentication in account security.'
                 : 'One account gives you access to all your organizations.'}
           </CardDescription>
         </CardHeader>
@@ -155,29 +155,32 @@ function Login() {
                 void submit(e)
               }}
             >
-              <Field>
-                <FieldLabel>Username</FieldLabel>
-                <Input
-                  name="username"
-                  autoComplete="username"
-                  defaultValue={setup ? '' : savedUsername}
-                  required
-                  maxLength={100}
-                  pattern={setup && !created ? '[a-zA-Z0-9_.@\\-]+' : undefined}
-                />
-              </Field>
               {setup && !created && (
                 <Field>
-                  <FieldLabel>Email address</FieldLabel>
+                  <FieldLabel>Your name</FieldLabel>
                   <Input
-                    name="email"
-                    type="email"
-                    autoComplete="email"
+                    name="name"
+                    autoComplete="name"
                     required
-                    maxLength={254}
+                    maxLength={60}
                   />
                 </Field>
               )}
+              <Field>
+                <FieldLabel>Email address</FieldLabel>
+                {/* An older account without one still signs in with its username. */}
+                <Input
+                  name="username"
+                  type={setup && !created ? 'email' : 'text'}
+                  inputMode="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  autoComplete="username"
+                  defaultValue={setup ? '' : savedUsername}
+                  required
+                  maxLength={254}
+                />
+              </Field>
               <Field>
                 <FieldLabel>Password</FieldLabel>
                 <Input
@@ -205,8 +208,8 @@ function Login() {
                     />
                   </Field>
                   <small className="text-muted-foreground">
-                    Use at least 12 characters. Usernames may contain letters,
-                    numbers, underscores, periods, @, and hyphens.
+                    Use at least 12 characters. You sign in with your email
+                    address, and other people see your name.
                   </small>
                 </>
               )}

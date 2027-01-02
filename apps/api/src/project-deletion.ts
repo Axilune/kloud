@@ -442,7 +442,7 @@ async function remove(
             size: volume.size,
             app: volume.app,
             project: name,
-            by: user.username,
+            by: user.name,
           },
         )
       } catch (error) {

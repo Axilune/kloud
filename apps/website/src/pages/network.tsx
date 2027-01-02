@@ -519,8 +519,9 @@ export function PrivateNetworkPage({ tab: wanted }: { tab?: string }) {
           )}
           {data?.nodes.map((node) => (
             <MeshServerRow
-              key={`${node.id}:${node.enabled}:${node.endpoint}`}
+              key={`${node.id}:${node.enabled}:${node.endpoint}:${node.visitors}`}
               node={node}
+              others={members.filter((item) => item.id !== node.id)}
               busy={mesh.busy}
               act={mesh.act}
             />

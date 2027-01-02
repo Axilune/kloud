@@ -19,16 +19,21 @@ export interface SecurityStatus {
   recoveryCodesRemaining: number
 }
 export const factorMethodSchema: z.ZodType<FactorMethod>
+export const displayNameSchema: z.ZodType<string>
 export const credentialsSchema: z.ZodType<{
   username: string
   password: string
 }>
 export const setupSchema: z.ZodType<{
-  username: string
+  email: string
+  name?: string
   password: string
-  email?: string
 }>
-export const enrollmentSchema: z.ZodType<{ token: string; password: string }>
+export const enrollmentSchema: z.ZodType<{
+  token: string
+  name?: string
+  password: string
+}>
 export const factorRequestSchema: z.ZodObject<{
   method: z.ZodEnum<{ email: 'email'; totp: 'totp'; passkey: 'passkey' }>
 }>

@@ -1,3 +1,4 @@
+import { nameOf } from './account-names.js'
 import { accountsEnabled, withAccounts } from './global-accounts.js'
 import {
   accountTable,
@@ -175,7 +176,7 @@ dashboard.get('/admin/users', async (c) =>
   c.json(
     (
       await pool.query(
-        `SELECT u.id,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.admin,u.capabilities,${accountsEnabled() ? 'u.disabled AND NOT u.invitation_pending AS disabled,u.invitation_pending AS invited' : 'u.disabled,(u.password_hash IS NULL) AS invited'}, (${accountsEnabled() ? 'g' : 'u'}.password_hash IS NOT NULL) AS enrolled, COALESCE((SELECT json_agg(project_slug ORDER BY project_slug) FROM memberships WHERE user_id=u.id),'[]') AS projects FROM users u ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} ORDER BY username`,
+        `SELECT u.id,${nameOf('u.id')} AS name,${accountsEnabled() ? 'g.username,g.account_email AS email' : 'u.username,u.email'},u.admin,u.capabilities,${accountsEnabled() ? 'u.disabled AND NOT u.invitation_pending AS disabled,u.invitation_pending AS invited' : 'u.disabled,(u.password_hash IS NULL) AS invited'}, (${accountsEnabled() ? 'g' : 'u'}.password_hash IS NOT NULL) AS enrolled, COALESCE((SELECT json_agg(project_slug ORDER BY project_slug) FROM memberships WHERE user_id=u.id),'[]') AS projects FROM users u ${accountsEnabled() ? `JOIN ${accountTable('users')} g ON g.id=u.id` : ''} ORDER BY lower(${nameOf('u.id')}),u.id`,
       )
     ).rows,
   ),

@@ -1,4 +1,5 @@
 /** Everything on the Integrations page: saved Git accounts and Cloudflare. */
+import { nameOf } from './account-names.js'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { randomUUID } from 'node:crypto'
@@ -93,7 +94,7 @@ integrations.get('/integrations', async (c) => {
   const managed = projects.filter((item) => item.manage).map((p) => p.slug)
   const git = (
     await pool.query(
-      `SELECT c.id,c.name,c.provider,c.origin,c.owner=$1 AS mine,u.username AS owner,c.identity,c.checked,c.problem,c.problem_since,c.all_projects,
+      `SELECT c.id,c.name,c.provider,c.origin,c.owner=$1 AS mine,${nameOf('c.owner')} AS owner,c.identity,c.checked,c.problem,c.problem_since,c.all_projects,
         ARRAY(SELECT g.project FROM git_connection_projects g WHERE g.connection=c.id ORDER BY g.project) AS projects,
         COALESCE((SELECT json_agg(json_build_object('project',s.project_slug,'slug',s.slug,'name',s.name) ORDER BY s.name) FROM deployments d
           JOIN services s ON s.project_slug=d.project AND s.slug=d.application WHERE d.config->>'connection_id'=c.id::text),'[]') AS apps

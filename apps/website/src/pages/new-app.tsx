@@ -31,7 +31,7 @@ import { Button, Checkbox, Input, Textarea } from '../components/ui/controls'
 import { CollapsibleSection } from '../components/ui/collapsible'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
-import { EnvironmentEditor } from '../environment-editor'
+import { EnvironmentEditor, type VariableTypes } from '../environment-editor'
 import { organizationSlug } from '../organization-switcher'
 import { Page } from '../page'
 import {
@@ -282,6 +282,7 @@ function NewForm({
     [picked, setPicked] = useState<SiteEntry[]>([]),
     [spa, setSpa] = useState(false),
     [environment, setEnvironment] = useState<Record<string, string>>({}),
+    [variableTypes, setVariableTypes] = useState<VariableTypes>({}),
     [memory, setMemory] = useState(''),
     [registry, setRegistry] = useState({
       server: '',
@@ -535,6 +536,7 @@ function NewForm({
         environment: { ...config.runtime.environment, ...environment },
         ...(memory && !stack ? { memoryMb: Number(memory) } : {}),
       }
+      if (kind === 'git') config.variable_types = variableTypes
       const parsed = platformConfigSchema.safeParse(config)
       if (!parsed.success)
         throw new Error(
@@ -871,7 +873,12 @@ function NewForm({
                 <h3 className="text-sm font-semibold">Variables</h3>
                 <EnvironmentEditor
                   value={environment}
-                  onChange={setEnvironment}
+                  types={variableTypes}
+                  builds={kind === 'git' ? source?.kind : undefined}
+                  onChange={(values, types) => {
+                    setEnvironment(values)
+                    setVariableTypes(types)
+                  }}
                   allowPlaintext
                 />
               </div>

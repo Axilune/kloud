@@ -1,0 +1,105 @@
+import type { PlatformConfig } from '@kloud/protocol/platform'
+import { HTTPException } from 'hono/http-exception'
+
+const argument = (type?: string) => type === 'build' || type === 'both'
+
+/**
+ * Build values used to be separate settings. They are shown as variables, and
+ * only a name that has another value while the app runs stays where it was.
+ */
+export function liftBuildValues(config: PlatformConfig): PlatformConfig {
+  if (config.source.type !== 'github') return config
+  const values = config.runtime.environment
+  const types = { ...config.variable_types }
+  const lift = (
+    from: Record<string, string>,
+    alone: 'build' | 'secret',
+    shared: 'both' | 'secret-both',
+  ) => {
+    const left: Record<string, string> = {}
+    for (const [key, value] of Object.entries(from))
+      if (!Object.hasOwn(values, key)) {
+        values[key] = value
+        types[key] = alone
+      } else if (values[key] === value && !Object.hasOwn(types, key))
+        types[key] = shared
+      else left[key] = value
+    return left
+  }
+  const source = config.source.config
+  if (source.build_arguments) {
+    const left = lift(source.build_arguments, 'build', 'both')
+    if (Object.keys(left).length) source.build_arguments = left
+    else delete source.build_arguments
+  }
+  if (config.build_inputs)
+    config.build_inputs.secrets = lift(
+      config.build_inputs.secrets,
+      'secret',
+      'secret-both',
+    )
+  config.variable_types = types
+  return pruneTypes(config)
+}
+
+/** Forgets the types of variables that are gone. */
+export function pruneTypes(config: PlatformConfig): PlatformConfig {
+  const types = Object.entries(config.variable_types ?? {}).filter(([key]) =>
+    Object.hasOwn(config.runtime.environment, key),
+  )
+  if (types.length) config.variable_types = Object.fromEntries(types)
+  else delete config.variable_types
+  return config
+}
+
+/** The variables of the running app, without those for the build alone. */
+export function runningVariables(config: PlatformConfig) {
+  return Object.fromEntries(
+    Object.entries(config.runtime.environment).filter(([key]) => {
+      const type = Object.hasOwn(config.variable_types ?? {}, key)
+        ? config.variable_types![key]
+        : undefined
+      return type !== 'build' && type !== 'secret'
+    }),
+  )
+}
+
+/** Puts every variable where a server looks for it, which knows no types. */
+export function applyVariableTypes(config: PlatformConfig): PlatformConfig {
+  const types = Object.entries(config.variable_types ?? {})
+  const values = config.runtime.environment
+  if (config.source.type === 'github')
+    for (const [key, type] of types) {
+      if (!Object.hasOwn(values, key)) continue
+      if (argument(type)) {
+        const source = config.source.config
+        source.build_arguments = {
+          ...source.build_arguments,
+          [key]: values[key]!,
+        }
+      } else {
+        config.build_inputs ??= { secrets: {}, registries: [] }
+        config.build_inputs.secrets[key] = values[key]!
+      }
+    }
+  config.runtime.environment = runningVariables(config)
+  delete config.variable_types
+  return config
+}
+
+/** An older connector refuses build values for the services of a Compose file. */
+export function demandVariableTypes(
+  config: PlatformConfig,
+  capabilities: string[],
+) {
+  if (
+    config.source.type === 'github' &&
+    config.source.config.kind === 'compose' &&
+    Object.values(config.variable_types ?? {}).some(argument) &&
+    !capabilities.includes('build-variables-v1')
+  )
+    throw new HTTPException(409, {
+      message:
+        'Update the connector on this server first. This one cannot use variables while building a Compose app.',
+    })
+}

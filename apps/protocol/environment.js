@@ -5,14 +5,56 @@ export class EnvironmentSyntaxError extends Error {
     this.line = line
   }
 }
+/** What the comment above a variable says for each type. */
+export const typeComments = {
+  runtime: 'runtime',
+  build: 'build',
+  both: 'build, runtime',
+  secret: 'build secret',
+  'secret-both': 'build secret, runtime',
+}
+function typeOf(comment, line) {
+  const found = /^#\s*kloud:(.*)$/i.exec(comment)
+  if (!found) return undefined
+  const parts = found[1]
+    .toLowerCase()
+    .split(',')
+    .map((part) => part.trim().replace(/\s+/g, ' '))
+    .sort()
+    .join(', ')
+  const type = Object.keys(typeComments).find(
+    (key) => typeComments[key] === parts,
+  )
+  if (!type)
+    throw new EnvironmentSyntaxError(
+      line,
+      `Use ${Object.values(typeComments)
+        .map((value) => `"${value}"`)
+        .join(', ')} after "# kloud:"`,
+    )
+  return type
+}
 export function parseEnvironment(text) {
+  return read(text, false).values
+}
+/** Also reads comments such as "# kloud: build, runtime" above a variable. */
+export function parseTypedEnvironment(text) {
+  return read(text, true)
+}
+function read(text, typed) {
   if (text.length > 512000)
     throw new EnvironmentSyntaxError(1, 'Document is too large')
   const values = Object.create(null)
+  const types = Object.create(null)
+  let type
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trimStart()
-    if (!line || line.startsWith('#')) continue
+    if (!line) continue
+    if (line.startsWith('#')) {
+      if (typed) type = typeOf(line.trimEnd(), i + 1) ?? type
+      continue
+    }
     const match = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
     if (!match) throw new EnvironmentSyntaxError(i + 1, 'Expected KEY=value')
     const [, key, raw] = match
@@ -82,13 +124,21 @@ export function parseEnvironment(text) {
         `Value for ${key} exceeds 16384 characters`,
       )
     values[key] = value
+    if (type) types[key] = type
+    type = undefined
   }
-  return values
+  return { values, types }
 }
-export function formatEnvironment(values) {
+/** With `types`, a comment above each variable says when it is used. */
+export function formatEnvironment(values, types) {
   return (
     Object.entries(values)
-      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .map(
+        ([key, value]) =>
+          (types
+            ? `# kloud: ${typeComments[Object.hasOwn(types, key) ? types[key] : 'runtime']}\n`
+            : '') + `${key}=${JSON.stringify(value)}`,
+      )
       .join('\n') + '\n'
   )
 }

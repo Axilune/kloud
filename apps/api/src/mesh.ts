@@ -85,6 +85,19 @@ export async function migrateMeshDevices(db: Database) {
   `)
 }
 
+/**
+ * Whether visitors can reach a server has nothing to do with who opens the
+ * private connection: a VPS may only dial out, and still have its own domains.
+ */
+export async function migrateMeshVisitors(db: Database) {
+  if ((await db.query('SELECT 1 FROM migrations WHERE version=67')).rowCount)
+    return
+  await db.query(
+    'ALTER TABLE mesh_nodes ADD COLUMN visitors boolean NOT NULL DEFAULT false',
+  )
+  await db.query('INSERT INTO migrations(version) VALUES(67)')
+}
+
 /** A laptop or phone. It always connects through one server with an address. */
 export interface MeshDevice {
   number: number
@@ -150,7 +163,10 @@ export function meshPeers(
         public_key: node.public_key,
         endpoint: node.endpoint,
         allowed_ips: [meshAddress(node.number)],
-        keepalive: !me.endpoint,
+        // WireGuard says nothing until there is traffic. Dialing everyone who
+        // has an address connects two servers that both have one, even when the
+        // firewall of one of them is closed.
+        keepalive: !!node.endpoint,
         ...kemOf(me, node),
       })
   if (relay)
@@ -289,12 +305,17 @@ export async function reserveRoutePort(
     })
   return nextRoutePort(db)
 }
-async function saveNode(db: Database, id: string, endpoint: string | null) {
+async function saveNode(
+  db: Database,
+  id: string,
+  endpoint: string | null,
+  visitors: boolean | null = null,
+) {
   await db.query(
-    `INSERT INTO mesh_nodes(connector_id,number,endpoint)
-     SELECT $1,(SELECT min(p) FROM generate_series(1,$3::int) p WHERE NOT EXISTS (SELECT 1 FROM mesh_nodes WHERE number=p)),$2
-     ON CONFLICT(connector_id) DO UPDATE SET endpoint=$2`,
-    [id, endpoint, meshDeviceNumbers.min - 1],
+    `INSERT INTO mesh_nodes(connector_id,number,endpoint,visitors)
+     SELECT $1,(SELECT min(p) FROM generate_series(1,$3::int) p WHERE NOT EXISTS (SELECT 1 FROM mesh_nodes WHERE number=p)),$2,COALESCE($4,false)
+     ON CONFLICT(connector_id) DO UPDATE SET endpoint=$2,visitors=COALESCE($4,mesh_nodes.visitors)`,
+    [id, endpoint, meshDeviceNumbers.min - 1, visitors],
   )
 }
 /**
@@ -334,7 +355,7 @@ mesh.get('/mesh', async (c) => {
         'cloudflare-v1'=ANY(c.capabilities) AS cloudflare,
         c.public_addresses->'ipv4'->>'address' AS suggested,'proxy'=ANY(c.capabilities) AS proxy,
         COALESCE(NULLIF(c.dns_targets->>'ipv4',''),c.public_addresses->'ipv4'->>'address') AS dns_address,
-        n.number,n.endpoint,n.public_key,n.status,CASE WHEN 'mesh-pq-v1'=ANY(c.capabilities) THEN n.kem END AS kem,
+        n.number,n.endpoint,(n.endpoint IS NOT NULL OR n.visitors) IS TRUE AS visitors,n.public_key,n.status,CASE WHEN 'mesh-pq-v1'=ANY(c.capabilities) THEN n.kem END AS kem,
         (n.reported IS NOT NULL AND n.reported>now()-interval '30 seconds') AS reporting
        FROM connectors c LEFT JOIN mesh_nodes n ON n.connector_id=c.id
        WHERE NOT c.revoked ORDER BY c.name,c.id`,
@@ -368,6 +389,7 @@ mesh.get('/mesh', async (c) => {
       dns_address: node.dns_address,
       address: node.number === null ? null : meshAddress(node.number),
       endpoint: node.endpoint,
+      visitors: node.visitors,
       error: node.number !== null && node.reporting ? node.status.error : null,
       reporting: node.reporting,
       // WireGuard renews a handshake every two minutes while traffic flows.
@@ -384,7 +406,7 @@ mesh.get('/mesh', async (c) => {
     tunnels: (
       await pool.query(
         `SELECT t.id,t.name,t.connector_id,t.entry_connector,t.target,t.entry,
-          split_part(e.endpoint,':',1) AS public_address,
+          COALESCE(split_part(e.endpoint,':',1),CASE WHEN e.visitors THEN (SELECT public_addresses->'ipv4'->>'address' FROM connectors WHERE id=t.entry_connector) END) AS public_address,
           CASE WHEN t.cloudflare_tunnel IS NOT NULL THEN ${cloudflareError('t', 'f')} ELSE COALESCE(n.status->>'error',n.status->'services'->>(t.id::text),
             CASE WHEN t.entry->>'kind'='port' THEN NULLIF(e.status->'ports'->>(t.id::text),'') ELSE p.error END) END AS error,
           (t.cloudflare_tunnel IS NOT NULL OR (n.reported>now()-interval '30 seconds' AND e.reported>now()-interval '30 seconds')) IS TRUE AS reporting,
@@ -427,7 +449,10 @@ mesh.get('/mesh', async (c) => {
 })
 mesh.put('/mesh/nodes/:connector', async (c) => {
   const body = z
-    .object({ endpoint: meshEndpointSchema.nullable() })
+    .object({
+      endpoint: meshEndpointSchema.nullable(),
+      visitors: z.boolean().optional(),
+    })
     .strict()
     .parse(await c.req.json())
   const id = uuid.parse(c.req.param('connector'))
@@ -457,7 +482,7 @@ mesh.put('/mesh/nodes/:connector', async (c) => {
         message:
           'Personal devices connect to this address. Remove those devices first.',
       })
-    await saveNode(db, id, body.endpoint)
+    await saveNode(db, id, body.endpoint, body.visitors)
   })
   return c.json({ saved: true })
 })

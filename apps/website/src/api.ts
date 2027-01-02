@@ -66,7 +66,9 @@ export function switchOrganization(slug: string) {
 export interface User {
   organization_member?: boolean
   id: string
+  /** How an older account without an email address signs in. */
   username: string
+  name: string
   email?: string | null
   admin: boolean
   capabilities?: ServerCapability[]
@@ -138,6 +140,7 @@ export interface ProjectMember {
   dns_grants?: import('@kloud/protocol/dns').DnsGrant[]
   id: string
   username: string
+  name: string
   disabled: boolean
   role: 'member' | 'admin'
   grants: Grant[]

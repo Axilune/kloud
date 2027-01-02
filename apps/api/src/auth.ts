@@ -26,6 +26,7 @@ import {
   type RegistrationResponseJSON,
 } from '@simplewebauthn/server'
 import { pool, transaction } from './db.js'
+import { nameOf } from './account-names.js'
 import { serversManagedBy } from './server-admins.js'
 import {
   token,
@@ -54,6 +55,7 @@ import {
   factorRequestSchema,
   factorVerificationSchema,
   credentialsSchema,
+  displayNameSchema,
   enrollmentSchema,
   setupSchema,
   type FactorMethod,
@@ -62,7 +64,10 @@ import {
 
 export interface User {
   id: string
+  /** The email address, or what an older account was called. */
   username: string
+  /** What everyone else sees. */
+  name: string
   email?: string | null
   admin: boolean
   capabilities: import('./permissions.js').ServerCapability[]
@@ -105,7 +110,7 @@ export const currentIdentity = async (c: Context) => {
     async () =>
       (
         await pool.query<User>(
-          `SELECT u.id,u.username,u.admin,u.capabilities,${accountsEnabled() ? 'u.account_email' : 'u.email'} AS email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=$1 AND s.expires>now() AND NOT u.disabled`,
+          `SELECT u.id,u.username,${nameOf('u.id')} AS name,u.admin,u.capabilities,${accountsEnabled() ? 'u.account_email' : 'u.email'} AS email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=$1 AND s.expires>now() AND NOT u.disabled`,
           [digest(value)],
         )
       ).rows[0],
@@ -122,7 +127,7 @@ export const currentUser = async (c: Context) => {
     return { ...identity, servers: await serversManagedBy(pool, identity) }
   const member = (
     await pool.query<User>(
-      'SELECT id,username,admin,capabilities FROM users WHERE id=$1 AND NOT disabled AND NOT invitation_pending',
+      'SELECT id,admin,capabilities FROM users WHERE id=$1 AND NOT disabled AND NOT invitation_pending',
       [identity.id],
     )
   ).rows[0]
@@ -209,8 +214,10 @@ async function newSession(db: PoolClient, user: any) {
     `INSERT INTO sessions(token,user_id,expires) VALUES($1,$2,now()+interval '8 hours')`,
     [digest(session), user.id],
   )
-  await db.query('DELETE FROM login_attempts WHERE key=$1', [
-    digest(user.username.toLowerCase()),
+  await db.query('DELETE FROM login_attempts WHERE key=ANY($1)', [
+    [user.username, user.account_email]
+      .filter(Boolean)
+      .map((value) => digest(value.toLowerCase())),
   ])
   return session
 }
@@ -314,9 +321,8 @@ auth.post('/setup', async (c) => {
   if (await hasAccounts())
     return c.json({ error: 'Setup is complete. Sign in to your account.' }, 409)
   const body = setupSchema.parse(await c.req.json()),
-    hashed = await hashPassword(body.password)
-  if (accountsEnabled() && !body.email)
-    throw new HTTPException(400, { message: 'Email is required' })
+    hashed = await hashPassword(body.password),
+    email = body.email.toLowerCase()
   const id = randomUUID()
   const initialOrganization = accountsEnabled()
     ? await (
@@ -332,17 +338,17 @@ auth.post('/setup', async (c) => {
       })
     if (accountsEnabled()) {
       await db.query(
-        'INSERT INTO users(id,username,password_hash,account_email) VALUES($1,$2,$3,$4)',
-        [id, body.username.toLowerCase(), hashed, body.email!.toLowerCase()],
+        'INSERT INTO users(id,username,password_hash,account_email,display_name) VALUES($1,$2,$3,$2,$4)',
+        [id, email, hashed, body.name ?? null],
       )
       await db.query(
-        `INSERT INTO "${initialOrganization!.schema}".users(id,username,account_email,password_hash,admin) VALUES($1,$2,$3,'global-account',true)`,
-        [id, body.username.toLowerCase(), body.email!.toLowerCase()],
+        `INSERT INTO "${initialOrganization!.schema}".users(id,username,account_email,password_hash,admin) VALUES($1,$2,$2,'global-account',true)`,
+        [id, email],
       )
     } else
       await db.query(
-        'INSERT INTO users(id,username,password_hash,admin) VALUES($1,$2,$3,true)',
-        [id, body.username.toLowerCase(), hashed],
+        'INSERT INTO users(id,username,password_hash,admin,display_name) VALUES($1,$2,$3,true,$4)',
+        [id, email, hashed, body.name ?? null],
       )
   })
   return c.json({ ok: true })
@@ -357,7 +363,7 @@ auth.post('/enroll', async (c) => {
         throw new HTTPException(409, {
           message: 'Sign in to your existing account to accept this invitation',
         })
-      await acceptInvitation(c, body.token, undefined, hashed)
+      await acceptInvitation(c, body.token, undefined, hashed, body.name)
       return c.json({ ok: true })
     }
   }
@@ -380,8 +386,8 @@ auth.post('/enroll', async (c) => {
     )
     if (!user || user.password_hash || !invitation.rowCount) return false
     await db.query(
-      'UPDATE users SET password_hash=$1,security_version=security_version+1 WHERE id=$2',
-      [hashed, user.id],
+      'UPDATE users SET password_hash=$1,security_version=security_version+1,display_name=COALESCE($3,display_name) WHERE id=$2',
+      [hashed, user.id, body.name ?? null],
     )
     for (const table of [
       'sessions',
@@ -903,7 +909,7 @@ auth.post('/security/enroll', async (c) => {
       return { value, sent: true }
     }
     if (body.method === 'totp') {
-      const totp = newTotp(user.username)
+      const totp = newTotp(user.account_email ?? user.username)
       const value = await newPending(c, db, user, 'totp', sessionHash(c), {
         secret: encryptSecret(totp.secret.base32),
       })
@@ -924,7 +930,8 @@ auth.post('/security/enroll', async (c) => {
     const options = await generateRegistrationOptions({
       rpName: 'Kloud',
       rpID: requestRP,
-      userName: user.username,
+      userName: user.account_email ?? user.username,
+      userDisplayName: c.get('user').name,
       userID: new TextEncoder().encode(user.id),
       attestationType: 'none',
       excludeCredentials: keys,
@@ -1130,6 +1137,7 @@ auth.get('/invitation', async (c) => {
       return c.json({
         email: invite.email,
         username: invite.username,
+        name: invite.name,
         existing_account: invite.existing_account,
         organization: { slug: org.slug, name: org.name },
       })
@@ -1137,7 +1145,7 @@ auth.get('/invitation', async (c) => {
   }
   const legacy = (
     await pool.query(
-      'SELECT u.email,u.username FROM invitations i JOIN users u ON u.id=i.user_id WHERE i.token=$1 AND i.expires>now()',
+      `SELECT ${accountsEnabled() ? 'u.account_email' : 'u.email'} AS email,u.username,${nameOf('u.id')} AS name FROM invitations i JOIN users u ON u.id=i.user_id WHERE i.token=$1 AND i.expires>now()`,
       [digest(secret)],
     )
   ).rows[0]
@@ -1148,6 +1156,7 @@ auth.get('/invitation', async (c) => {
   return c.json({
     email: legacy.email,
     username: legacy.username,
+    name: legacy.name,
     existing_account: false,
     organization: {
       slug: c.get('requestOrganization')?.slug ?? 'default',
@@ -1162,6 +1171,17 @@ auth.post('/invitations/accept', requireIdentity, async (c) => {
     .parse(await c.req.json())
   await acceptInvitation(c, body.token, c.get('user'))
   return c.json({ ok: true })
+})
+auth.put('/profile/name', requireIdentity, async (c) => {
+  const { name } = z
+    .object({ name: displayNameSchema })
+    .strict()
+    .parse(await c.req.json())
+  await pool.query('UPDATE users SET display_name=$2 WHERE id=$1', [
+    c.get('user').id,
+    name,
+  ])
+  return c.json({ name })
 })
 auth.patch('/profile', requireIdentity, async (c) => {
   const body = z
@@ -1179,10 +1199,24 @@ auth.patch('/profile', requireIdentity, async (c) => {
     ).rows[0]
     if (!user || !(await verifyPassword(body.password, user.password_hash)))
       throw new HTTPException(403, { message: 'Current password is incorrect' })
-    await db.query('UPDATE users SET account_email=$2 WHERE id=$1', [
-      c.get('user').id,
-      body.email.toLowerCase(),
-    ])
+    const email = body.email.toLowerCase()
+    if (
+      (
+        await db.query(
+          'SELECT 1 FROM users WHERE id<>$1 AND (lower(account_email)=$2 OR lower(username)=$2)',
+          [c.get('user').id, email],
+        )
+      ).rowCount
+    )
+      throw new HTTPException(409, {
+        message: 'Another account already uses this email address',
+      })
+    // From here on only the email address signs this person in. What people
+    // called them stays their name.
+    await db.query(
+      "UPDATE users SET display_name=COALESCE(display_name,split_part(username,'@',1)),account_email=$2,username=$2 WHERE id=$1",
+      [c.get('user').id, email],
+    )
   })
   return c.json({ email: body.email.toLowerCase() })
 })
@@ -1191,6 +1225,7 @@ async function acceptInvitation(
   secret: string,
   identity?: User,
   passwordHash?: string,
+  name?: string,
 ) {
   const { findOrganization } = await import('./organizations.js')
   await transaction(async (db) => {
@@ -1237,8 +1272,8 @@ async function acceptInvitation(
     }
     if (passwordHash)
       await db.query(
-        'UPDATE users SET password_hash=$2,security_version=security_version+1 WHERE id=$1',
-        [invite.user_id, passwordHash],
+        'UPDATE users SET password_hash=$2,security_version=security_version+1,display_name=COALESCE($3,display_name) WHERE id=$1',
+        [invite.user_id, passwordHash, name ?? null],
       )
     const account = (
       await db.query(

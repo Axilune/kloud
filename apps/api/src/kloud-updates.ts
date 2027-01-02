@@ -340,7 +340,7 @@ kloudUpdates.post('/kloud-updates/install', async (c) => {
     })
   const problem = await obstacle()
   if (problem) throw new HTTPException(409, { message: problem })
-  if (!(await request(version, user.username)).rowCount)
+  if (!(await request(version, user.name)).rowCount)
     throw new HTTPException(409, { message: 'An update is already running' })
   void updateTick()
   return c.json({ started: true }, 202)

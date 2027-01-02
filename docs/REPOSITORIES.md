@@ -82,11 +82,11 @@ Build paths must remain inside the checked-out repository, including after resol
 
 **Check repository** reads selected app/root package metadata and lockfile evidence at the selected branch. pnpm alone is not treated as evidence of Next.js. Review and edit the suggestion and add an appropriate `.dockerignore`. Suggestions are starting points and may require production command, adapter, platform or dependency changes. Workspace suggestions require root context. The build uses the exact commit, plus a Dockerfile saved in Kloud when you chose one.
 
-Public build arguments are separate from runtime variables and private build secrets. Use them for intended public framework inputs such as `NEXT_PUBLIC_*` or `VITE_*`. The Dockerfile must declare/use the corresponding `ARG`; rebuild to change baked-in values. For Compose, declare nonsecret build arguments in the committed Compose definition.
+Give a variable the type **Build** or **Build and runtime** in the app's **Variables** tab for public framework inputs such as `NEXT_PUBLIC_*` or `VITE_*`. The Dockerfile must declare the corresponding `ARG`; deploy again to change baked-in values. Compose apps pass these to every service that is built, next to the build arguments in their own file. See [what a variable is used for](VARIABLES.md#what-a-variable-is-used-for).
 
 ## Private packages and registries
 
-Add build secrets under **Private build and registry credentials**. For npm/pnpm private package configuration, use secret ID `npmrc` and supply the npm configuration as its value. The committed Dockerfile must consume the mount, for example:
+Add a variable of the type **Build secret** in the **Variables** tab. For npm/pnpm private package configuration, name it `npmrc` and supply the npm configuration as its value. The committed Dockerfile must consume the mount, for example:
 
 ```dockerfile
 RUN --mount=type=secret,id=npmrc,target=/root/.npmrc pnpm install --frozen-lockfile

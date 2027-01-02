@@ -172,7 +172,7 @@ export async function invitationRecord(
 ) {
   return (
     await db.query(
-      `SELECT i.*,u.account_email AS email,u.username,(u.password_hash IS NOT NULL) AS existing_account FROM ${accountTable('organization_invitations')} i JOIN ${accountTable('users')} u ON u.id=i.user_id WHERE i.token=$1 AND i.expires>now() AND i.accepted IS NULL AND NOT u.disabled ${lock ? 'FOR UPDATE OF i,u' : ''}`,
+      `SELECT i.*,u.account_email AS email,u.username,COALESCE(u.display_name,split_part(u.username,'@',1)) AS name,(u.password_hash IS NOT NULL) AS existing_account FROM ${accountTable('organization_invitations')} i JOIN ${accountTable('users')} u ON u.id=i.user_id WHERE i.token=$1 AND i.expires>now() AND i.accepted IS NULL AND NOT u.disabled ${lock ? 'FOR UPDATE OF i,u' : ''}`,
       [digest(secret)],
     )
   ).rows[0]

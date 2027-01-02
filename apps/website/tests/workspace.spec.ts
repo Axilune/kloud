@@ -85,10 +85,7 @@ test('making an invited person an administrator does not disable them', async ({
 }) => {
   const { calls, invited } = await workspace(page)
   await page.goto('/people?tab=accounts')
-  await page
-    .getByRole('button', { name: /(Edit|Manage).*new@example.test|^Edit$/ })
-    .first()
-    .click()
+  await page.getByRole('button', { name: 'Edit new' }).first().click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Invited')
   await expect(dialog.getByRole('checkbox', { name: /disabled/i })).toHaveCount(
@@ -1379,4 +1376,140 @@ test('someone who may not delete a project sees no way to', async ({
   await expect(
     page.getByRole('button', { name: /^Actions for the project/ }),
   ).toHaveCount(0)
+})
+
+test('a variable is for the build, for running or both, also by its comment', async ({
+  page,
+}) => {
+  const path = '/projects/shop/services/worker'
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /projects/shop/applications/worker': {
+        slug: 'worker',
+        name: 'Worker',
+        type: 'application',
+        can_update: true,
+        can_deploy: true,
+      },
+      [`GET ${path}/configuration`]: {
+        compose_targets: {},
+        revisions: [{ id: revision, created: '2026-12-01T10:00:00Z' }],
+        runs: [],
+        can_reveal: true,
+        needs_deployment: false,
+      },
+      [`GET ${path}/configuration/${revision}`]: {
+        connector_id: cloud,
+        source: {
+          type: 'github',
+          connection: revision,
+          repository: '1',
+          repository_name: 'team/worker',
+          branch: 'main',
+          build_arguments: {},
+          config: { kind: 'dockerfile', path: 'Dockerfile', context: '.' },
+        },
+        runtime: {
+          environment: { API_URL: '********', TOKEN: '********' },
+          ports: [],
+          volumes: [],
+          networks: [],
+          restart: 'unless-stopped',
+        },
+        variable_types: { TOKEN: 'secret' },
+      },
+      [`GET ${path}/variables/${revision}`]: {
+        text: 'API_URL="https://api.example.test"\nTOKEN="abc"\n',
+      },
+      [`PUT ${path}/variables`]: { id: revision },
+    },
+  })
+  await page.goto('/projects/shop/applications/worker?tab=variables')
+  const used = page.getByRole('combobox', { name: 'Used for' })
+  await expect(used).toHaveCount(2)
+  await used.first().click()
+  await page.getByRole('option', { name: 'Build and runtime' }).first().click()
+  await page.getByRole('radio', { name: 'Developer .env' }).click()
+  await page.getByRole('button', { name: 'Reveal variables' }).click()
+  const text = page.getByLabel('Complete .env document')
+  await expect(text).toHaveValue(/# kloud: build, runtime\nAPI_URL=/)
+  await expect(text).toHaveValue(/# kloud: build secret\nTOKEN=/)
+  // An ordinary comment means nothing, and no comment changes nothing.
+  await text.fill(
+    '# build\nAPI_URL=https://api.example.test\nTOKEN=abc\n# kloud: build\nVITE_NAME=Shop\n',
+  )
+  await page.getByRole('switch', { name: 'Type comments' }).click()
+  await expect(text).not.toHaveValue(/# kloud/)
+  await page.getByRole('radio', { name: 'Normal' }).click()
+  await expect(used).toHaveText([/Build and runtime/, /Build secret/, /Build/])
+  expect(calls).toEqual([])
+})
+
+test('a server says how it connects before it joins the private network', async ({
+  page,
+}) => {
+  const server = (id: string, name: string, more = {}) => ({
+    id,
+    name,
+    host: name,
+    supported: true,
+    online: true,
+    suggested: '203.0.113.9',
+    enabled: false,
+    address: null,
+    endpoint: null,
+    visitors: false,
+    error: null,
+    reporting: false,
+    connected: [],
+    post_quantum: false,
+    ...more,
+  })
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /mesh': {
+        nodes: [
+          server(cloud, 'Main', {
+            enabled: true,
+            reporting: true,
+            address: '100.127.0.1',
+            endpoint: '203.0.113.5:51820',
+            visitors: true,
+          }),
+          server(home, 'Second'),
+        ],
+        containers: [],
+        tunnels: [],
+        zones: [],
+        devices: [],
+        services: [],
+      },
+      [`PUT /mesh/nodes/${home}`]: { saved: true },
+    },
+  })
+  await page.goto('/private-network?tab=servers')
+  const how = page.getByLabel('How Second connects')
+  // Another one is open already, so this one need not be.
+  await expect(
+    how.getByRole('radio', { name: /It connects to the others/ }),
+  ).toBeChecked()
+  await expect(page.getByLabel('Public address of Second')).toHaveCount(0)
+  await how.getByRole('radio', { name: /Other servers connect to it/ }).click()
+  await expect(page.getByLabel('Public address of Second')).toHaveValue(
+    '203.0.113.9',
+  )
+  await how.getByRole('radio', { name: /It connects to the others/ }).click()
+  await page
+    .getByRole('switch', { name: 'Visitors can reach it from the internet' })
+    .click()
+  await page.getByRole('button', { name: 'Add to network' }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      {
+        method: 'PUT',
+        path: `/mesh/nodes/${home}`,
+        body: { endpoint: null, visitors: true },
+      },
+    ])
 })

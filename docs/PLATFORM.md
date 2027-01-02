@@ -47,9 +47,9 @@ Single-container settings expose environment, named volumes, ports, networks, re
 policy, CPU/memory limits, and health checks. Networks must already exist. Compose
 owns stack runtime settings. Pasted Compose requires image references; repository
 builds use connected Git Compose. Private base, Compose and runtime image pulls use
-isolated registry credentials or reusable scoped connections. BuildKit secret mounts
-are separate from public build arguments and runtime values; see [repository and
-credential setup](REPOSITORIES.md). Both variable editors share one encrypted draft
+isolated registry credentials or reusable scoped connections. Each variable is for the
+build, for running or for both, or a build secret; see [repository and credential
+setup](REPOSITORIES.md). Both variable editors share one encrypted draft
 and require explicit review for deletions ([variable grammar and permissions](VARIABLES.md)).
 
 ## Static sites

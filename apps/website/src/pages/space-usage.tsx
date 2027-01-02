@@ -9,7 +9,9 @@ export interface SpaceRow {
   used: { memory_mb: number; cpus: number }
   members: {
     id: string
-    username: string
+    name: string
+    /** Only for people who manage accounts or spaces. */
+    login: string | null
     pending: boolean
     disabled: boolean
   }[]

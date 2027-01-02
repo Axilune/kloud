@@ -18,6 +18,13 @@ test('servers without a public address are relayed through one that has', async 
   assert.equal(home.length, 1)
   assert.deepEqual(home[0]!.allowed_ips, ['100.127.0.2', '100.127.0.3'])
   assert.equal(home[0]!.keepalive, true)
+  // With two public addresses, both sides dial. One of them may be closed.
+  const open = [node(1, 'a:51820'), node(2, 'b:51820'), node(3, null)]
+  for (const id of ['1', '2'])
+    assert.deepEqual(
+      meshPeers(open, id).map((peer) => peer.keepalive),
+      [true, false],
+    )
   // The relay knows both sides directly.
   assert.deepEqual(
     meshPeers(nodes, '2').map((peer) => peer.allowed_ips),

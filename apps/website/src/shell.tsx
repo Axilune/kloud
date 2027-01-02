@@ -280,12 +280,12 @@ export function Shell({ children }: { children: ReactNode }) {
           <Button
             variant="ghost"
             className="w-full justify-start gap-2.5 px-2.5"
-            aria-label={`Account: ${user.username}`}
+            aria-label={`Account: ${user.name}`}
           >
             <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-accent text-[12.5px] font-semibold text-foreground">
-              {initial(user.username)}
+              {initial(user.name)}
             </span>
-            <span className="truncate">{user.username}</span>
+            <span className="truncate">{user.name}</span>
             <Ellipsis className="ml-auto" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>

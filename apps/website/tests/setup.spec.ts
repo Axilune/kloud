@@ -10,7 +10,7 @@ test('first Organization Administrator can set a password and sign in', async ({
   )
   const { Pool } = require('pg')
   const db = new Pool({ connectionString: process.env.E2E_DATABASE_URL })
-  const username = `setup-${randomUUID()}`
+  const username = `setup-${randomUUID()}@example.com`
   try {
     const status = await page.request.get('/api/auth/setup')
     test.skip(
@@ -18,10 +18,8 @@ test('first Organization Administrator can set a password and sign in', async ({
       'Requires an empty isolated test database',
     )
     await page.goto('/login')
-    await page.getByLabel('Username', { exact: true }).fill(username)
-    await page
-      .getByLabel('Email address', { exact: true })
-      .fill(`${username}@example.com`)
+    await page.getByLabel('Your name', { exact: true }).fill('Dana')
+    await page.getByLabel('Email address', { exact: true }).fill(username)
     await page
       .getByLabel('Password', { exact: true })
       .fill('a strong first admin password')
@@ -62,7 +60,7 @@ test('empty installations prompt for Organization Administrator setup and valida
       name: 'Create your Organization Administrator account',
     }),
   ).toBeVisible()
-  await page.getByLabel('Username', { exact: true }).fill('owner')
+  await page.getByLabel('Your name', { exact: true }).fill('Dana')
   await page
     .getByLabel('Email address', { exact: true })
     .fill('owner@example.com')

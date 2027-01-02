@@ -191,6 +191,33 @@ test(
         (await request(`/variables/${id}`, 'GET', undefined, true)).status,
         403,
       )
+      // Someone who cannot reveal a value can still change when it is used.
+      const shown = (await (
+        await request(`/configuration/${id}`, 'GET', undefined, true)
+      ).json()) as any
+      const typed = await request(
+        '/configuration',
+        'PUT',
+        {
+          config: {
+            ...shown,
+            variable_types: { MULTILINE: 'both', GONE: 'build' },
+          },
+          previous: id,
+        },
+        true,
+      )
+      assert.equal(typed.status, 201, await typed.clone().text())
+      const again = (await (
+        await request(
+          `/configuration/${((await typed.json()) as any).id}`,
+          'GET',
+          undefined,
+          true,
+        )
+      ).json()) as any
+      assert.deepEqual(again.variable_types, { MULTILINE: 'both' })
+      assert.equal(again.runtime.environment.MULTILINE, '********')
       assert.equal((await pool.query('SELECT 1 FROM service_runs')).rowCount, 0)
     } finally {
       await pool.end()

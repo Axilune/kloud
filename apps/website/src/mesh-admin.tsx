@@ -12,6 +12,8 @@ import {
   FieldSet,
 } from './components/ui/field'
 import { Form } from './components/ui/form'
+import { Switch } from './components/ui/switch'
+import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
 
 export interface MeshServer {
   id: string
@@ -28,6 +30,8 @@ export interface MeshServer {
   enabled: boolean
   address: string | null
   endpoint: string | null
+  /** Visitors from the internet can reach it. */
+  visitors?: boolean
   error: string | null
   reporting: boolean
   connected: string[]
@@ -49,18 +53,42 @@ export type Act = (
   body?: unknown,
 ) => Promise<boolean>
 
+/** What to look at when a server is in the network, but reaches nobody. */
+function adviceFor(node: MeshServer, others: MeshServer[]) {
+  if (!node.enabled || !node.reporting || node.connected.length) return null
+  if (!others.length) return 'Add another server to the network as well.'
+  const open = [node, ...others].filter((item) => item.endpoint)
+  if (!open.length)
+    return 'Choose one server that the others connect to. Its UDP port 51820 must be open.'
+  const ports = open
+    .map((item) => `${item.name} (UDP ${item.endpoint!.match(/:(\d+)$/)?.[1]})`)
+    .join(', ')
+  return `This can take a minute. If nothing changes, check that the firewall of your provider lets other servers in on ${ports}, and that each address belongs to the server it is filled in for.`
+}
+
 export function MeshServerRow({
   node,
+  others,
   busy,
   act,
 }: {
   node: MeshServer
+  /** The other servers in the network. */
+  others: MeshServer[]
   busy: boolean
   act: Act
 }) {
-  const [endpoint, setEndpoint] = useState(
-    node.enabled ? (node.endpoint ?? '') : (node.suggested ?? ''),
+  // One server that others connect to is enough, so only the first is asked to.
+  const [open, setOpen] = useState(
+    node.enabled
+      ? !!node.endpoint
+      : !!node.suggested && !others.some((item) => item.endpoint),
   )
+  const [endpoint, setEndpoint] = useState(
+    node.endpoint ?? node.suggested ?? '',
+  )
+  const [visitors, setVisitors] = useState(!!node.visitors)
+  const advice = adviceFor(node, others)
   const path = `/mesh/nodes/${node.id}`
   const state = !node.supported
     ? 'Connector update needed'
@@ -76,7 +104,10 @@ export function MeshServerRow({
       className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4"
       onSubmit={(e) => {
         e.preventDefault()
-        void act(path, 'PUT', { endpoint: endpoint.trim() || null })
+        void act(path, 'PUT', {
+          endpoint: open ? endpoint.trim() : null,
+          visitors: open || visitors,
+        })
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -97,27 +128,85 @@ export function MeshServerRow({
             : 'Encrypted. Post-quantum protection starts once every connected server runs the newest connector.'}
         </p>
       )}
+      {advice && (
+        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+          {advice}
+        </p>
+      )}
       {node.error && <p className="text-sm text-destructive">{node.error}</p>}
-      <Field>
-        <FieldLabel htmlFor={`mesh-${node.id}`}>
-          Public address (optional)
-        </FieldLabel>
-        <Input
-          id={`mesh-${node.id}`}
-          value={endpoint}
-          disabled={!node.supported}
-          onChange={(e) => setEndpoint(e.target.value)}
-          placeholder="Empty when behind a home router"
-        />
-        <FieldDescription>
-          Fill this in only if other servers can reach this one directly. It
-          opens UDP port 51820, or the port you add after a colon, which your
-          provider's firewall must allow. At least one server needs it.
-        </FieldDescription>
-      </Field>
+      <ToggleGroup
+        type="single"
+        spacing={2}
+        aria-label={`How ${node.name} connects`}
+        className="grid w-full items-stretch gap-3 sm:grid-cols-2"
+        disabled={!node.supported}
+        value={open ? 'open' : 'out'}
+        onValueChange={(value) => value && setOpen(value === 'open')}
+      >
+        {(
+          [
+            [
+              'open',
+              'Other servers connect to it',
+              'UDP port 51820 must be open here, also in the firewall of your provider.',
+            ],
+            [
+              'out',
+              'It connects to the others',
+              'Nothing to open. One server that the others connect to is enough.',
+            ],
+          ] as const
+        ).map(([value, title, detail]) => (
+          <ToggleGroupItem
+            key={value}
+            value={value}
+            variant="outline"
+            className="h-full flex-col items-start justify-start gap-1 rounded-lg px-4 py-3 text-left whitespace-normal data-[state=on]:border-primary"
+          >
+            <span className="font-medium">{title}</span>
+            <span className="text-[13px] font-normal text-muted-foreground">
+              {detail}
+            </span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {open ? (
+        <Field>
+          <FieldLabel htmlFor={`mesh-${node.id}`}>
+            Public address of {node.name}
+          </FieldLabel>
+          <Input
+            id={`mesh-${node.id}`}
+            required
+            value={endpoint}
+            disabled={!node.supported}
+            onChange={(e) => setEndpoint(e.target.value)}
+          />
+          <FieldDescription>
+            Its own address, not that of another server. For a port other than
+            51820, add it after a colon.
+          </FieldDescription>
+        </Field>
+      ) : (
+        <Field orientation="horizontal" className="items-start">
+          <Switch
+            checked={visitors}
+            disabled={!node.supported}
+            onCheckedChange={setVisitors}
+          />
+          <div className="flex min-w-0 flex-col gap-1">
+            <FieldLabel>Visitors can reach it from the internet</FieldLabel>
+            <FieldDescription>
+              Turn this on for a server with ports 80 and 443 open, so that
+              visitors of its apps go straight to it. Leave it off for one at
+              home, and they arrive at a server that can be reached.
+            </FieldDescription>
+          </div>
+        </Field>
+      )}
       <div className="flex gap-2">
         <Button disabled={busy || !node.supported}>
-          {node.enabled ? 'Save address' : 'Add to network'}
+          {node.enabled ? 'Save' : 'Add to network'}
         </Button>
         {node.enabled && (
           <Button

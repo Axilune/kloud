@@ -7,7 +7,8 @@ test('invalid form controls expose field errors and clear them after editing', a
     route.fulfill({ json: { required: true } }),
   )
   await page.goto('/login')
-  const username = page.getByLabel('Username', { exact: true })
+  const username = page.getByLabel('Email address', { exact: true })
+  await page.getByLabel('Your name', { exact: true }).fill('Dana')
   await page
     .getByRole('button', { name: 'Create Organization Administrator' })
     .click()
@@ -19,7 +20,7 @@ test('invalid form controls expose field errors and clear them after editing', a
     'alert',
   )
   await expect(username.locator('..')).toHaveAttribute('data-invalid', 'true')
-  await username.fill('administrator')
+  await username.fill('administrator@example.com')
   await expect(username).not.toHaveAttribute('aria-invalid', 'true')
   await expect(page.locator(`[id="${errorId}"]`)).toHaveCount(0)
 })

@@ -41,6 +41,8 @@ interface Member {
   id: string
   name: string
   endpoint: string | null
+  /** Visitors from the internet can reach it. */
+  visitors?: boolean
   enabled?: boolean
   supported?: boolean
   cloudflare?: boolean
@@ -58,8 +60,9 @@ const throughCloudflare = 'cloudflare'
  * a public address.
  */
 export function arrivesAt(runsOn: Member | undefined, others: Member[]) {
-  if (!runsOn || !runsOn.enabled || runsOn.endpoint) return runsOn
-  return others.find((member) => member.endpoint) ?? runsOn
+  const reached = (member: Member) => member.endpoint || member.visitors
+  if (!runsOn || !runsOn.enabled || reached(runsOn)) return runsOn
+  return others.find(reached) ?? runsOn
 }
 
 const presets = {

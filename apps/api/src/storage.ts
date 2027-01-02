@@ -352,7 +352,7 @@ storage.post('/storage/delete', async (c) => {
         size: volume.size,
         app: volume.last?.app ?? null,
         project: volume.last?.project ?? null,
-        by: actor.username,
+        by: actor.name,
       },
     )
   })

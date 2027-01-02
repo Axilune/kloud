@@ -46,7 +46,7 @@ assignments. There is no public signup or demo-data fallback. See [Account secur
 2. Run `docker compose up --build -d`. PostgreSQL starts first, then the one-shot
    migration service, then the API and website.
 3. Open `http://localhost:8080`. With no accounts, the website prompts you to
-   create the Organization Administrator with a username and a password of at least 12 characters.
+   create the Organization Administrator with your name, email address and a password of at least 12 characters.
 4. Sign in using your password. Optionally enable second factors in Account security. Setup is unavailable once any account exists.
 5. In **Administration → Projects**, create a project. In **Connectors**, create
    a connector and copy its token immediately; it cannot be retrieved later.
@@ -127,8 +127,10 @@ see all projects. Users cannot disable themselves through the UI.
 Recover an administrator's lost credentials or second factors using server access:
 
 ```sh
-docker compose run --rm api node apps/api/dist/cli.js recover owner
+docker compose run --rm api node apps/api/dist/cli.js recover owner@example.com
 ```
+
+For an older account without an email address, use its username instead.
 
 This revokes the user's sessions and credentials, re-enables the account, and prints
 a fresh password-enrollment link. All second factors and recovery codes are cleared.

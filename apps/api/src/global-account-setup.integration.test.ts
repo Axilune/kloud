@@ -56,12 +56,12 @@ test(
       )
       const attempts = await Promise.all([
         request('/auth/setup', {
-          username: 'owner-a',
+          name: 'Dana',
           email: 'OWNER-A@example.com',
           password,
         }),
         request('/auth/setup', {
-          username: 'owner-b',
+          name: 'Dana',
           email: 'OWNER-B@example.com',
           password,
         }),
@@ -114,6 +114,77 @@ test(
       assert.equal(identity.id, accounts[0].id)
       assert.equal(identity.email, accounts[0].account_email)
       assert.equal(identity.admin, true)
+      assert.equal(identity.name, 'Dana')
+      const change = (
+        method: string,
+        path: string,
+        session: string,
+        body: unknown,
+      ) =>
+        app.request(path, {
+          method,
+          headers: {
+            origin: publicOrigin,
+            cookie: session,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify(body),
+        })
+      for (const name of ['', '   ', 'x'.repeat(61), 'a\u202eb', 'a\nb'])
+        assert.equal(
+          (await change('PUT', '/auth/profile/name', cookie, { name })).status,
+          400,
+        )
+      assert.equal(
+        (
+          await change('PUT', '/auth/profile/name', cookie, {
+            name: '  Dana Smith ',
+          })
+        ).status,
+        200,
+      )
+      const people = (await (
+        await request('/admin/users', undefined, cookie)
+      ).json()) as any
+      assert.equal(people[0].name, 'Dana Smith')
+
+      // An account from before, without an email address.
+      const legacy = randomUUID()
+      await withAccounts(() =>
+        pool.query(
+          "INSERT INTO users(id,username,password_hash) SELECT $1,'oldie',password_hash FROM users LIMIT 1",
+          [legacy],
+        ),
+      )
+      await pool.query(
+        "INSERT INTO users(id,username,password_hash) VALUES($1,'oldie','global-account')",
+        [legacy],
+      )
+      const signIn = (username: string) =>
+        request('/auth/password', { username, password })
+      const old = await signIn('Oldie')
+      assert.equal(old.status, 200)
+      const session = old.headers
+        .getSetCookie()
+        .find((value) => value.startsWith('session='))!
+        .split(';')[0]!
+      const before = (await (
+        await request('/auth/me', undefined, session)
+      ).json()) as any
+      assert.deepEqual([before.name, before.email], ['oldie', null])
+      const email = (value: string) =>
+        change('PATCH', '/auth/profile', session, { email: value, password })
+      assert.equal((await email(accounts[0].account_email)).status, 409)
+      assert.equal((await email('Oldie@example.com')).status, 200)
+      const after = (await (
+        await request('/auth/me', undefined, session)
+      ).json()) as any
+      assert.deepEqual(
+        [after.name, after.email],
+        ['oldie', 'oldie@example.com'],
+      )
+      assert.equal((await signIn('oldie@example.com')).status, 200)
+      assert.equal((await signIn('oldie')).status, 401)
       assert.equal(
         (await request('/admin/users', undefined, cookie)).status,
         200,

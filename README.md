@@ -63,7 +63,7 @@ The website runs at http://localhost:5173 and the API at http://localhost:3000.
 Vite proxies `/api/*` requests to the API during development (removing the `/api` prefix).
 Configure PostgreSQL and `apps/api/.env` first as described in the setup guide.
 On an empty installation, open the website to create your Organization Administrator account
-with a username and password. Optional second factors can be enabled in Account security. Setup closes as soon as an account exists.
+with your name, email address and a password. Optional second factors can be enabled in Account security. Setup closes as soon as an account exists.
 The API offers public `GET /health` and authenticated `GET /openapi.json`.
 Set the `PORT` environment variable to change the API port; update the Vite proxy target to match.
 

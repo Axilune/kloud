@@ -118,7 +118,7 @@ export function SpaceCards() {
           key={space.id}
           title={space.name}
           description={
-            space.members.map((item) => item.username).join(', ') ||
+            space.members.map((item) => item.name).join(', ') ||
             'Nobody is in this space yet.'
           }
           action={
@@ -230,14 +230,17 @@ function SpacePeople({ id }: { id: string }) {
               {space.members.map((member) => (
                 <Row
                   key={member.id}
-                  title={member.username}
-                  detail={
+                  title={member.name}
+                  detail={[
+                    member.login,
                     member.pending
                       ? 'Invited, but has not accepted yet'
                       : member.disabled
                         ? 'This account is disabled'
-                        : 'Manages everything in this space'
-                  }
+                        : 'Manages everything in this space',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 >
                   {data!.can_manage && member.pending && (
                     <Button
@@ -245,14 +248,14 @@ function SpacePeople({ id }: { id: string }) {
                       onClick={async () => {
                         if (
                           await confirm({
-                            title: `Make a new invite link for ${member.username}?`,
+                            title: `Make a new invite link for ${member.name}?`,
                             description:
                               'The link that they have now stops working.',
                             actionLabel: 'New invite link',
                           })
                         )
                           void action.run('renew', async () =>
-                            setInvitation(await invite(id, member.username)),
+                            setInvitation(await invite(id, member.login!)),
                           )
                       }}
                     >
@@ -266,7 +269,7 @@ function SpacePeople({ id }: { id: string }) {
                       onClick={async () => {
                         if (
                           await confirm({
-                            title: `Remove ${member.username}?`,
+                            title: `Remove ${member.name}?`,
                             description:
                               'They lose access to this space. What they host keeps running.',
                             actionLabel: 'Remove',
@@ -296,7 +299,7 @@ function SpacePeople({ id }: { id: string }) {
                   name="person"
                   required
                   autoComplete="off"
-                  placeholder="Username or email address"
+                  placeholder="Email address"
                 />
               </Field>
               <Button disabled={!!action.busy}>Add</Button>
@@ -399,7 +402,7 @@ export function SpaceForm({
               <FieldLabel>Who is it for? (optional)</FieldLabel>
               <Input
                 autoComplete="off"
-                placeholder="Username or email address"
+                placeholder="Email address"
                 value={person}
                 onChange={(event) => setPerson(event.target.value)}
               />

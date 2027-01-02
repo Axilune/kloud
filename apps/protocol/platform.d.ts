@@ -17,6 +17,8 @@ export interface BuildInputs {
   registries: { server: string; username: string; password: string }[]
 }
 export const buildInputsSchema: z.ZodType<BuildInputs>
+export type VariableType = 'build' | 'both' | 'secret' | 'secret-both'
+export const variableTypeSchema: z.ZodType<VariableType>
 export interface DeploymentPolicy {
   strategy: 'blue-green' | 'stop-first'
   allowDowntime: boolean
@@ -59,6 +61,8 @@ export interface PlatformConfig {
     | { type: 'compose'; content: string }
     | { type: 'static'; release: string; spa: boolean }
   runtime: RuntimeConfig
+  /** Variables that are not only for the running app. */
+  variable_types?: Record<string, VariableType>
 }
 export interface Domain {
   hostname: string

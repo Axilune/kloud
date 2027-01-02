@@ -36,7 +36,7 @@ export function SettingsPage() {
       <RowList>
         <Row
           title="Your account"
-          detail={`Signed in as ${user.username}. Password, passkeys and the second step at sign in.`}
+          detail={`Signed in as ${user.email ?? user.username}. Your name, password, passkeys and the second step at sign in.`}
         >
           <Button asChild>
             <Link to="/account/security">Open</Link>

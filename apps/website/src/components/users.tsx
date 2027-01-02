@@ -65,6 +65,7 @@ export function Users({
   const users =
     data?.filter((user) =>
       [
+        user.name,
         user.username,
         user.email ?? '',
         user.admin ? 'Organization Administrator' : 'Member',
@@ -132,10 +133,10 @@ export function Users({
                       className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary font-medium text-muted-foreground"
                       aria-hidden="true"
                     >
-                      {user.username.slice(0, 2).toUpperCase()}
+                      {user.name.slice(0, 2).toUpperCase()}
                     </span>
                     <div>
-                      <p className="break-all font-medium">{user.username}</p>
+                      <p className="font-medium break-words">{user.name}</p>
                       {user.email && (
                         <p className="break-all text-xs text-muted-foreground">
                           {user.email}
@@ -194,12 +195,12 @@ export function Users({
                               type="button"
                               variant="outline"
                               size="icon"
-                              aria-label={`Regenerate invitation for ${user.username}`}
+                              aria-label={`Regenerate invitation for ${user.name}`}
                               onClick={async () => {
                                 if (
                                   await confirmAction({
                                     title: 'Replace invitation',
-                                    description: `Replace ${user.username}'s pending invitation? The previous link will stop working.`,
+                                    description: `Replace ${user.name}'s pending invitation? The previous link will stop working.`,
                                     actionLabel: 'Replace invitation',
                                   })
                                 )
@@ -264,7 +265,7 @@ function UserDialog(props: EditorProps) {
           type="button"
           variant={props.user ? 'outline' : 'primary'}
           size={props.user ? 'icon' : 'default'}
-          aria-label={props.user ? `Edit ${props.user.username}` : undefined}
+          aria-label={props.user ? `Edit ${props.user.name}` : undefined}
           onClick={() => setOpen(true)}
         >
           {props.user ? (
@@ -290,7 +291,7 @@ function UserDialog(props: EditorProps) {
       >
         <DialogHeader className="pr-6">
           <DialogTitle className="break-all">
-            {props.user ? `Edit ${props.user.username}` : 'Invite user'}
+            {props.user ? `Edit ${props.user.name}` : 'Invite user'}
           </DialogTitle>
           <DialogDescription>
             {props.user

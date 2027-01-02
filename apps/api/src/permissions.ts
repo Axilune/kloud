@@ -1,3 +1,4 @@
+import { nameOf } from './account-names.js'
 import { accountsEnabled } from './global-accounts.js'
 import { z } from 'zod'
 import { HTTPException } from 'hono/http-exception'
@@ -165,7 +166,7 @@ export async function permissionTransaction<T>(
     await db.query('SELECT pg_advisory_xact_lock(842193)')
     const current = (
       await db.query<User>(
-        `SELECT id,username,admin,capabilities FROM users WHERE id=$1 AND NOT disabled ${accountsEnabled() ? 'AND NOT invitation_pending' : ''}`,
+        `SELECT id,username,${nameOf('$1::uuid')} AS name,admin,capabilities FROM users WHERE id=$1 AND NOT disabled ${accountsEnabled() ? 'AND NOT invitation_pending' : ''}`,
         [actor.id],
       )
     ).rows[0]

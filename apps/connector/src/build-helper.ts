@@ -1,6 +1,6 @@
 /** Executed only by the disposable build-helper image, never by the connector. */
 import { secretOutput } from './secret-output.js'
-import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -10,6 +10,12 @@ import {
   type DeploymentJob,
   type SourceAuth,
 } from '@kloud/protocol'
+import {
+  composeArguments,
+  composeVariables,
+  ignoredMessage,
+  ignoredVariables,
+} from './build-variables.js'
 import { repositoryPath, runCommand } from './deployment-process.js'
 import { staticDockerfile, staticIgnore } from './static-site.js'
 
@@ -119,8 +125,20 @@ export async function buildHelper() {
     process.stdout.write(text),
   )
   const log = (text: string) => outputLog.write(text)
-  const run = (args: string[], cwd = root, quiet = false) =>
-    runCommand('docker', args, cwd, signal, quiet ? () => {} : log)
+  const run = (
+    args: string[],
+    cwd = root,
+    quiet = false,
+    variables?: Record<string, string>,
+  ) =>
+    runCommand(
+      'docker',
+      args,
+      cwd,
+      signal,
+      quiet ? () => {} : log,
+      variables && { environment: { ...variables, ...process.env } },
+    )
   if (phase === 'checkout') {
     console.log(`Checking out ${job.config.repository} at ${job.commit}.`)
     const sourceUrl =
@@ -329,6 +347,19 @@ export async function buildHelper() {
     await writeFile(path, value, { mode: 0o600 })
     secretFlags.push('--secret', `id=${key},src=${path}`)
   }
+  const buildValues = job.config.build_arguments ?? {}
+  // Said after the build, where people look first, also when it failed.
+  const tellIgnored = (dockerfiles: string[]) => {
+    for (const line of ignoredMessage(
+      ignoredVariables(
+        dockerfiles,
+        Object.keys(buildValues),
+        Object.keys(buildInputs?.secrets ?? {}),
+      ),
+      isStatic,
+    ))
+      console.log(line)
+  }
   const images: { tag: string; file: string }[] = []
   if (job.config.kind !== 'compose') {
     const tag = imageTag(job),
@@ -338,6 +369,7 @@ export async function buildHelper() {
         ? 'Building static site inside rootless BuildKit.'
         : 'Building Dockerfile inside rootless BuildKit.',
     )
+    const dockerfile = await readFile(file, 'utf8')
     await run([
       'buildx',
       'build',
@@ -347,22 +379,22 @@ export async function buildHelper() {
       'plain',
       '--file',
       file,
-      ...Object.entries(job.config.build_arguments ?? {}).flatMap(
-        ([key, value]) => ['--build-arg', `${key}=${value}`],
-      ),
+      ...Object.entries(buildValues).flatMap(([key, value]) => [
+        '--build-arg',
+        `${key}=${value}`,
+      ]),
       ...secretFlags,
       '--tag',
       tag,
       '--output',
       `type=docker,dest=${join(output, artifact)}`,
       context,
-    ])
+    ]).finally(() => {
+      outputLog.flush()
+      tellIgnored([dockerfile])
+    })
     images.push({ tag, file: artifact })
   } else {
-    if (Object.keys(job.config.build_arguments ?? {}).length)
-      throw new Error(
-        'For Compose sources, declare nonsecret build arguments in the committed Compose definition.',
-      )
     const args = [
       'compose',
       '--project-name',
@@ -407,6 +439,8 @@ export async function buildHelper() {
           .map(([name, s], i) => {
             tags[name] = imageTag(job, i)
             const build = { ...s.build }
+            if (Object.keys(buildValues).length)
+              build.args = composeArguments(build.args, buildValues)
             const existingSecrets = build.secrets ?? []
             build.secrets = [
               ...existingSecrets,
@@ -436,6 +470,31 @@ export async function buildHelper() {
     // Bake recognizes YAML as Compose; .json would be parsed as Bake's own JSON format.
     const buildFile = '/workspace/compose.yaml'
     await writeFile(buildFile, JSON.stringify(buildModel))
+    // A Dockerfile from elsewhere cannot be read here, so nothing is said then.
+    const dockerfiles = await Promise.all(
+      services
+        .filter(([, s]) => s.build)
+        .map(async ([, s]) => {
+          const args = JSON.stringify(s.build.args ?? {})
+          const text =
+            s.build.dockerfile_inline ??
+            (await readFile(
+              resolve(
+                context,
+                s.build.context ?? '.',
+                s.build.dockerfile ?? 'Dockerfile',
+              ),
+              'utf8',
+            ))
+          // Used as ${NAME} for an argument with another name.
+          return [
+            text,
+            ...Object.keys(buildValues)
+              .filter((name) => new RegExp(`\\$\\{?${name}\\b`).test(args))
+              .map((name) => `ARG ${name}`),
+          ].join('\n')
+        }),
+    ).catch(() => null)
     for (const [name, tag] of Object.entries(tags)) {
       if (!job.config.managed && name !== job.config.service) continue
       const artifact = `image-${images.length}.tar`
@@ -464,9 +523,17 @@ export async function buildHelper() {
           name,
         ],
         context,
-      )
+        false,
+        composeVariables(buildValues),
+      ).catch((error) => {
+        outputLog.flush()
+        if (dockerfiles) tellIgnored(dockerfiles)
+        throw error
+      })
       images.push({ tag, file: artifact })
     }
+    outputLog.flush()
+    if (dockerfiles) tellIgnored(dockerfiles)
     // Resolve build inputs above without runtime credentials. Preserve runtime
     // interpolation for the host's isolated .env evaluation after artifacts exist.
     const runtimeModel = JSON.parse(

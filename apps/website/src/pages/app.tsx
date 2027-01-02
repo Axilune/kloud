@@ -586,35 +586,34 @@ export function AppPage({
           confirm={confirm}
           onSaved={refresh}
         >
-          {compose ? (
-            <EnvironmentEditor
-              key={latest ?? 'new'}
-              value={config.runtime.environment}
-              onChange={(environment) =>
-                draft.setConfig({
-                  ...config,
-                  runtime: { ...config.runtime, environment },
-                })
-              }
-              revealUrl={
-                history?.can_reveal && latest
-                  ? `${base}/variables/${latest}`
-                  : undefined
-              }
-              onReveal={draft.reveal}
-            />
-          ) : (
-            <Runtime
-              sections={['variables']}
-              draft={draft}
-              latest={latest}
-              revealUrl={
-                history?.can_reveal && latest
-                  ? `${base}/variables/${latest}`
-                  : undefined
-              }
-            />
-          )}
+          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+            {config.source.type === 'github'
+              ? 'Choose for each one if it is for the build, for the running app, or for both. Values are stored encrypted.'
+              : 'Your app can read these while it runs. Values are stored encrypted.'}
+          </p>
+          <EnvironmentEditor
+            key={latest ?? 'new'}
+            value={config.runtime.environment}
+            types={config.variable_types}
+            builds={
+              config.source.type === 'github'
+                ? config.source.config.kind
+                : undefined
+            }
+            onChange={(environment, types) =>
+              draft.setConfig({
+                ...config,
+                runtime: { ...config.runtime, environment },
+                variable_types: types,
+              })
+            }
+            revealUrl={
+              history?.can_reveal && latest
+                ? `${base}/variables/${latest}`
+                : undefined
+            }
+            onReveal={draft.reveal}
+          />
         </DraftForm>
       )}
       {tab === 'storage' && config && (
@@ -1010,12 +1009,10 @@ function Runtime({
   sections,
   draft,
   latest,
-  revealUrl,
 }: {
   sections: RuntimeSection[]
   draft: Draft
   latest?: string
-  revealUrl?: string
 }) {
   const config = draft.config!
   return (
@@ -1023,8 +1020,6 @@ function Runtime({
       key={latest ?? 'new'}
       sections={sections}
       compact={sections.includes('resources')}
-      revealUrl={revealUrl}
-      onReveal={draft.reveal}
       value={config.runtime}
       onChange={(runtime) => draft.setConfig({ ...config, runtime })}
     />

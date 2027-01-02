@@ -21,6 +21,7 @@ export const Route = createFileRoute('/enroll')({ component: Enroll })
 type Invitation = {
   email: string | null
   username: string
+  name?: string
   existing_account: boolean
   organization: { slug: string; name: string }
 }
@@ -76,6 +77,7 @@ function Enroll() {
       cancelled = true
     }
   }, [invitation])
+  const login = details?.email ?? details?.username
   const existing = details?.existing_account === true
   const matchingAccount =
     account &&
@@ -132,9 +134,10 @@ function Enroll() {
     try {
       await api('/auth/enroll', 'POST', {
         token: invitation,
+        name: form.get('name') || undefined,
         password: form.get('password'),
       })
-      if (details?.username) rememberLoginUsername(details.username)
+      if (login) rememberLoginUsername(login)
       finish()
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Enrollment failed')
@@ -168,10 +171,10 @@ function Enroll() {
                   ? 'Your account now has access to this organization. Your password and security settings are unchanged.'
                   : 'Your password is registered. Sign in to access your organization.'}
               </p>
-              {!existing && details?.username && (
+              {!existing && login && (
                 <p>
-                  Sign in with username <strong>{details.username}</strong> and
-                  the password you just created.
+                  Sign in with <strong>{login}</strong> and the password you
+                  just created.
                 </p>
               )}
               {existing ? (
@@ -242,20 +245,33 @@ function Enroll() {
                 {details?.organization.name ?? currentOrganization()}.
               </p>
               <Form onSubmit={(event) => void submit(event)}>
-                {details?.username && (
+                {login && (
                   <Field>
-                    <FieldLabel>Username</FieldLabel>
+                    <FieldLabel>
+                      {details?.email ? 'Email address' : 'Username'}
+                    </FieldLabel>
                     <Input
                       name="username"
                       autoComplete="username"
-                      value={details.username}
+                      value={login}
                       readOnly
                     />
-                    <FieldDescription>
-                      Use this username to sign in after setting your password.
-                    </FieldDescription>
+                    <FieldDescription>You sign in with this.</FieldDescription>
                   </Field>
                 )}
+                <Field>
+                  <FieldLabel>Your name</FieldLabel>
+                  <Input
+                    name="name"
+                    autoComplete="name"
+                    defaultValue={details?.name}
+                    required
+                    maxLength={60}
+                  />
+                  <FieldDescription>
+                    This is what other people see.
+                  </FieldDescription>
+                </Field>
                 <Field>
                   <FieldLabel>Password</FieldLabel>
                   <Input
