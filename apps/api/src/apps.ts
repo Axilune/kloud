@@ -11,6 +11,7 @@ import { inventoryQuery } from './dashboard.js'
 import {
   demandServer,
   hasServer,
+  ownsProject,
   permissionTransaction,
   visibleContainer,
 } from './permissions.js'
@@ -78,7 +79,7 @@ apps.use('/apps', requireUser)
 async function visibleProjects(user: Env['Variables']['user']) {
   return (
     await pool.query(
-      `SELECT p.slug,p.name,p.standalone,p.space,($1::boolean OR m.role='admin') IS TRUE AS can_manage FROM projects p
+      `SELECT p.slug,p.name,p.standalone,p.space,($1::boolean OR m.role='admin') IS TRUE AS can_manage,${ownsProject('$1', '$2')} AS owned FROM projects p
        LEFT JOIN memberships m ON m.project_slug=p.slug AND m.user_id=$2
        WHERE $1::boolean OR m.user_id IS NOT NULL ORDER BY p.standalone,p.name`,
       [hasServer(user, 'projects.manage'), user.id],
@@ -89,6 +90,7 @@ async function visibleProjects(user: Env['Variables']['user']) {
     standalone: boolean
     space: string | null
     can_manage: boolean
+    owned: boolean
   }[]
 }
 

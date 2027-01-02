@@ -26,6 +26,7 @@ import {
 import { pm2AssignmentSchema } from './pm2.js'
 import { dnsProviderBody, dnsProviderUpdate, dnsDelegationBody } from './dns.js'
 import { serviceBody, serviceUpdateBody } from './services.js'
+import { deleteProjectBody } from './project-deletion.js'
 import {
   platformConfigSchema,
   runtimeRequestSchema,
@@ -626,15 +627,28 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
   route(
     'put',
     '/admin/projects/{project}',
-    'Rename project (projects.manage)',
+    'Rename project (projects.manage, or a member of its space)',
     ok,
     z.object({ name: z.string().min(1).max(100) }),
   )
   route(
     'delete',
     '/admin/projects/{project}',
-    'Delete project and access grants (projects.manage)',
+    'Delete an empty project and access grants (projects.manage, or a member of its space)',
     ok,
+  )
+  route(
+    'get',
+    '/projects/{project}/deletion',
+    'List what goes when a project is deleted (projects.manage, or a member of its space)',
+    flexible,
+  )
+  route(
+    'post',
+    '/projects/{project}/delete',
+    'Delete a project with its apps and databases (projects.manage, or a member of its space)',
+    flexible,
+    deleteProjectBody,
   )
   route(
     'get',

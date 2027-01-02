@@ -53,6 +53,8 @@ export interface ProjectRow {
   space: string | null
   can_manage: boolean
   can_create: boolean
+  /** May rename and delete it. */
+  owned: boolean
 }
 export interface AppList {
   /** Absent in the answer of an older API. */

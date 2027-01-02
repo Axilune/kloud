@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet } from '@tanstack/react-router'
 import { session } from '../api'
+import { DeleteProjectProvider } from '../pages/delete-project'
 import { Shell } from '../shell'
 import { WorkspaceProvider } from '../workspace'
 
@@ -28,9 +29,11 @@ function AppLayout() {
   const { user } = Route.useLoaderData()
   return (
     <WorkspaceProvider user={user}>
-      <Shell>
-        <Outlet />
-      </Shell>
+      <DeleteProjectProvider>
+        <Shell>
+          <Outlet />
+        </Shell>
+      </DeleteProjectProvider>
     </WorkspaceProvider>
   )
 }

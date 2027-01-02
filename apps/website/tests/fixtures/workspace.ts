@@ -53,6 +53,7 @@ const project = (slug: string, name: string, more: object = {}) => ({
   space: null,
   can_manage: true,
   can_create: true,
+  owned: true,
   ...more,
 })
 const config = {

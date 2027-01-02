@@ -239,7 +239,12 @@ try {
                 ? [
                     'runtime',
                     ...(newCapabilities
-                      ? ['ended-v1', 'volumes-v1', 's3-v1']
+                      ? [
+                          'ended-v1',
+                          'volumes-v1',
+                          's3-v1',
+                          'remove-database-v1',
+                        ]
                       : []),
                   ]
                 : []),

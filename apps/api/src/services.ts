@@ -116,8 +116,8 @@ services.put(`${base}/:service`, async (c) => {
   })
   return c.json({ ok: true })
 })
-/** Stops and removes the containers of an app. Its volumes are kept. */
-async function removeContainers(project: string, service: string) {
+/** Servers that may have containers of an app. */
+export async function appServers(project: string, service: string) {
   const servers = await pool.query(
     `SELECT DISTINCT r.connector_id AS id FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id
      WHERE v.project=$1 AND v.service=$2 AND r.started IS NOT NULL AND NOT c.revoked
@@ -126,8 +126,12 @@ async function removeContainers(project: string, service: string) {
      WHERE m.project=$1 AND m.service=$2 AND m.state='done' AND NOT c.revoked`,
     [project, service],
   )
+  return servers.rows.map((row) => row.id as string)
+}
+/** Stops and removes the containers of an app. Its volumes are kept. */
+export async function removeContainers(project: string, service: string) {
   const names = await startedNames(pool, project, service)
-  for (const { id } of servers.rows)
+  for (const id of await appServers(project, service))
     await connectorRpc(id, {
       kind: 'runtime',
       action: 'remove-app',

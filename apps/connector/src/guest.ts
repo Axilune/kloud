@@ -574,7 +574,7 @@ export async function dropGuestNetwork(
 ) {
   await dropNetwork(config, guestNetworkName(project))
 }
-async function dropNetwork(config: ConnectorConfig, name: string) {
+export async function dropNetwork(config: ConnectorConfig, name: string) {
   const call = (method: string, path: string, body?: unknown) =>
     engine(config.dockerSocket, method, path, body)
   try {

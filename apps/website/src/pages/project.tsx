@@ -1,17 +1,17 @@
 import { ProjectSwitcher } from '../app-switcher'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { Plus, Tag } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
-import { api, hasServer, type Project } from '../api'
+import { api, type Project } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { StateMark } from '../components/state-mark'
-import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button, Input } from '../components/ui/controls'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { Compute } from '../compute'
 import { DatabaseAccess } from '../database-access'
 import type { List } from './database-backups'
+import { ProjectMenu, useDeleteProject } from './delete-project'
 import { activeTab, Nothing, Page, Row, RowList, Section } from '../page'
 import { Pm2Page } from '../pm2'
 import { ProjectAccessPage } from '../project-access'
@@ -27,8 +27,7 @@ export function ProjectPage({
   tab?: string
 }) {
   const { user, list, refresh } = useWorkspace()
-  const navigate = useNavigate()
-  const { confirm, confirmationDialog } = useConfirmation()
+  const remove = useDeleteProject()
   const action = useAction(refresh)
   const { data: projects } = useLive<Project[]>('/projects')
   const { data: pm2 } = useLive<unknown[]>(`/projects/${slug}/pm2`)
@@ -40,7 +39,6 @@ export function ProjectPage({
     ...new Set(apps.flatMap((item) => (item.tag ? [item.tag] : []))),
   ].sort((a, b) => a.localeCompare(b))
   const groups = [...tagsUsed, ...(apps.some((item) => !item.tag) ? [''] : [])]
-  const own = hasServer(user, 'projects.manage')
   const { data: databases } = useLive<List>(
     manage && wanted === 'access' ? `/projects/${slug}/databases` : null,
   )
@@ -49,7 +47,7 @@ export function ProjectPage({
     { id: 'containers', label: 'Containers' },
     ...(pm2?.length ? [{ id: 'pm2', label: 'PM2' }] : []),
     ...(manage ? [{ id: 'access', label: 'Who can use it' }] : []),
-    ...(own ? [{ id: 'settings', label: 'Settings' }] : []),
+    ...(project?.owned ? [{ id: 'settings', label: 'Settings' }] : []),
   ]
   const tab = activeTab(tabs, wanted)
   const add = project?.can_create && (
@@ -80,11 +78,17 @@ export function ProjectPage({
         <ProjectSwitcher project={slug} title={project?.name ?? slug} />
       }
       crumbs={[{ label: 'Apps', to: '/apps' }]}
-      actions={add}
+      actions={
+        project && (
+          <>
+            {add}
+            <ProjectMenu project={project} />
+          </>
+        )
+      }
       tabs={tabs}
       tab={tab}
     >
-      {confirmationDialog}
       {tagging && (
         <TagDialog
           app={tagging}
@@ -168,7 +172,7 @@ export function ProjectPage({
           )}
         </>
       )}
-      {tab === 'settings' && project && (
+      {tab === 'settings' && project?.owned && (
         <>
           <Form
             key={project.name}
@@ -190,34 +194,11 @@ export function ProjectPage({
           </Form>
           <Section
             title="Delete this project"
-            description={
-              apps.length
-                ? 'Delete its apps and databases first, so that nothing keeps running unseen.'
-                : 'Removes the project and who can use it.'
-            }
+            description="Stops and deletes everything in it. You see the list first, and volumes stay unless you choose otherwise."
             action={
-              !apps.length && (
-                <Button
-                  variant="destructive"
-                  disabled={!!action.busy}
-                  onClick={async () => {
-                    if (
-                      await confirm({
-                        title: `Delete ${project.name}?`,
-                        description: 'This cannot be undone.',
-                        actionLabel: 'Delete project',
-                        variant: 'destructive',
-                      })
-                    )
-                      void action.run('delete', async () => {
-                        await api(`/admin/projects/${slug}`, 'DELETE')
-                        await navigate({ to: '/apps' })
-                      })
-                  }}
-                >
-                  Delete project
-                </Button>
-              )
+              <Button variant="destructive" onClick={() => remove(project)}>
+                Delete project
+              </Button>
             }
           >
             {null}

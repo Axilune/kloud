@@ -31,6 +31,7 @@ import {
   type AppRow,
 } from '../workspace'
 import { NewButton } from './home'
+import { ProjectMenu } from './delete-project'
 import { NewProjectButton } from './project-dialog'
 
 const tabs = [
@@ -141,6 +142,7 @@ export function AppsPage({ tab: wanted }: { tab?: string }) {
                   Open project
                 </Link>
               </Button>
+              <ProjectMenu project={project} />
             </div>
           }
         >

@@ -251,6 +251,41 @@ export async function readStorage(user: User, db: Database = pool) {
   }
 }
 
+/** After a server deleted a volume, or said that it is gone. */
+export async function forgetVolume(
+  db: Database,
+  connector: string,
+  name: string,
+  deleted?: {
+    server: string
+    size: number | null
+    app: string | null
+    project: string | null
+    by: string
+  } | null,
+) {
+  await db.query(
+    `UPDATE connectors SET volumes=(SELECT COALESCE(jsonb_agg(v),'[]') FROM jsonb_array_elements(volumes) v WHERE v->>'name'<>$2) WHERE id=$1`,
+    [connector, name],
+  )
+  await db.query(
+    'DELETE FROM volume_history WHERE connector_id=$1 AND name=$2',
+    [connector, name],
+  )
+  if (deleted)
+    await db.query(
+      'INSERT INTO volume_deletions(server,name,size,app_name,project,deleted_by) VALUES($1,$2,$3,$4,$5,$6)',
+      [
+        deleted.server,
+        name,
+        deleted.size ?? 0,
+        deleted.app,
+        deleted.project,
+        deleted.by,
+      ],
+    )
+}
+
 export const storage = new Hono<Env>()
 storage.use('/storage', requireUser)
 storage.use('/storage/*', requireUser)
@@ -308,26 +343,18 @@ storage.post('/storage/delete', async (c) => {
       throw new HTTPException(409, {
         message: `Nothing was deleted. ${answer.problem}.`,
       })
-    await db.query(
-      `UPDATE connectors SET volumes=(SELECT COALESCE(jsonb_agg(v),'[]') FROM jsonb_array_elements(volumes) v WHERE v->>'name'<>$2) WHERE id=$1`,
-      [body.server, body.name],
+    await forgetVolume(
+      db,
+      body.server,
+      body.name,
+      answer?.deleted && {
+        server: server.name,
+        size: volume.size,
+        app: volume.last?.app ?? null,
+        project: volume.last?.project ?? null,
+        by: actor.username,
+      },
     )
-    await db.query(
-      'DELETE FROM volume_history WHERE connector_id=$1 AND name=$2',
-      [body.server, body.name],
-    )
-    if (answer?.deleted)
-      await db.query(
-        'INSERT INTO volume_deletions(server,name,size,app_name,project,deleted_by) VALUES($1,$2,$3,$4,$5,$6)',
-        [
-          server.name,
-          body.name,
-          volume.size ?? 0,
-          volume.last?.app ?? null,
-          volume.last?.project ?? null,
-          actor.username,
-        ],
-      )
   })
   return c.json({ deleted: true })
 })

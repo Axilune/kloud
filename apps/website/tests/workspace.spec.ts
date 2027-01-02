@@ -1257,3 +1257,126 @@ test('the last step looks again which encryption the server can do', async ({
     },
   ])
 })
+
+const deletion = {
+  apps: [
+    { slug: 'web', name: 'Web' },
+    { slug: 'worker', name: 'Worker' },
+  ],
+  databases: [
+    {
+      id: '40000000-0000-4000-8000-000000000001',
+      name: 'Data',
+      kind: 'PostgreSQL',
+      backups: 2,
+    },
+  ],
+  domains: ['shop.example.test'],
+  leftovers: [],
+  assigned: [],
+  folders: false,
+  connections: [],
+  volumes: ['web-files', 'web-cache'].map((name) => ({
+    server: cloud,
+    server_name: 'Cloud',
+    name,
+    app: 'Web',
+    size: 2048,
+    stays: null,
+  })),
+  problems: [],
+}
+test('a project is deleted with its apps, and volumes stay unless ticked', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /projects/shop/deletion': deletion,
+      'POST /projects/shop/delete': {
+        deleted: true,
+        left: [
+          { name: 'web-files', server: 'Cloud', reason: 'A container uses it' },
+        ],
+      },
+    },
+  })
+  await page.goto('/apps')
+  await page
+    .getByRole('button', { name: 'Actions for the project Shop' })
+    .click()
+  await page.getByRole('menuitem', { name: 'Delete project' }).click()
+  const dialog = page.getByRole('dialog')
+  for (const text of ['Web, Worker', 'Data (PostgreSQL)', 'shop.example.test'])
+    await expect(dialog).toContainText(text)
+  await expect(dialog).toContainText('2 backups stay')
+  const button = dialog.getByRole('button', { name: /^Delete project/ })
+  await expect(button).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: /^web-files/ }).click()
+  await dialog.getByLabel('Type the name of the project').fill('Shop')
+  await expect(button).toHaveText('Delete project and 1 volume')
+  await button.click()
+  await expect(dialog).toContainText('A container uses it')
+  expect(calls.at(-1)).toEqual({
+    method: 'POST',
+    path: '/projects/shop/delete',
+    body: {
+      apps: ['web', 'worker'],
+      databases: ['40000000-0000-4000-8000-000000000001'],
+      volumes: [{ server: cloud, name: 'web-files' }],
+    },
+  })
+})
+test('a project that cannot be deleted now says why', async ({ page }) => {
+  await workspace(page, {
+    answers: {
+      'GET /projects/shop/deletion': {
+        ...deletion,
+        problems: ['Home is offline.'],
+      },
+    },
+  })
+  await page.goto('/projects/shop?tab=settings')
+  await page
+    .locator('main')
+    .getByRole('button', { name: 'Delete project' })
+    .click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('Home is offline.')
+  await expect(
+    dialog.getByRole('button', { name: 'Delete project' }),
+  ).toBeDisabled()
+})
+test('someone who may not delete a project sees no way to', async ({
+  page,
+}) => {
+  await workspace(page, {
+    answers: {
+      'GET /apps': {
+        can_create_project: false,
+        spaces: [],
+        projects: [
+          {
+            slug: 'shop',
+            name: 'Shop',
+            standalone: false,
+            space: null,
+            can_manage: true,
+            can_create: true,
+            owned: false,
+          },
+        ],
+        apps: [],
+      },
+    },
+  })
+  await page.goto('/projects/shop')
+  await expect(
+    page.getByRole('link', { name: 'Add an app' }).first(),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('link', { name: 'Settings', exact: true }),
+  ).toHaveCount(await page.locator('nav a[href="/settings"]').count())
+  await expect(
+    page.getByRole('button', { name: /^Actions for the project/ }),
+  ).toHaveCount(0)
+})

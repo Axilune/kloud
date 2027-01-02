@@ -297,41 +297,6 @@ projectPermissions.delete(
   },
 )
 
-projectPermissions.put('/admin/projects/:project', async (c) => {
-  const body = z
-    .object({ name: z.string().min(1).max(100) })
-    .strict()
-    .parse(await c.req.json())
-  await permissionTransaction(c.get('user'), async (db, actor) => {
-    demandServer(actor, 'projects.manage')
-    if (
-      !(
-        await db.query(
-          'UPDATE projects SET name=$2 WHERE slug=$1 RETURNING slug',
-          [c.req.param('project'), body.name],
-        )
-      ).rowCount
-    )
-      throw new HTTPException(404, { message: 'Project not found' })
-  })
-  return c.json({ ok: true })
-})
-
-projectPermissions.delete('/admin/projects/:project', async (c) => {
-  await permissionTransaction(c.get('user'), async (db, actor) => {
-    demandServer(actor, 'projects.manage')
-    if (
-      !(
-        await db.query('DELETE FROM projects WHERE slug=$1 RETURNING slug', [
-          c.req.param('project'),
-        ])
-      ).rowCount
-    )
-      throw new HTTPException(404, { message: 'Project not found' })
-  })
-  return c.json({ ok: true })
-})
-
 export async function applyInvitedMemberGrants(
   db: PoolClient,
   actor: import('./auth.js').User,

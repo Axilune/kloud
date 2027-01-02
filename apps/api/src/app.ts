@@ -39,6 +39,7 @@ import { moves } from './moves.js'
 import { metrics } from './metrics.js'
 import { kloudBackup } from './kloud-backup.js'
 import { storage } from './storage.js'
+import { projectDeletion } from './project-deletion.js'
 import { wildcards } from './wildcards.js'
 import { kloudUpdates } from './kloud-updates.js'
 import { running } from './version.js'
@@ -157,6 +158,7 @@ app.route('/', databaseFiles)
 app.route('/', kloudBackup)
 app.route('/', kloudUpdates)
 app.route('/', storage)
+app.route('/', projectDeletion)
 app.route('/', wildcards)
 app.route('/', serverSetup)
 app.route('/', metrics)

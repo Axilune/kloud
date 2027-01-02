@@ -120,6 +120,31 @@ export async function demandProjectAdmin(
     })
   return access
 }
+/** Whether `user` may rename and delete the project `p`, for queries. */
+export const ownsProject = (everything: string, user: string) =>
+  `(${everything}::boolean OR EXISTS(SELECT 1 FROM space_members o WHERE o.space=p.space AND o.user_id=${user}))`
+/** For those who manage every project, or the space that this one is in. */
+export async function demandProjectOwner(
+  user: User,
+  project: string,
+  db: Pick<PoolClient, 'query'> = pool,
+) {
+  const everything = hasServer(user, 'projects.manage')
+  const row = (
+    await db.query(
+      `SELECT p.slug,p.name,p.space,p.standalone,${ownsProject('$2', '$3')} AS owned FROM projects p WHERE p.slug=$1`,
+      [project, everything, user.id],
+    )
+  ).rows[0]
+  if (!row && everything)
+    throw new HTTPException(404, { message: 'Project not found' })
+  // The same answer for a project that this person may not know of.
+  if (!row?.owned)
+    throw new HTTPException(403, {
+      message: 'Only people who manage this project or its space can do this',
+    })
+  return row as { slug: string; name: string; space: string | null }
+}
 // The outer query must use the effective inventory alias, never raw Docker labels.
 export const visibleContainer = `($2::boolean OR EXISTS (
   SELECT 1 FROM memberships m WHERE m.user_id=$3 AND m.project_slug=inventory.project AND m.role='admin'

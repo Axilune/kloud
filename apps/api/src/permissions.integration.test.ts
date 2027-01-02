@@ -857,6 +857,15 @@ test(
           const remaining = (
             await pool.query('SELECT id FROM users WHERE admin')
           ).rows[0].id
+          // This way is only for empty projects.
+          await status(
+            remaining,
+            '/admin/projects/alpha',
+            'DELETE',
+            undefined,
+            409,
+          )
+          await pool.query('DELETE FROM inventory')
           await status(
             remaining,
             '/admin/projects/alpha',
