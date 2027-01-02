@@ -2,7 +2,12 @@ import { defineConfig } from '@playwright/test'
 // These suites intercept every API request; no database or API server is needed.
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['enroll-login.spec.ts', 'shadcn.spec.ts', 'workspace.spec.ts'],
+  testMatch: [
+    'apps-projects.spec.ts',
+    'enroll-login.spec.ts',
+    'shadcn.spec.ts',
+    'workspace.spec.ts',
+  ],
   outputDir: '.cache/connector-workspace-e2e',
   workers: 1,
   timeout: 30000,
