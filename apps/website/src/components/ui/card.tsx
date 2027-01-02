@@ -38,7 +38,12 @@ export function TableCard({ className, ...props }: ComponentProps<'div'>) {
   return (
     <Card
       size="flush"
-      className={cn('relative overflow-x-auto', className)}
+      // The names of the columns are darker or lighter than the page and the rows,
+      // so it is clear where the table starts below filters.
+      className={cn(
+        'relative overflow-x-auto [&_[data-slot=table-header]]:bg-secondary',
+        className,
+      )}
       {...props}
     />
   )

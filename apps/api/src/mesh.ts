@@ -289,6 +289,26 @@ export async function reserveRoutePort(
     })
   return nextRoutePort(db)
 }
+async function saveNode(db: Database, id: string, endpoint: string | null) {
+  await db.query(
+    `INSERT INTO mesh_nodes(connector_id,number,endpoint)
+     SELECT $1,(SELECT min(p) FROM generate_series(1,$3::int) p WHERE NOT EXISTS (SELECT 1 FROM mesh_nodes WHERE number=p)),$2
+     ON CONFLICT(connector_id) DO UPDATE SET endpoint=$2`,
+    [id, endpoint, meshDeviceNumbers.min - 1],
+  )
+}
+/**
+ * Adds the server that runs something to the private network, which also
+ * carries traffic within one server. It only dials out and opens no port.
+ */
+export async function joinMesh(db: Database, connector: string) {
+  await db.query('SELECT pg_advisory_xact_lock(842196)')
+  const able = await db.query(
+    "SELECT 1 FROM connectors c WHERE id=$1 AND NOT revoked AND 'mesh-v1'=ANY(capabilities) AND NOT EXISTS (SELECT 1 FROM mesh_nodes WHERE connector_id=c.id)",
+    [connector],
+  )
+  if (able.rowCount) await saveNode(db, connector, null)
+}
 /** The caller holds the lock above until the port is saved. */
 export async function nextRoutePort(db: Database) {
   const port = (
@@ -312,7 +332,8 @@ mesh.get('/mesh', async (c) => {
       `SELECT c.id,c.name,c.host,'mesh-v1'=ANY(c.capabilities) AS supported,
         (c.seen IS NOT NULL AND c.seen>now()-interval '20 seconds') AS online,
         'cloudflare-v1'=ANY(c.capabilities) AS cloudflare,
-        c.public_addresses->'ipv4'->>'address' AS suggested,
+        c.public_addresses->'ipv4'->>'address' AS suggested,'proxy'=ANY(c.capabilities) AS proxy,
+        COALESCE(NULLIF(c.dns_targets->>'ipv4',''),c.public_addresses->'ipv4'->>'address') AS dns_address,
         n.number,n.endpoint,n.public_key,n.status,CASE WHEN 'mesh-pq-v1'=ANY(c.capabilities) THEN n.kem END AS kem,
         (n.reported IS NOT NULL AND n.reported>now()-interval '30 seconds') AS reporting
        FROM connectors c LEFT JOIN mesh_nodes n ON n.connector_id=c.id
@@ -343,6 +364,8 @@ mesh.get('/mesh', async (c) => {
       online: node.online,
       suggested: node.suggested,
       enabled: node.number !== null,
+      proxy: node.proxy,
+      dns_address: node.dns_address,
       address: node.number === null ? null : meshAddress(node.number),
       endpoint: node.endpoint,
       error: node.number !== null && node.reporting ? node.status.error : null,
@@ -434,12 +457,7 @@ mesh.put('/mesh/nodes/:connector', async (c) => {
         message:
           'Personal devices connect to this address. Remove those devices first.',
       })
-    await db.query(
-      `INSERT INTO mesh_nodes(connector_id,number,endpoint)
-       SELECT $1,(SELECT min(p) FROM generate_series(1,$3::int) p WHERE NOT EXISTS (SELECT 1 FROM mesh_nodes WHERE number=p)),$2
-       ON CONFLICT(connector_id) DO UPDATE SET endpoint=$2`,
-      [id, body.endpoint, meshDeviceNumbers.min - 1],
-    )
+    await saveNode(db, id, body.endpoint)
   })
   return c.json({ saved: true })
 })

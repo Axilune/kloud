@@ -122,6 +122,18 @@ export function ServiceDomains({
     `${item.connector_id}:${item.container_id}`
   const hostOf = (id: string) => hosts.find((host) => host.id === id)
 
+  // Straight to the server that runs the app, unless only another one in the
+  // private network has a public address.
+  const forwarder = (runsOn: string) => {
+    const own = hostOf(runsOn)
+    return own?.mesh && !own.mesh_public
+      ? hosts.find(
+          (host) => host.mesh_public && host.capabilities.includes('proxy'),
+        )
+      : undefined
+  }
+  const usual = containers[0] && forwarder(containers[0].connector_id)
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     void save(event.currentTarget, name)
@@ -154,7 +166,10 @@ export function ServiceDomains({
         return
       }
       const entry = String(
-        shared?.connector_id || form.get('entry') || target.connector_id,
+        shared?.connector_id ||
+          form.get('entry') ||
+          forwarder(target.connector_id)?.id ||
+          target.connector_id,
       )
       const { id } = await api<{ id: string }>(path, 'POST', {
         connector_id: entry,
@@ -428,7 +443,9 @@ export function ServiceDomains({
                         ? 'Cloudflare passes visitors on, so the server needs no open port.'
                         : shared
                           ? `Arrives at ${shared.server} and shares the certificate of all names there.`
-                          : 'HTTPS is set up for you. The server needs ports 80 and 443 open.'}
+                          : usual
+                            ? `HTTPS is set up for you. Visitors arrive at ${usual.name}, which passes them on, unless you choose another server below.`
+                            : 'HTTPS is set up for you. Visitors go straight to the server of the app, which needs ports 80 and 443 open.'}
                     </FieldDescription>
                   </Field>
                   <Field>
@@ -525,7 +542,9 @@ export function ServiceDomains({
                           <FieldLabel>Visitors arrive at</FieldLabel>
                           <SearchSelect name="entry">
                             <option value="">
-                              The server that runs the app
+                              {usual
+                                ? `Chosen for you (${usual.name})`
+                                : 'The server that runs the app'}
                             </option>
                             {hosts
                               .filter(

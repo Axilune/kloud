@@ -22,6 +22,7 @@ import type { PortsDesired, PortsStatus } from './ports-node.js'
 import { dockerHost, engine, runCommand } from './deployment-process.js'
 import { MeshKemAgreement } from './mesh-kem.js'
 import { nextRound, routeNetwork } from './handover.js'
+import { hostPath, reachHost } from './host-reach.js'
 
 /** Written by the connector and applied by the network container. */
 export interface MeshDesired {
@@ -139,9 +140,9 @@ export async function locate(
     find: (path: string) => Promise<any>
     attach: (network: string, container: string) => Promise<void>
   },
-): Promise<{ host: string; joined: boolean }> {
+): Promise<{ host: string; joined: boolean; server?: boolean }> {
   if (item.gateway)
-    return { host: gateway(current, docker.name), joined: false }
+    return { host: gateway(current, docker.name), joined: false, server: true }
   let name = item.container
   if (item.dashboard) {
     const filters = JSON.stringify({ label: ['kloud.dashboard=true'] })
@@ -172,7 +173,7 @@ export async function locate(
     throw new Error(`Container ${name} may not be shared`)
   // It has no address of its own and answers on the server's.
   if (target.HostConfig.NetworkMode === 'host' && !item.service)
-    return { host: gateway(current, docker.name), joined: false }
+    return { host: gateway(current, docker.name), joined: false, server: true }
   const networks = target.NetworkSettings.Networks ?? {}
   const network = routeNetwork(target, item.network)
   const host = network && networks[network]?.IPAddress
@@ -184,12 +185,14 @@ export async function locate(
 }
 
 const portsName = 'kloud-ports'
+const hostName = 'kloud-mesh-host'
 const missing = (error: unknown) =>
   error instanceof Error && /failed \(404\):/.test(error.message)
 
 export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
   const root = resolve(config.deploymentsDir, 'mesh')
-  const { call, find, run, attach } = dockerTools(config, root, signal)
+  const docker = dockerTools(config, root, signal)
+  const { call, find, run, attach } = docker
   async function container() {
     const found = await find(`/containers/${meshName}/json`)
     if (found && found.Config.Labels?.['kloud.mesh'] !== 'true')
@@ -378,6 +381,7 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
         if (!state.node) {
           if (await container()) await run(['rm', '--force', meshName])
           await publish([], '')
+          await reachHost(docker, hostName, root, [])
           await rm(join(root, 'desired.json'), { force: true })
           written = ''
           Object.assign(report, {
@@ -389,6 +393,7 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
         } else {
           let current = await start(state.node.listen_port)
           const failed: Record<string, string> = {}
+          const onServer = new Map<string, number>()
           const forwards: MeshDesired['forwards'] = state.listen.map(
             ({ port, address, protocol = 'tcp' }) => ({
               key: `use-${port}`,
@@ -407,6 +412,11 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
                 attach,
               })
               if (found.joined) current = (await container())!
+              // Node has no datagram sockets in files, so UDP goes there directly.
+              if (found.server && item.protocol !== 'udp') {
+                found.host = hostPath('/etc/kloud-mesh', item.target_port)
+                onServer.set(item.key, item.target_port)
+              }
               for (const bind of item.local
                 ? (['mesh', 'local'] as const)
                 : (['mesh'] as const))
@@ -424,6 +434,11 @@ export async function meshWorker(config: ConnectorConfig, signal: AbortSignal) {
             } catch (error) {
               failed[item.key] = (error as Error).message.slice(0, 300)
             }
+          const reached = await reachHost(docker, hostName, root, [
+            ...onServer.values(),
+          ])
+          for (const [key, port] of onServer)
+            if (reached[port]) failed[key] = reached[port]
           const desired = JSON.stringify({
             desired: state.desired,
             address: state.node.address,

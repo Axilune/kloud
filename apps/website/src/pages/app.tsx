@@ -57,6 +57,7 @@ import { SiteFiles } from '../site-files'
 import { useAction } from '../use-action'
 import { ago, duration, operateApp, useWorkspace } from '../workspace'
 import { EndedContainers } from './ended-containers'
+import { CommitMenu } from '../components/commit-menu'
 import { AppLogs } from './logs'
 import { Buckets, S3Connect } from './buckets'
 import { isS3, s3Ports } from '@kloud/protocol/buckets'
@@ -69,6 +70,7 @@ interface Run {
   revision: string
   status: string
   commit: string | null
+  commit_url?: string | null
   created: string
   started: string | null
   finished: string | null
@@ -212,7 +214,7 @@ export function AppPage({
               {
                 label: home.name,
                 to: `/projects/${project}`,
-                beside: <ProjectArrows project={project} />,
+                beside: <ProjectArrows project={project} tab={wanted} />,
               },
             ]
           : []),
@@ -798,7 +800,11 @@ function DeployCard({
           <h2 aria-live="polite">{active?.title ?? 'Deploying'}</h2>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {run.commit && (
-              <code className="text-foreground">{run.commit.slice(0, 7)} </code>
+              <CommitMenu
+                commit={run.commit}
+                url={run.commit_url}
+                className="mr-1 text-foreground"
+              />
             )}
             {replaces &&
               'The current version is replaced once the new one is ready.'}
@@ -853,9 +859,17 @@ function RunTable({
             return (
               <TableRow key={run.id}>
                 <TableCell>
-                  <code className="text-[13px]">
-                    {(run.commit ?? run.revision).slice(0, 7)}
-                  </code>
+                  {run.commit ? (
+                    <CommitMenu
+                      commit={run.commit}
+                      url={run.commit_url}
+                      className="text-[13px]"
+                    />
+                  ) : (
+                    <code className="text-[13px]">
+                      {run.revision.slice(0, 7)}
+                    </code>
+                  )}
                   <span className="block text-[13px] text-dim sm:hidden">
                     {ago(run.created)}
                   </span>

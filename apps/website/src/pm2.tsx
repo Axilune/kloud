@@ -13,7 +13,15 @@ import { TableCard } from './components/ui/card'
 import { StatusBadge } from './components/ui/status-badge'
 import { InventoryCard } from './components/inventory-card'
 import { Fragment, useEffect, useRef, useState, type RefObject } from 'react'
-import { Activity, Pause, Play, RotateCw, Square, Trash2 } from 'lucide-react'
+import {
+  Activity,
+  Globe,
+  Pause,
+  Play,
+  RotateCw,
+  Square,
+  Trash2,
+} from 'lucide-react'
 import {
   pm2Actions,
   type Pm2Action,
@@ -23,6 +31,7 @@ import {
 } from '@kloud/protocol/pm2'
 import {
   api,
+  hasServer,
   resourceBase,
   organizationApiPath,
   type ResourceScope,
@@ -151,6 +160,7 @@ export function Pm2Page({
                     app={app}
                     scope={scope}
                     projects={projects}
+                    publish={hasServer(user, 'connectors.manage')}
                     refresh={() => setRevision((v) => v + 1)}
                   />
                 ))}
@@ -167,11 +177,14 @@ function Pm2Row({
   app,
   scope,
   projects,
+  publish,
   refresh,
 }: {
   app: Pm2App
   scope: ResourceScope
   projects: Project[]
+  /** Whether this person may open something on a server to the internet. */
+  publish: boolean
   refresh: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -237,6 +250,7 @@ function Pm2Row({
       <Pm2Operations
         app={app}
         scope={scope}
+        publish={publish}
         refresh={refresh}
         open={open}
         onOpenChange={setOpen}
@@ -249,6 +263,7 @@ function Pm2Row({
 function Pm2Operations({
   app,
   scope,
+  publish,
   refresh,
   open,
   onOpenChange,
@@ -256,6 +271,7 @@ function Pm2Operations({
 }: {
   app: Pm2App
   scope: ResourceScope
+  publish: boolean
   refresh: () => void
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -393,6 +409,21 @@ function Pm2Operations({
           </p>
         )}
         <div className="flex flex-wrap gap-2">
+          {publish && (
+            <Button asChild variant="primary">
+              <Link
+                to="/public-access"
+                search={{
+                  kind: 'proxy',
+                  server: app.connector_id,
+                  name: app.name,
+                }}
+              >
+                <Globe aria-hidden="true" />
+                Give it a domain
+              </Link>
+            </Button>
+          )}
           {pm2Actions.map((action) => {
             const allowed =
               permissions?.[action === 'delete' ? 'delete' : 'manage']

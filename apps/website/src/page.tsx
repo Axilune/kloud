@@ -255,3 +255,16 @@ export function Nothing({
     </div>
   )
 }
+
+/** What narrows down the list below it, with a line that ends it. */
+export function Filters({ children }: { children: ReactNode }) {
+  return (
+    <div
+      role="group"
+      aria-label="Filters"
+      className="flex flex-wrap items-center gap-3 border-b border-border pb-4 max-sm:grid max-sm:grid-cols-2 sm:[&>*:has([data-slot=search-select])]:w-44"
+    >
+      {children}
+    </div>
+  )
+}

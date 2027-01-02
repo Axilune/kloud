@@ -97,8 +97,37 @@ test(
         )
       const java = tunnel({ kind: 'port', protocol: 'tcp', port: 25565 })
       assert.equal((await call('/tunnels', 'POST', java, 1)).status, 403)
-      // Both servers have to be in the network first.
+      // Where visitors arrive has to be in the network. The server that runs
+      // it joins by itself, without opening a port.
       assert.equal((await call('/tunnels', 'POST', java)).status, 409)
+      // Within one server nothing has to be set up first.
+      const alone = await call(
+        '/tunnels',
+        'POST',
+        tunnel(
+          { kind: 'domain', hostname: 'api.example.com', https: true },
+          { entry_connector: home, target: { kind: 'server', port: 3000 } },
+        ),
+      )
+      assert.equal(alone.status, 201, await alone.clone().text())
+      const lone = ((await alone.json()) as { id: string }).id
+      const own = await sync(home)
+      assert.equal(own.node?.listen_port, null)
+      assert.deepEqual(
+        own.serve.map((item) => [item.key, item.gateway, item.local]),
+        [[lone, true, true]],
+      )
+      // A DNS record needs the right to open things and a known address.
+      const zone = { zone: randomUUID() }
+      assert.equal(
+        (await call(`/tunnels/${lone}/dns`, 'POST', zone, 1)).status,
+        403,
+      )
+      assert.equal(
+        (await call(`/tunnels/${lone}/dns`, 'POST', zone)).status,
+        409,
+      )
+      await call(`/tunnels/${lone}`, 'DELETE')
       await call(`/mesh/nodes/${vps}`, 'PUT', { endpoint: '203.0.113.5' })
       await call(`/mesh/nodes/${home}`, 'PUT', { endpoint: null })
       await sync(vps)

@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { ArrowLeft, Check, ChevronRight, ChevronsUpDown } from 'lucide-react'
 import {
   useEffect,
   useRef,
@@ -35,6 +35,8 @@ interface Entry {
   to: string
   search?: object
   here: boolean
+  /** What is in it, which opens in the same place instead of its page. */
+  inside?: { label: string; empty: string; groups: Group[] }
 }
 interface Group {
   name?: string
@@ -80,11 +82,16 @@ function Switcher({
 }) {
   const navigate = useNavigate()
   const { confirm, confirmationDialog } = useConfirmation()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(false),
+    [into, setInto] = useState<string>()
   const typed = useTyped(page)
   // A click on a link already opens it, in the way that the browser was told.
   const elsewhere = useRef(false)
+  const all = groups.flatMap((group) => group.entries)
+  const parent = all.find((entry) => entry.key === into && entry.inside)
+  const inside = parent?.inside
   const go = async (entry: Entry) => {
+    if (entry.inside) return setInto(entry.key)
     setOpen(false)
     if (
       typed.current &&
@@ -100,19 +107,63 @@ function Switcher({
   return (
     <>
       {confirmationDialog}
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) setInto(undefined)
+          setOpen(next)
+        }}
+      >
         <PopoverTrigger asChild>{children}</PopoverTrigger>
         <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] font-normal">
-          {name && (
+          {parent && (
+            <div className="flex items-center gap-1 border-b border-border p-1.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Back to all projects"
+                title="Back to all projects"
+                className="size-7 pointer-coarse:size-9"
+                onClick={() => setInto(undefined)}
+              >
+                <ArrowLeft className="size-4" aria-hidden="true" />
+              </Button>
+              <p className="min-w-0 text-[13px] leading-normal font-semibold break-words">
+                {parent.name}
+              </p>
+            </div>
+          )}
+          {name && !parent && (
             <p className="border-b border-border px-3 py-2.5 text-[13px] leading-normal font-semibold break-words">
               {name}
             </p>
           )}
-          <Command label={label} filter={matches}>
-            <CommandInput autoFocus placeholder={label} />
+          <Command
+            // Another list starts with nothing typed.
+            key={parent?.key ?? ''}
+            label={inside?.label ?? label}
+            filter={matches}
+          >
+            <CommandInput
+              autoFocus
+              placeholder={inside?.label ?? label}
+              onKeyDown={(event) => {
+                if (
+                  parent &&
+                  event.key === 'Backspace' &&
+                  !event.currentTarget.value
+                )
+                  setInto(undefined)
+              }}
+            />
             <CommandList>
               <CommandEmpty>Nothing matches that.</CommandEmpty>
-              {groups.map((group) => (
+              {inside && !inside.groups.some((item) => item.entries.length) && (
+                <p className="px-3 py-3 text-[13px] text-muted-foreground">
+                  {inside.empty}
+                </p>
+              )}
+              {(inside?.groups ?? groups).map((group) => (
                 <CommandGroup key={group.name ?? ''} heading={group.name}>
                   {group.entries.map((entry) => (
                     <CommandItem
@@ -147,6 +198,12 @@ function Switcher({
                         </span>
                         <span className="ml-auto flex shrink-0 items-center gap-2 text-[12.5px] text-dim">
                           {entry.hint}
+                          {entry.inside && (
+                            <ChevronRight
+                              className="size-4"
+                              aria-hidden="true"
+                            />
+                          )}
                           {entry.here && (
                             <Check
                               className="size-4 text-foreground"
@@ -184,7 +241,17 @@ function NameButton({
   )
 }
 
-/** The name of an app, which opens a list to hop to another one. */
+const appEntry = (row: AppRow, tab?: string, here = false): Entry => ({
+  key: `${row.project}/${row.id ?? row.slug}`,
+  name: row.name,
+  hint: row.kind,
+  icon: <StateIcon state={row.state} />,
+  to: appHref(row),
+  search: tab ? { tab } : {},
+  here,
+})
+
+/** The name of an app, which opens a list of the others in its project. */
 export function AppSwitcher({
   app,
   title,
@@ -196,36 +263,21 @@ export function AppSwitcher({
   tab?: string
 }) {
   const { apps, projects } = useWorkspace()
-  if (!app || apps.length < 2) return title
-  const named = new Map(
-    projects
-      .filter((item) => !item.standalone)
-      .map((item) => [item.slug, item.name]),
+  const alone = new Set(
+    projects.filter((item) => item.standalone).map((item) => item.slug),
   )
-  const groups: Group[] = []
-  // The project of this page comes first.
-  for (const row of [
-    ...apps.filter((item) => item.project === app.project),
-    ...apps.filter((item) => item.project !== app.project),
-  ]) {
-    const name = named.get(row.project) ?? 'Standalone'
-    let group = groups.find((item) => item.name === name)
-    if (!group) groups.push((group = { name, entries: [] }))
-    group.entries.push({
-      key: `${row.project}/${row.id ?? row.slug}`,
-      name: row.name,
-      hint: row.kind,
-      icon: <StateIcon state={row.state} />,
-      to: appHref(row),
-      search: tab ? { tab } : {},
-      here: row === app,
-    })
-  }
+  // Apps without a project are each other's neighbors.
+  const near = apps.filter((item) =>
+    app && alone.has(app.project)
+      ? alone.has(item.project)
+      : item.project === app?.project,
+  )
+  if (!app || near.length < 2) return title
   return (
     <Switcher
       label="Find an app or database"
       name={title}
-      groups={groups}
+      groups={[{ entries: near.map((row) => appEntry(row, tab, row === app)) }]}
       page={`${appHref(app)} ${tab}`}
     >
       <NameButton name={title} />
@@ -233,31 +285,61 @@ export function AppSwitcher({
   )
 }
 
-function useProjects(current: string): Group[] {
+/** With `tab`, a project first shows its apps, which open on that tab. */
+function useProjects(current: string, hop?: { tab?: string }): Group[] {
   const { apps, projects } = useWorkspace()
   return [
     {
       entries: projects
         .filter((item) => !item.standalone)
         .map((item) => {
-          const count = apps.filter((app) => app.project === item.slug).length
-          return {
+          const rows = apps.filter((app) => app.project === item.slug)
+          const page = {
             key: item.slug,
             name: item.name,
-            hint: `${count} ${count === 1 ? 'app' : 'apps'}`,
+            hint: `${rows.length} ${rows.length === 1 ? 'app' : 'apps'}`,
             to: `/projects/${item.slug}`,
             here: item.slug === current,
+          }
+          if (!hop) return page
+          return {
+            ...page,
+            inside: {
+              label: 'Find an app or database',
+              empty: 'Nothing runs in this project yet.',
+              groups: [
+                { entries: rows.map((row) => appEntry(row, hop.tab)) },
+                {
+                  entries: [
+                    {
+                      ...page,
+                      key: 'project page',
+                      name: 'Open the project page',
+                      hint: undefined,
+                      here: false,
+                    },
+                  ],
+                },
+              ],
+            },
           }
         }),
     },
   ]
 }
 /** Only the arrows, beside a link to the project itself. */
-export function ProjectArrows({ project }: { project: string }) {
-  const groups = useProjects(project)
+export function ProjectArrows({
+  project,
+  tab,
+}: {
+  project: string
+  /** The open tab of this app, which the next one keeps. */
+  tab?: string
+}) {
+  const groups = useProjects(project, { tab })
   if (groups[0]!.entries.length < 2) return null
   return (
-    <Switcher label="Find a project" groups={groups} page={project}>
+    <Switcher label="Find a project" groups={groups} page={`${project} ${tab}`}>
       <Button
         variant="ghost"
         size="icon"

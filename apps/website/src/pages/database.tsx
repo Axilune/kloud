@@ -106,7 +106,7 @@ export function DatabasePage({
               {
                 label: home.name,
                 to: `/projects/${project}`,
-                beside: <ProjectArrows project={project} />,
+                beside: <ProjectArrows project={project} tab={wanted} />,
               },
             ]
           : []),

@@ -16,8 +16,10 @@ import type {
 } from './cloudflare-node.js'
 import { dockerTools, locate } from './mesh.js'
 import { nextRound } from './handover.js'
+import { hostPath, reachHost } from './host-reach.js'
 
 const nodeName = 'kloud-cloudflare'
+const hostName = 'kloud-cloudflare-host'
 const label = 'kloud.cloudflare'
 const clientImage =
   process.env.CLOUDFLARED_IMAGE || 'cloudflare/cloudflared:2026.12.2'
@@ -33,7 +35,8 @@ export async function cloudflareWorker(
   signal: AbortSignal,
 ) {
   const root = resolve(config.deploymentsDir, 'cloudflare')
-  const { call, find, run, attach } = dockerTools(config, root, signal)
+  const docker = dockerTools(config, root, signal)
+  const { call, find, run, attach } = docker
   const save = async (file: string, content: string, mode: number) => {
     const path = join(root, file)
     if ((await readFile(path, 'utf8').catch(() => null)) === content) return
@@ -94,6 +97,7 @@ export async function cloudflareWorker(
   async function apply(state: CloudflareState): Promise<CloudflareReport> {
     if (!state.forwards.length) {
       await removeExcept([])
+      await reachHost(docker, hostName, root, [])
       await rm(root, { recursive: true, force: true })
       return empty()
     }
@@ -124,6 +128,7 @@ export async function cloudflareWorker(
       [image, 'node', 'apps/connector/dist/cloudflare-node.js'],
     )
     const failed: Record<string, string> = {}
+    const onServer = new Map<string, number>()
     const ports: CloudflareDesired['ports'] = []
     for (const item of state.forwards)
       try {
@@ -133,18 +138,26 @@ export async function cloudflareWorker(
           attach,
         })
         if (found.joined) node = await find(`/containers/${nodeName}/json`)
+        if (found.server) onServer.set(item.key, item.target_port)
         ports.push({
           key: item.key,
           protocol: 'tcp',
           port: item.port,
           mesh_port: item.target_port,
-          host: found.host,
+          host: found.server
+            ? hostPath('/etc/kloud-cloudflare', item.target_port)
+            : found.host,
           proxy_protocol: false,
           sources: [],
         })
       } catch (error) {
         failed[item.key] = (error as Error).message.slice(0, 300)
       }
+    const reached = await reachHost(docker, hostName, root, [
+      ...onServer.values(),
+    ])
+    for (const [key, port] of onServer)
+      if (reached[port]) failed[key] = reached[port]
     await save(
       'desired.json',
       JSON.stringify({

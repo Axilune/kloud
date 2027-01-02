@@ -6,6 +6,7 @@ import {
   password,
   revision,
   workspace,
+  app as workspaceApp,
 } from './fixtures/workspace'
 
 const data =
@@ -679,6 +680,210 @@ test('the name of an app opens a list to hop to another one', async ({
   const box = (await name.boundingBox())!
   expect(box.height).toBeLessThan(45)
   expect(box.width).toBeLessThan(150)
+})
+
+test('the project arrows lead to an app of another project, on the same tab', async ({
+  page,
+}) => {
+  const project = (slug: string, name: string) => ({
+    slug,
+    name,
+    standalone: false,
+    space: null,
+    can_manage: true,
+    can_create: true,
+  })
+  const app = (project: string, slug: string, name: string) => ({
+    ...workspaceApp(slug, name),
+    project,
+  })
+  await workspace(page, {
+    answers: {
+      'GET /apps': {
+        own_name: 'Root Space',
+        can_create_project: true,
+        spaces: [],
+        projects: [project('shop', 'Shop'), project('lab', 'Lab')],
+        apps: [
+          app('shop', 'web', 'Web'),
+          app('shop', 'worker', 'Worker'),
+          app('lab', 'camera', 'Camera'),
+        ],
+      },
+      'GET /projects/lab/applications/camera': {
+        slug: 'camera',
+        name: 'Camera',
+        type: 'application',
+        can_update: true,
+        can_deploy: true,
+      },
+      'GET /projects/lab/ended': {
+        kept: { count: 20, days: 14 },
+        watching: true,
+        ends: [],
+      },
+      'GET /projects/lab/services/camera/server-move': {
+        current: null,
+        copies: [],
+        back: null,
+        servers: [],
+      },
+      'GET /projects/lab/services/camera/configuration': {
+        compose_targets: {},
+        revisions: [],
+        runs: [],
+        can_reveal: false,
+        needs_deployment: false,
+      },
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=logs')
+  const name = page.getByRole('heading', { level: 1 }).getByRole('button')
+  await name.click()
+  // Only what is in this project.
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await expect(page.getByRole('option', { name: /Camera/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /another project/i }).click()
+  await page.getByRole('option', { name: /Lab/ }).click()
+  await page.getByRole('option', { name: /Camera/ }).click()
+  await expect(page).toHaveURL(/lab\/applications\/camera\?tab=logs$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Camera')
+})
+
+test('a commit opens a menu with its page and ways to copy it', async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const now = new Date().toISOString(),
+    commit = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678',
+    url = `https://git.example.test/me/web/commit/${commit}`
+  const run = (id: number, commit_url: string | null) => ({
+    id: `60000000-0000-4000-8000-00000000000${id}`,
+    kind: 'run',
+    project: 'shop',
+    service: 'web',
+    name: 'Web',
+    project_name: 'Shop',
+    standalone: false,
+    space: null,
+    server: cloud,
+    server_name: 'Cloud VPS',
+    status: 'succeeded',
+    created: now,
+    started: now,
+    finished: now,
+    commit,
+    commit_url,
+    message: null,
+    manual: true,
+    actor: 'owner',
+    can_deploy: true,
+  })
+  await workspace(page, {
+    answers: {
+      'GET /deployments': {
+        deployments: [run(1, url), run(2, null)],
+        more: false,
+        servers: [{ id: cloud, name: 'Cloud VPS' }],
+      },
+    },
+  })
+  await page.goto('/deployments')
+  const commits = page.locator('main').getByRole('button', { name: /a1b2c3d/ })
+  await commits.first().click()
+  await expect(page.getByRole('menuitem', { name: /^Open/ })).toHaveAttribute(
+    'href',
+    url,
+  )
+  await page.getByRole('menuitem', { name: 'Copy link' }).click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(url)
+  // The row leads to the deployment, the commit inside it does not.
+  await expect(page).toHaveURL(/\/deployments$/)
+  // Without a web page only the ID is left.
+  await commits.nth(1).click()
+  await expect(page.getByRole('menuitem')).toHaveCount(1)
+  await page.getByRole('menuitem', { name: 'Copy commit ID' }).click()
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(commit)
+})
+
+test('an app of PM2 gets a domain straight on its own server', async ({
+  page,
+}) => {
+  const zone = '90000000-0000-4000-8000-000000000001',
+    made = '90000000-0000-4000-8000-000000000002'
+  const node = (id: string, name: string, more: object) => ({
+    id,
+    name,
+    host: null,
+    supported: true,
+    proxy: true,
+    online: true,
+    suggested: null,
+    dns_address: '203.0.113.5',
+    enabled: false,
+    address: null,
+    endpoint: null,
+    error: null,
+    reporting: false,
+    connected: [],
+    post_quantum: false,
+    ...more,
+  })
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /mesh': {
+        nodes: [
+          node(cloud, 'Cloud', {
+            enabled: true,
+            endpoint: '203.0.113.5:51820',
+          }),
+          node(home, 'Home', { enabled: true, dns_address: null }),
+        ],
+        containers: [],
+        services: [],
+        devices: [],
+        tunnels: [],
+        zones: [{ id: zone, name: 'example.com' }],
+      },
+      'GET /found-containers': { servers: [], containers: [] },
+      'POST /tunnels': { id: made },
+      [`POST /tunnels/${made}/dns`]: { unchanged: false },
+    },
+  })
+  await page.goto(`/public-access?kind=proxy&server=${home}&name=my-api`)
+  const dialog = page.getByRole('dialog')
+  // Only the other server has a public address.
+  await expect(dialog).toContainText('Cloud passes them on')
+  await page.goto(`/public-access?kind=proxy&server=${cloud}&name=my-api`)
+  await expect(dialog).toContainText('They go straight to Cloud')
+  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('my-api')
+  await dialog.getByLabel('Its port').fill('3000')
+  await dialog.getByLabel('Domain').fill('api.example.com')
+  await expect(dialog).toContainText('Kloud points it at 203.0.113.5')
+  await dialog.getByRole('button', { name: 'Open to the internet' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      {
+        method: 'POST',
+        path: '/tunnels',
+        body: {
+          name: 'my-api',
+          connector_id: cloud,
+          entry_connector: cloud,
+          target: { kind: 'server', port: 3000 },
+          entry: { kind: 'domain', hostname: 'api.example.com', https: true },
+        },
+      },
+      { method: 'POST', path: `/tunnels/${made}/dns`, body: { zone } },
+    ])
 })
 
 test('a database is updated only after a question', async ({ page }) => {

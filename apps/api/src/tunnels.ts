@@ -20,7 +20,8 @@ import {
   publishThroughCloudflare,
   sweepCloudflare,
 } from './cloudflare-tunnels.js'
-import { reserveRoutePort } from './mesh.js'
+import { pointAtServer } from './dns.js'
+import { joinMesh, reserveRoutePort } from './mesh.js'
 import { demandServer, permissionTransaction } from './permissions.js'
 import { startedAs } from './runtime-names.js'
 
@@ -138,6 +139,7 @@ tunnels.post('/tunnels', async (c) => {
   const { entry } = body
   await permissionTransaction(c.get('user'), async (db, actor) => {
     demandServer(actor, 'connectors.manage')
+    await joinMesh(db, body.connector_id)
     // Also serializes with other domains, so a hostname has one owner.
     const port = await reserveRoutePort(
       db,
@@ -188,6 +190,31 @@ tunnels.post('/tunnels', async (c) => {
     )
   })
   return c.json({ id }, 201)
+})
+tunnels.post('/tunnels/:id/dns', async (c) => {
+  const { zone } = z
+    .object({ zone: z.string().uuid() })
+    .strict()
+    .parse(await c.req.json())
+  const id = z.string().uuid().parse(c.req.param('id'))
+  return c.json(
+    await permissionTransaction(c.get('user'), async (db, actor) => {
+      demandServer(actor, 'connectors.manage')
+      const row = (
+        await db.query(
+          `SELECT t.entry->>'hostname' AS hostname,c.name,COALESCE(NULLIF(c.dns_targets->>'ipv4',''),c.public_addresses->'ipv4'->>'address') AS address
+           FROM tunnels t JOIN connectors c ON c.id=t.entry_connector WHERE t.id=$1 AND t.entry->>'kind'='domain'`,
+          [id],
+        )
+      ).rows[0]
+      if (!row) throw new HTTPException(404)
+      if (!row.address)
+        throw new HTTPException(409, {
+          message: `Kloud does not know the public address of ${row.name}. Enter it on the page of that server.`,
+        })
+      return pointAtServer(db, actor, zone, row.hostname, row.address)
+    }),
+  )
 })
 tunnels.delete('/tunnels/:id', async (c) => {
   const id = z.string().uuid().parse(c.req.param('id'))

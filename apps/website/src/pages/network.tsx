@@ -52,6 +52,7 @@ function useMesh() {
     ...live,
     failed: action.error,
     busy: !!action.busy,
+    run: action.run,
     act: (path: string, method: string, body?: unknown) =>
       action.run('save', () => api(path, method, body)),
     refresh: () => setTurn((n) => n + 1),
@@ -82,13 +83,27 @@ type Start = {
   server?: string
   container?: string
   port?: number | null
+  /** It runs on the server itself, such as an app of PM2. */
+  direct?: boolean
+}
+interface Pm2Found {
+  id: string
+  connector_id: string
+  connector_name: string
+  name: string
+  present: boolean
+  workers: { status: string }[]
 }
 export function PublicAccessPage({
   kind,
   tab: wanted,
+  server: startServer,
+  name: startName,
 }: {
   kind?: string
   tab?: string
+  server?: string
+  name?: string
 }) {
   const { user } = useWorkspace()
   const inventory = hasServer(user, 'inventory.manage')
@@ -97,17 +112,29 @@ export function PublicAccessPage({
   const { data: found, error: foundError } = useLive<Found>(
     inventory ? '/found-containers' : null,
   )
+  const { data: pm2 } = useLive<Pm2Found[]>(inventory ? '/admin/pm2' : null)
+  const processes = pm2?.filter((item) => item.present) ?? []
   const [adding, setAdding] = useState<Start | undefined>(
-    kind ? { preset: kind === 'forward' ? 'minecraft' : 'web' } : undefined,
+    kind
+      ? {
+          preset: kind === 'forward' ? 'minecraft' : 'web',
+          ...(startServer
+            ? { server: startServer, container: startName, direct: true }
+            : {}),
+        }
+      : undefined,
   )
   const { confirm, confirmationDialog } = useConfirmation()
   const [showing, setShowing] = useState('')
   const tunnels = data?.tunnels ?? []
-  const members = data?.nodes.filter((node) => node.enabled) ?? []
   const servers =
-    data?.nodes.filter((node) => node.enabled || node.cloudflare) ?? []
+    data?.nodes.filter(
+      (node) => node.enabled || node.supported || node.cloudflare,
+    ) ?? []
   const zones = data?.zones ?? []
-  const ready = members.length > 0 || (servers.length > 0 && zones.length > 0)
+  const ready =
+    servers.some((node) => node.enabled || node.supported) ||
+    (servers.length > 0 && zones.length > 0)
   const nameOf = (id: string) =>
     data?.nodes.find((node) => node.id === id)?.name ?? 'Unknown server'
   const tabs = [
@@ -117,7 +144,7 @@ export function PublicAccessPage({
           {
             id: 'found',
             label: 'Found on your servers',
-            count: found?.containers.length,
+            count: found && found.containers.length + processes.length,
           },
         ]
       : []),
@@ -167,24 +194,19 @@ export function PublicAccessPage({
         <>
           <p className="max-w-[72ch] text-[13px] text-muted-foreground">
             For things that Kloud did not deploy, such as Jellyfin or a
-            Minecraft server at home. People connect to your public server or to
-            Cloudflare, so nothing has to be opened in your home router.
+            Minecraft server at home, or an app that PM2 runs. People go
+            straight to the server that runs it when it has a public address.
+            For a server at home they arrive at your public server or at
+            Cloudflare, so nothing has to be opened in your router.
           </p>
           {data && !ready && (
-            <Nothing title="Add your servers to the private network first">
+            <Nothing title="Connect a server first">
               <p className="max-w-[56ch] text-[13px] text-muted-foreground">
-                Traffic travels through it from the public server to the one at
-                home. Another way is a Cloudflare Tunnel, which needs a
-                Cloudflare account under Integrations.
+                If one is connected already, update its connector.
               </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                <Button asChild variant="primary">
-                  <Link to="/private-network">Open private network</Link>
-                </Button>
-                <Button asChild>
-                  <Link to="/integrations">Connect Cloudflare</Link>
-                </Button>
-              </div>
+              <Button asChild variant="primary">
+                <Link to="/servers">Open servers</Link>
+              </Button>
             </Nothing>
           )}
           {data && ready && !tunnels.length && (
@@ -347,7 +369,42 @@ export function PublicAccessPage({
               ))}
             </RowList>
           )}
+          {!!processes.length && (
+            <Section title="Apps of PM2">
+              <RowList>
+                {processes.map((item) => (
+                  <Row
+                    key={item.id}
+                    title={item.name}
+                    detail={`PM2 on ${item.connector_name}`}
+                  >
+                    <StateMark
+                      state={
+                        item.workers.some((w) => w.status === 'online')
+                          ? 'running'
+                          : 'stopped'
+                      }
+                    />
+                    {servers.some((node) => node.id === item.connector_id) && (
+                      <Button
+                        onClick={() =>
+                          setAdding({
+                            server: item.connector_id,
+                            container: item.name,
+                            direct: true,
+                          })
+                        }
+                      >
+                        Open to the internet
+                      </Button>
+                    )}
+                  </Row>
+                ))}
+              </RowList>
+            </Section>
+          )}
           {!found.containers.length &&
+            !processes.length &&
             found.servers.every((server) => server.discovery) && (
               <Nothing title="Every container belongs to an app" />
             )}
@@ -394,16 +451,29 @@ export function PublicAccessPage({
             <TunnelForm
               key={JSON.stringify(adding)}
               start={adding}
-              members={members}
               servers={servers}
               zones={zones}
               containers={data?.containers ?? []}
               busy={mesh.busy}
-              act={async (...input) => {
-                const done = await mesh.act(...input)
-                if (done) setAdding(undefined)
-                return done
-              }}
+              open={(body, zone) =>
+                void mesh.run('save', async () => {
+                  const { id } = await api<{ id: string }>(
+                    '/tunnels',
+                    'POST',
+                    body,
+                  )
+                  setAdding(undefined)
+                  mesh.refresh()
+                  if (zone)
+                    await api(`/tunnels/${id}/dns`, 'POST', { zone }).catch(
+                      (e: Error) => {
+                        throw new Error(
+                          `It was added, but its DNS record was not: ${e.message}`,
+                        )
+                      },
+                    )
+                })
+              }
             />
           )}
         </DialogContent>

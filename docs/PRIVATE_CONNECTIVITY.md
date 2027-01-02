@@ -8,8 +8,9 @@ open in its provider's firewall. Servers behind a home router leave the address 
 Two such servers reach each other through one that has an address, which then forwards
 their traffic and can read it, so use HTTPS or client-side encryption for sensitive data.
 
-- **Domains**: when adding a domain, choose which server visitors arrive at. It can differ
-  from the server that runs the service.
+- **Domains**: visitors arrive at the server that runs the service. If that one has no
+  public address here and another server does, they arrive at that one instead. You can
+  choose another server when adding the domain.
 - **Shared services**: publish one address or container, such as storage at home, on a port
   of the private network. Add the Docker network `kloud-mesh` to a service and connect to
   `kloud-mesh:<port>`. S3 backup destinations accept `http://kloud-mesh:<port>`.
@@ -24,13 +25,30 @@ Linux kernel with WireGuard (5.6 or newer). Set `MESH_ENABLED=false` in a connec
 
 ### Tunnels
 
-Add both servers to the network, then open a tunnel under **Tunnels**. Presets fill in the
-usual port for Jellyfin and Minecraft. The service can be a container, a program running
-directly on the server, or another device in that server's network. The home side only
-dials out, so nothing is opened on the home router.
+Open one under **Public access**. Presets fill in the usual port for Jellyfin and Minecraft.
+The service can be a container, a program running directly on the server, such as an app of
+PM2, or another device in that server's network.
+
+- **On a public server** visitors go straight to the server that runs the service, and its
+  own NGINX answers. Nothing passes through the dashboard or another server.
+- **On a server without a public address**, such as one at home, they arrive at a public
+  server that is in the private network. The home side only dials out, so nothing is opened
+  on the home router.
+
+The server that runs the service joins the private network by itself, without opening a
+port, because the same containers carry the traffic within one server.
+
+A program on the server itself may listen on `127.0.0.1` only, and the firewall does not
+have to let containers in. A small `kloud-mesh-host` container on the server's own network
+passes on the TCP ports you chose, and no others. Such a program sees connections from
+`127.0.0.1`, so one that trusts local visitors without a password needs its own login or
+the login that Kloud can put in front of a domain. UDP programs must also listen on the
+address of the Docker bridge, or on all addresses.
 
 - **Domains** go through NGINX with a free certificate, WebSockets, long streams and
-  uploads of any size. Point the DNS record at the public server first. After a failed
+  uploads of any size. Kloud makes the DNS record when the domain is in a connected
+  Cloudflare account and no record for the name exists. Otherwise point it at the server
+  where visitors arrive. After a failed
   certificate, Kloud waits 15 minutes before trying again. For Jellyfin, add the
   address of the `kloud-mesh` container under **Known proxies**, so it sees who connects.
 - **Ports** from 1024 up are opened by a `kloud-ports` container on the public server's

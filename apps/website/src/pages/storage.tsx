@@ -15,7 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '../components/ui/table'
-import { Nothing, Page, Row, RowList, Section } from '../page'
+import { Filters, Nothing, Page, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, appHref, ownSpace, useWorkspace } from '../workspace'
 import { cn } from '@/lib/utils'
@@ -412,17 +412,17 @@ export function StorageList({ server: only }: { server?: string }) {
         </div>
       )}
       {!!everything.length && (
-        <div className="flex flex-wrap items-center gap-3">
+        <Filters>
           <Input
             type="search"
             aria-label="Filter volumes"
             placeholder="Filter by volume, app or server"
-            className="desk:max-w-[340px] max-desk:basis-full"
+            className="max-sm:col-span-2 sm:max-w-[340px]"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
           {!only && servers.size > 1 && (
-            <div className="min-w-[140px] flex-1 desk:max-w-44">
+            <div>
               <SearchSelect
                 aria-label="Server"
                 value={chosen}
@@ -437,7 +437,7 @@ export function StorageList({ server: only }: { server?: string }) {
               </SearchSelect>
             </div>
           )}
-          <div className="min-w-[140px] flex-1 desk:max-w-44">
+          <div>
             <SearchSelect
               aria-label="Order"
               value={sort}
@@ -447,7 +447,7 @@ export function StorageList({ server: only }: { server?: string }) {
               <option value="name">By name</option>
             </SearchSelect>
           </div>
-        </div>
+        </Filters>
       )}
       {!shown && (
         <Nothing

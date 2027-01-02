@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from '../components/ui/table'
-import { activeTab, Nothing, Page, Section } from '../page'
+import { activeTab, Filters, Nothing, Page, Section } from '../page'
 import { useAction } from '../use-action'
 import {
   appHref,
@@ -89,19 +89,19 @@ export function AppsPage({ tab: wanted }: { tab?: string }) {
     >
       <ErrorMessage message={action.error} />
       {!!apps.length && (
-        <div className="flex flex-wrap items-center gap-3">
+        <Filters>
           <Input
             type="search"
             aria-label="Filter apps"
             placeholder="Filter by name, address or server"
-            className="max-w-[340px]"
+            className="max-sm:col-span-2 sm:max-w-[340px]"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
           />
           <span role="status" className="text-[13px] text-dim">
             {shown.length} of {apps.length}
           </span>
-        </div>
+        </Filters>
       )}
       {list && !apps.length && !groups.length && (
         <Nothing title="No apps yet">

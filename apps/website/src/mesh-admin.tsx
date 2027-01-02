@@ -19,6 +19,10 @@ export interface MeshServer {
   host: string | null
   supported: boolean
   cloudflare?: boolean
+  /** Whether Kloud's NGINX runs there. */
+  proxy?: boolean
+  /** Where a DNS record for this server points. */
+  dns_address?: string | null
   online: boolean
   suggested: string | null
   enabled: boolean

@@ -1,4 +1,5 @@
 import { describeSteps, failureReason } from './deploy-steps.js'
+import { sourceCommitUrl } from './commit-link.js'
 import { safeRunLog } from './run-log.js'
 import type { PoolClient } from 'pg'
 import { dispatchSecrets } from './build-inputs.js'
@@ -106,6 +107,10 @@ async function requireSingleQueuedHost(
     })
 }
 
+const describeRun = (run: any, source: any) => ({
+  steps: describeSteps(run, ['github', 'static'].includes(source.type)),
+  commit_url: sourceCommitUrl(source, run.commit),
+})
 export const platform = new Hono<Env>()
 platform.use('*', requireUser)
 const base = '/projects/:project/services/:service'
@@ -123,7 +128,7 @@ platform.get('/projects/:project/hosts', async (c) => {
   const servers = await allowedServers(pool, c.req.param('project'))
   const hosts = (
     await pool.query(
-      'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
+      'SELECT id,name,host,seen,capabilities,public_addresses,dns_targets,private_addresses,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id) AS mesh,EXISTS(SELECT 1 FROM mesh_nodes n WHERE n.connector_id=connectors.id AND n.endpoint IS NOT NULL) AS mesh_public FROM connectors WHERE NOT revoked AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name',
       [servers],
     )
   ).rows
@@ -171,10 +176,7 @@ platform.get(`${base}/configuration`, async (c) => {
     revisions: rows,
     runs: runs.map(({ encrypted_config, ...run }) => ({
       ...run,
-      steps: describeSteps(
-        run,
-        ['github', 'static'].includes(unseal(encrypted_config).source.type),
-      ),
+      ...describeRun(run, unseal(encrypted_config).source),
       reason: run.status === 'failed' ? failureReason(run.log) : null,
     })),
     can_reveal: access.allows('reveal', c.req.param('service')),

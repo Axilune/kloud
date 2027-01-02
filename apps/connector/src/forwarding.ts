@@ -36,10 +36,12 @@ export async function startListener(
       const header = options.proxyProtocol
         ? `PROXY ${client.remoteFamily === 'IPv6' ? 'TCP6' : 'TCP4'} ${client.remoteAddress} ${client.localAddress} ${client.remotePort} ${client.localPort}\r\n`
         : ''
-      const upstream = net.createConnection({
-        host: address,
-        port: config.target_port,
-      })
+      const upstream = net.createConnection(
+        // A socket file leads to a program on the server itself.
+        address.startsWith('/')
+          ? { path: address }
+          : { host: address, port: config.target_port },
+      )
       clients.add(upstream)
       upstream.setTimeout(10000, () => {
         if (upstream.connecting) upstream.destroy()

@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { ErrorMessage, useLive, useNow } from '../components'
+import { CommitMenu } from '../components/commit-menu'
 import { runState, StateMark } from '../components/state-mark'
 import { Card, TableCard } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
@@ -24,7 +25,7 @@ import {
   type Deployment,
   type DeploymentDetail,
 } from '../deployments'
-import { Facts, Nothing, Page, Section } from '../page'
+import { Facts, Filters, Nothing, Page, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago, deployApp, duration, ownSpace, useWorkspace } from '../workspace'
 
@@ -98,9 +99,7 @@ export function DeploymentTable({
                   {(row.commit || row.message) && (
                     <span className="flex max-w-64 min-w-0 items-baseline gap-1.5 text-[13px] text-dim">
                       {row.commit && (
-                        <code className="text-[12.5px]">
-                          {row.commit.slice(0, 7)}
-                        </code>
+                        <CommitMenu commit={row.commit} url={row.commit_url} />
                       )}
                       <span
                         className="truncate"
@@ -177,7 +176,7 @@ export function DeploymentsPage() {
   const filtered = !!(app || server || result)
   return (
     <Page title="Deployments" error={error}>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Filters>
         {spaces.length > 1 && (
           <SearchSelect
             aria-label="Space"
@@ -239,7 +238,7 @@ export function DeploymentsPage() {
           <option value="succeeded">Deployed</option>
           <option value="failed">Failed</option>
         </SearchSelect>
-      </div>
+      </Filters>
       {!!running.length && (
         <Section title="Now">
           <DeploymentTable rows={running} spaces={!chosen} />
@@ -405,7 +404,9 @@ export function DeploymentPage({ id }: { id: string }) {
             (!!run.commit || !!run.message) && [
               'Commit',
               <>
-                {run.commit && <code>{run.commit.slice(0, 7)}</code>}{' '}
+                {run.commit && (
+                  <CommitMenu commit={run.commit} url={run.commit_url} />
+                )}{' '}
                 {run.message}
               </>,
             ],

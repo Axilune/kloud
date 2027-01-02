@@ -25,7 +25,7 @@ const host = (id: string, name: string) => ({
   public_addresses: null,
   agent_status: null,
 })
-const app = (slug: string, name: string, more: object = {}) => ({
+export const app = (slug: string, name: string, more: object = {}) => ({
   type: 'service',
   project: 'shop',
   slug,

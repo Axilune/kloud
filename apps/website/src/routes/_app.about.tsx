@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
+import { CommitMenu } from '../components/commit-menu'
 import { Card } from '../components/ui/card'
 import { useKloudVersion, versionName } from '../kloud-version'
 import { Facts, Page } from '../page'
@@ -18,15 +19,11 @@ function About() {
             ['Version', now ? versionName(now) : ''],
             !!now?.revision && [
               'Commit',
-              <a
+              <CommitMenu
                 key="commit"
-                href={`https://github.com/Axilune/kloud/commit/${now.revision}`}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono underline underline-offset-4"
-              >
-                {now.revision.slice(0, 7)}
-              </a>,
+                commit={now.revision}
+                url={`https://github.com/Axilune/kloud/commit/${now.revision}`}
+              />,
             ],
             [
               'What changed',

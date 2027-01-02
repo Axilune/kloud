@@ -22,6 +22,8 @@ export interface Host extends ServerAddresses {
   capabilities: string[]
   seen: string | null
   mesh?: boolean
+  /** In the private network with a public address. */
+  mesh_public?: boolean
 }
 export const emptyRuntime: RuntimeConfig = {
   environment: {},

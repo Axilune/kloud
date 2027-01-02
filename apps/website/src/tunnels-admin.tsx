@@ -42,13 +42,25 @@ interface Member {
   name: string
   endpoint: string | null
   enabled?: boolean
+  supported?: boolean
   cloudflare?: boolean
+  proxy?: boolean
+  dns_address?: string | null
 }
 interface Zone {
   id: string
   name: string
 }
 const throughCloudflare = 'cloudflare'
+
+/**
+ * Visitors go straight to the server that runs it, unless only another one has
+ * a public address.
+ */
+export function arrivesAt(runsOn: Member | undefined, others: Member[]) {
+  if (!runsOn || !runsOn.enabled || runsOn.endpoint) return runsOn
+  return others.find((member) => member.endpoint) ?? runsOn
+}
 
 const presets = {
   web: { label: 'Website or web app', entry: 'domain', port: '' },
@@ -69,12 +81,11 @@ export function describeTarget(target: MeshSharedTarget) {
 }
 
 export function TunnelForm({
-  members,
   servers,
   zones,
   containers,
   busy,
-  act,
+  open: save,
   start,
 }: {
   /** What to fill in when the form opens. */
@@ -83,54 +94,64 @@ export function TunnelForm({
     server?: string
     container?: string
     port?: number | null
+    direct?: boolean
   }
-  members: Member[]
   servers: Member[]
   zones: Zone[]
   containers: MeshContainer[]
   busy: boolean
-  act: (path: string, method: string, body?: unknown) => Promise<boolean>
+  /** The zone is where its DNS record goes, when Kloud makes it. */
+  open: (body: unknown, zone?: string) => void
 }) {
-  const open = members.find((member) => member.endpoint)
   const [preset, setPreset] = useState<Preset>(start?.preset ?? 'web'),
     [name, setName] = useState(start?.container ?? ''),
     [runsOn, setRunsOn] = useState(
-      start?.server ??
-        (
-          members.find((member) => !member.endpoint) ??
-          members[0] ??
-          servers[0]!
-        ).id,
+      servers.find((member) => member.id === start?.server)?.id ??
+        servers[0]!.id,
     ),
-    [entryServer, setEntryServer] = useState(
-      (open ?? members[0])?.id ?? throughCloudflare,
-    ),
+    // Empty until someone chooses, so it follows the server above.
+    [entryServer, setEntryServer] = useState(''),
+    [hostname, setHostname] = useState(''),
+    [record, setRecord] = useState(true),
     [error, setError] = useState(''),
-    [kind, setKind] = useState<MeshTarget['kind']>('container'),
+    [kind, setKind] = useState<MeshTarget['kind']>(
+      start?.direct ? 'server' : 'container',
+    ),
     [port, setPort] = useState(String(start?.port ?? '')),
     [publicPort, setPublicPort] = useState(''),
     [https, setHttps] = useState(true),
     [proxyProtocol, setProxyProtocol] = useState(false)
   const { entry } = presets[preset]
   const server = servers.find((member) => member.id === runsOn)
-  const entries = server?.enabled === false ? [] : members
+  // The server itself joins the private network when it is not in there yet.
+  const entries =
+    server?.enabled || server?.supported
+      ? servers.filter(
+          (member) =>
+            (member.enabled || member.id === runsOn) &&
+            (entry !== 'domain' || member.proxy !== false),
+        )
+      : []
   const cloudflare =
     entry === 'domain' && !!server?.cloudflare && zones.length > 0
   const visitors =
-    entryServer === throughCloudflare
-      ? cloudflare
-        ? throughCloudflare
-        : (entries[0]?.id ?? '')
-      : entries.length
-        ? entryServer
-        : cloudflare
-          ? throughCloudflare
-          : ''
+    entryServer === throughCloudflare && cloudflare
+      ? throughCloudflare
+      : ((
+          entries.find((member) => member.id === entryServer) ??
+          entries.find(
+            (member) => member.id === arrivesAt(server, entries)?.id,
+          ) ??
+          entries[0]
+        )?.id ?? (cloudflare ? throughCloudflare : ''))
+  const arrival = servers.find((member) => member.id === visitors)
+  const address_ = hostname.trim().toLowerCase(),
+    zone = matchingZone(zones, address_)
+  const makesRecord = !!zone && !!arrival?.dns_address
   const available = containers.filter((item) => item.connector_id === runsOn)
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    const element = e.currentTarget
-    const form = new FormData(element)
+    const form = new FormData(e.currentTarget)
     const text = (key: string) => String(form.get(key) ?? '').trim()
     const target =
       kind === 'server'
@@ -139,34 +160,30 @@ export function TunnelForm({
           ? { kind, container: text('host'), port: Number(port) }
           : { kind, host: text('host'), port: Number(port) }
     setError('')
-    const hostname = text('hostname').toLowerCase(),
-      zone = matchingZone(zones, hostname)
     if (visitors === throughCloudflare && !zone)
       return setError(
         `Use a name in one of your Cloudflare domains: ${zones.map((z) => z.name).join(', ')}`,
       )
-    if (
-      await act('/tunnels', 'POST', {
+    save(
+      {
         name,
         connector_id: runsOn,
         entry_connector: visitors === throughCloudflare ? runsOn : visitors,
         target,
         entry:
           visitors === throughCloudflare
-            ? { kind: 'cloudflare', hostname, zone: zone!.id }
+            ? { kind: 'cloudflare', hostname: address_, zone: zone!.id }
             : entry === 'domain'
-              ? { kind: 'domain', hostname, https }
+              ? { kind: 'domain', hostname: address_, https }
               : {
                   kind: 'port',
                   protocol: entry,
                   port: Number(publicPort),
                   proxy_protocol: entry === 'tcp' && proxyProtocol,
                 },
-      })
-    ) {
-      element.reset()
-      setName('')
-    }
+      },
+      entry === 'domain' && makesRecord && record ? zone!.id : undefined,
+    )
   }
   return (
     <Form onSubmit={submit}>
@@ -289,6 +306,7 @@ export function TunnelForm({
               {entries.map((member) => (
                 <option key={member.id} value={member.id}>
                   {member.name}
+                  {member.id === runsOn ? ' (the same server)' : ''}
                 </option>
               ))}
               {cloudflare && (
@@ -297,12 +315,15 @@ export function TunnelForm({
                 </option>
               )}
             </SearchSelect>
-            {!visitors && (
-              <FieldDescription>
-                Add this server to the network first. Cloudflare can only be
-                used for websites.
-              </FieldDescription>
-            )}
+            <FieldDescription>
+              {!visitors
+                ? "Update this server's connector first. Cloudflare can only be used for websites."
+                : arrival && arrival.id !== runsOn
+                  ? `${arrival.name} passes them on over the private network.`
+                  : arrival
+                    ? `They go straight to ${arrival.name}, which has to be reachable from the internet.`
+                    : 'The server needs no open port.'}
+            </FieldDescription>
           </Field>
           {entry === 'domain' ? (
             <Field>
@@ -311,12 +332,18 @@ export function TunnelForm({
                 id="tunnel-hostname"
                 name="hostname"
                 required
+                autoComplete="off"
+                spellCheck={false}
                 placeholder="media.example.com"
+                value={hostname}
+                onChange={(e) => setHostname(e.target.value)}
               />
               <FieldDescription>
                 {visitors === throughCloudflare
                   ? 'Kloud creates the DNS record. Cloudflare provides HTTPS.'
-                  : 'Point its DNS record at that server first.'}
+                  : makesRecord && record
+                    ? `Kloud points it at ${arrival!.dns_address}. A record that exists is left alone.`
+                    : `Point its DNS record at ${arrival?.dns_address ?? 'that server'} first.`}
               </FieldDescription>
             </Field>
           ) : (
@@ -350,6 +377,18 @@ export function TunnelForm({
             </FieldLabel>
           </Field>
         )}
+        {entry === 'domain' && makesRecord && (
+          <Field orientation="horizontal">
+            <Checkbox
+              id="tunnel-record"
+              checked={record}
+              onCheckedChange={(value) => setRecord(value === true)}
+            />
+            <FieldLabel htmlFor="tunnel-record">
+              Create the DNS record in Cloudflare
+            </FieldLabel>
+          </Field>
+        )}
         {entry === 'tcp' && (
           <Field orientation="horizontal">
             <Checkbox
@@ -371,9 +410,9 @@ export function TunnelForm({
           </Field>
         )}
         <ErrorMessage message={error} />
-        <Button disabled={!visitors}>
+        <Button variant="primary" className="self-start" disabled={!visitors}>
           <Plus data-icon="inline-start" />
-          Open tunnel
+          Open to the internet
         </Button>
       </FieldSet>
     </Form>

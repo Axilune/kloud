@@ -5,6 +5,15 @@ export const Route = createFileRoute('/_app/public-access')({
   component: Page,
 })
 function Page() {
-  const { tab, kind } = Route.useSearch()
-  return <PublicAccessPage tab={tab} kind={kind} />
+  const { tab, kind, server, name } = Route.useSearch()
+  return (
+    <PublicAccessPage
+      // Another app to open starts with its own form.
+      key={`${kind}/${server}/${name}`}
+      tab={tab}
+      kind={kind}
+      server={server}
+      name={name}
+    />
+  )
 }

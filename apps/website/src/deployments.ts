@@ -19,6 +19,8 @@ export interface Deployment {
   started: string | null
   finished: string | null
   commit: string | null
+  /** Where the commit can be read, if Kloud knows. */
+  commit_url?: string | null
   message: string | null
   manual: boolean
   actor: string | null

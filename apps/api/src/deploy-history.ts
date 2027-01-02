@@ -3,6 +3,7 @@ import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { requireUser, type Env, type User } from './auth.js'
+import { commitUrl, sourceCommitUrl } from './commit-link.js'
 import { pool } from './db.js'
 import { cancelledLog, describeSteps, failureReason } from './deploy-steps.js'
 import { hasServer } from './permissions.js'
@@ -93,6 +94,36 @@ async function details(rows: Deployment[]) {
   return found
 }
 
+/** Where the commit of each deployment can be read, by its id. */
+async function commitUrls(
+  rows: (Deployment & { commit: string | null })[],
+): Promise<Map<string, string | null>> {
+  const from = (kind: string) =>
+    rows.filter((row) => row.commit && row.kind === kind)
+  const [revisions, builds] = await Promise.all([
+    pool.query(
+      'SELECT id,encrypted_config FROM service_revisions WHERE id=ANY($1)',
+      [[...new Set(from('run').map((row) => row.revision))]],
+    ),
+    pool.query('SELECT id,config FROM deployment_builds WHERE id=ANY($1)', [
+      from('build').map((row) => row.id),
+    ]),
+  ])
+  // A newer revision can use another repository than the one deployed then.
+  const sources = new Map(
+    revisions.rows.map((row) => [row.id, unseal(row.encrypted_config).source]),
+  )
+  const configs = new Map(builds.rows.map((row) => [row.id, row.config]))
+  return new Map(
+    rows.map((row) => [
+      row.id,
+      row.kind === 'run'
+        ? sourceCommitUrl(sources.get(row.revision), row.commit)
+        : commitUrl(configs.get(row.id), row.commit),
+    ]),
+  )
+}
+
 export const deployHistory = new Hono<Env>()
 deployHistory.use('/deployments', requireUser)
 deployHistory.use('/deployments/*', requireUser)
@@ -139,8 +170,13 @@ deployHistory.get('/deployments', async (c) => {
       scope(c.get('user')),
     )
   ).rows
+  const shown = rows.slice(0, query.limit)
+  const urls = await commitUrls(shown)
   return c.json({
-    deployments: rows.slice(0, query.limit),
+    deployments: shown.map((row) => ({
+      ...row,
+      commit_url: urls.get(row.id) ?? null,
+    })),
     more: rows.length > query.limit,
     servers,
   })
@@ -202,6 +238,7 @@ deployHistory.get('/deployments/:id', async (c) => {
   const more = (await details([row])).get(id)
   return c.json({
     ...row,
+    commit_url: (await commitUrls([row])).get(id) ?? null,
     log: more?.log ?? '',
     steps: more?.steps ?? [],
     reason: row.status === 'failed' ? failureReason(more?.log ?? '') : null,

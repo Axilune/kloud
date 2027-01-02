@@ -120,6 +120,17 @@ clear logs, or change the saved boot list. A saved app may consequently return
 after PM2 resurrection. Partial results identify unsuccessful workers. Timeout or
 disconnect can leave an unknown outcome: inspect host state before retrying.
 
+## Give an app a domain
+
+Open the app under **Servers / PM2** and choose **Give it a domain**, or open **Public
+access / Found on your servers**. Enter the port the app listens on and its domain. PM2
+keeps running the app; Kloud only passes visitors on, with the same HTTPS, login and
+certificate choices as for any other domain. The app may listen on `127.0.0.1` only.
+
+This needs the connector in Docker on that server with `DOCKER_ENABLED`, `MESH_ENABLED` and
+`PROXY_ENABLED` on, and the right to manage servers, because it can reach any port. See
+[Tunnels](PRIVATE_CONNECTIVITY.md#tunnels). If nothing listens on the port, the page says so.
+
 ## Logs and troubleshooting
 
 The default **Combined live** view captures stdout and stderr from the PM2 event

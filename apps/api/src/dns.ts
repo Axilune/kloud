@@ -640,8 +640,15 @@ export async function ensureDomainDns(
       message:
         'DNS create permission required for this hostname and record type. Configure DNS manually or request delegation.',
     })
-  const client = provider(access.zone)
-  const existing = (await client.records(access.zone.external_id)).filter(
+  return addRecord(access.zone, body)
+}
+/** Never touches a record that already exists. */
+async function addRecord(
+  zone: Zone,
+  body: ReturnType<typeof dnsRecordSchema.parse>,
+) {
+  const client = provider(zone)
+  const existing = (await client.records(zone.external_id)).filter(
     (record) =>
       dnsName(record.name) === body.name &&
       (record.type === body.type || record.type === 'CNAME'),
@@ -651,7 +658,7 @@ export async function ensureDomainDns(
       existing.every(
         (record) =>
           record.type === body.type &&
-          sameAddress(record.content, input.content) &&
+          sameAddress(record.content, body.content ?? '') &&
           !record.proxied,
       )
     )
@@ -661,6 +668,25 @@ export async function ensureDomainDns(
         'Conflicting DNS records were preserved. Review them in Cloud DNS and explicitly update them with DNS update permission.',
     })
   }
-  await client.create(access.zone.external_id, body)
+  await client.create(zone.external_id, body)
   return { unchanged: false }
+}
+/** Points a new name at a server, in a zone of the whole Kloud. */
+export async function pointAtServer(
+  db: Pick<PoolClient, 'query'>,
+  actor: User,
+  zone: string,
+  hostname: string,
+  address: string,
+) {
+  return addRecord(
+    await publishingZone(db, actor, null, zone, hostname),
+    dnsRecordSchema.parse({
+      type: 'A',
+      name: dnsName(hostname),
+      content: address,
+      ttl: 1,
+      proxied: false,
+    }),
+  )
 }

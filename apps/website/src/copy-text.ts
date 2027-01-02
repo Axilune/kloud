@@ -9,8 +9,10 @@ export async function copyText(text: string) {
   field.value = text
   field.readOnly = true
   field.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
-  // An open window keeps the focus inside itself, so the field goes there.
-  ;(before?.closest('[role="dialog"]') ?? document.body).append(field)
+  // An open window or menu keeps the focus inside itself, so the field goes there.
+  ;(before?.closest('[role="dialog"],[role="menu"]') ?? document.body).append(
+    field,
+  )
   field.select()
   const copied = document.execCommand('copy')
   field.remove()
