@@ -190,6 +190,55 @@ test('what someone can do is picked per app', async ({ page }) => {
     expect(calls[0]!.body.service_grants).toContainEqual(grant)
 })
 
+test('rights on databases are read as a sentence, and saved for one person', async ({
+  page,
+}) => {
+  const grants = '/projects/shop/databases/access/grants'
+  const { calls } = await workspace(page, {
+    answers: {
+      ...answers,
+      [`GET ${grants}`]: [
+        { user_id: member, resource: null, capability: 'read' },
+        { user_id: member, resource: database, capability: 'read' },
+        { user_id: member, resource: database, capability: 'backup' },
+      ],
+    },
+  })
+  await page.goto('/projects/shop?tab=access')
+  const row = page.getByRole('listitem').filter({ hasText: 'Aiko' })
+  await expect(row).toContainText('See every database. Back up Data.')
+  await row
+    .getByRole('button', { name: 'Change database rights of Aiko' })
+    .click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('checkbox', { name: 'Restore it' }).click()
+  // Every other right includes seeing it.
+  await expect(dialog.getByRole('checkbox', { name: 'See it' })).toBeDisabled()
+  await dialog.getByRole('combobox', { name: 'For' }).click()
+  await page.getByRole('option', { name: 'Data', exact: true }).click()
+  await expect(
+    dialog.getByRole('checkbox', { name: 'Choose where backups go' }),
+  ).toBeDisabled()
+  await dialog.getByRole('checkbox', { name: 'Back it up' }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toMatchObject([
+    {
+      method: 'PUT',
+      path: grants,
+      body: {
+        user_id: member,
+        grants: [
+          { resource: null, capability: 'read' },
+          { resource: database, capability: 'read' },
+          { resource: null, capability: 'restore' },
+        ],
+      },
+    },
+  ])
+})
+
 test('someone new gets everything in a project, and a link to send', async ({
   page,
 }) => {

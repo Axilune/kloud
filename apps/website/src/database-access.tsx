@@ -1,180 +1,270 @@
-import { SearchSelect } from './components/ui/search-select'
-import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
-import { FieldSet, Field, FieldLabel } from '@/components/ui/field'
-import { useEffect, useState } from 'react'
-import { api } from './api'
-import { ErrorMessage, usePolling } from './components'
-import { Card } from './components/ui/card'
+import { Database } from 'lucide-react'
+import { useState } from 'react'
+import { api, type ProjectAccess, type ProjectMember } from './api'
+import { ErrorMessage, useLive } from './components'
 import { Button, Checkbox } from './components/ui/controls'
-const capabilities = [
-  'read',
-  'manage',
-  'backup',
-  'restore',
-  'destinations',
-  'reveal',
+import { DialogFooter } from './components/ui/dialog'
+import {
+  Field,
+  FieldDescription,
+  FieldLabel,
+  FieldSet,
+} from './components/ui/field'
+import { Form } from './components/ui/form'
+import { SearchSelect } from './components/ui/search-select'
+import { Row, RowList, Section } from './page'
+import { Modal } from './pages/database-backups'
+import { useAction } from './use-action'
+
+const rights = [
+  {
+    capability: 'read',
+    label: 'See it',
+    detail: 'Its state, log and backups. Part of every other right.',
+    verb: 'See',
+  },
+  {
+    capability: 'manage',
+    label: 'Run it',
+    detail: 'Start, stop and change it. Adding one needs all databases.',
+    verb: 'Run',
+  },
+  {
+    capability: 'backup',
+    label: 'Back it up',
+    detail: 'Make backups, and set when they are made.',
+    verb: 'Back up',
+  },
+  {
+    capability: 'restore',
+    label: 'Restore it',
+    detail:
+      'Put a backup back. Restoring from a file into a new database needs all databases.',
+    verb: 'Restore',
+  },
+  {
+    capability: 'destinations',
+    label: 'Choose where backups go',
+    detail: 'Change the places that all databases share.',
+    verb: 'Choose the backup places of',
+  },
+  {
+    capability: 'reveal',
+    label: 'Show the login',
+    detail: 'The address with its password. Deploying an app does not show it.',
+    verb: 'Show the login of',
+  },
 ] as const
-const labels: Record<(typeof capabilities)[number], string> = {
-  read: 'View database status, logs and backup history',
-  manage: 'Create and operate databases',
-  backup: 'Run backups and configure policies',
-  restore: 'Import archives and restore into new databases',
-  destinations: 'Administer backup destinations',
-  reveal: 'Reveal database connection credentials',
-}
-interface Grant {
+interface DatabaseGrant {
   user_id: string
+  /** Null is every database of the project. */
   resource: string | null
-  capability: (typeof capabilities)[number]
+  capability: (typeof rights)[number]['capability']
 }
+type Right = Omit<DatabaseGrant, 'user_id'>
+interface Resource {
+  id: string
+  name: string
+}
+
+/** In words, such as "See every database. Back up Data." */
+function describe(grants: Right[], resources: Resource[]) {
+  const implied = (grant: Right) =>
+    grant.capability === 'read' &&
+    grants.some(
+      (other) =>
+        other.capability !== 'read' && other.resource === grant.resource,
+    )
+  const sentences = rights.flatMap(({ capability, verb }) => {
+    const found = grants.filter(
+      (grant) => grant.capability === capability && !implied(grant),
+    )
+    if (found.some((grant) => grant.resource === null))
+      return [`${verb} every database`]
+    const names = found.flatMap(
+      (grant) =>
+        resources.find((item) => item.id === grant.resource)?.name ?? [],
+    )
+    return names.length ? [`${verb} ${names.join(', ')}`] : []
+  })
+  return sentences.length ? `${sentences.join('. ')}.` : 'Nothing yet'
+}
+
+/** What each person of a project may do with its databases. */
 export function DatabaseAccess({
   project,
   resources,
 }: {
   project: string
-  resources: { id: string; name: string }[]
+  resources: Resource[]
 }) {
-  const base = `/projects/${project}/databases`
+  const path = `/projects/${project}/databases/access/grants`
   const [refresh, setRefresh] = useState(0),
-    [member, setMember] = useState(''),
-    [target, setTarget] = useState(''),
-    [checked, setChecked] = useState<string[]>([]),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false),
-    [saved, setSaved] = useState(false),
-    [dirty, setDirty] = useState(false)
-  const { data: access } = usePolling<{
-    members: { id: string; username: string }[]
-  }>(`/projects/${project}/access`)
-  const { data: grants, error: loadError } = usePolling<Grant[]>(
-    `${base}/access/grants`,
-    refresh,
+    [changing, setChanging] = useState<ProjectMember>()
+  const { data: access, error: accessError } = useLive<ProjectAccess>(
+    `/projects/${project}/access`,
   )
-  useEffect(() => {
-    if (dirty) return
-    setChecked(
-      (grants ?? [])
-        .filter((g) => g.user_id === member && g.resource === (target || null))
-        .map((g) => g.capability),
-    )
-    setSaved(false)
-  }, [grants, member, target, dirty])
-  async function save() {
-    setBusy(true)
-    setError('')
-    setSaved(false)
-    try {
-      await api(`${base}/access/grants`, 'PUT', {
-        user_id: member,
-        grants: [
-          ...(grants ?? [])
-            .filter(
-              (g) => g.user_id === member && g.resource !== (target || null),
-            )
-            .map(({ resource, capability }) => ({ resource, capability })),
-          ...checked.map((capability) => ({
-            resource: target || null,
-            capability,
-          })),
-        ],
-      })
-      setDirty(false)
-      setRefresh((n) => n + 1)
-      setSaved(true)
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : 'Unable to save database access',
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { data: grants, error } = useLive<DatabaseGrant[]>(path, refresh)
+  const of = (member: ProjectMember) =>
+    (grants ?? [])
+      .filter((grant) => grant.user_id === member.id)
+      .map(({ resource, capability }) => ({ resource, capability }))
+  // Who manages the project has every right already.
+  const members = access?.members.filter((member) => member.role !== 'admin')
   return (
-    <Card className="flex flex-col gap-3">
-      <CardHeader>
-        <CardTitle asChild>
-          <h2 className="font-semibold">Database permissions</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <p className="text-xs text-muted-foreground">
-          Project administrators have all database rights. Teammates receive
-          only explicit grants; ordinary app deployment access does not reveal
-          database credentials.
-        </p>
-        <ErrorMessage message={error || loadError} />
-        <FieldSet disabled={busy} className="flex flex-col gap-3">
-          <Field>
-            <FieldLabel>Project member</FieldLabel>
-            <SearchSelect
-              value={member}
-              onChange={(e) => {
-                setDirty(false)
-                setMember(e.target.value)
-              }}
+    <Section
+      title="Rights on databases"
+      description="Who manages the project can do everything with its databases. Everyone else needs a right for it."
+    >
+      <ErrorMessage message={error || accessError} />
+      {members && grants && (
+        <RowList>
+          {members.map((member) => (
+            <Row
+              key={member.id}
+              icon={
+                <Database
+                  className="size-4 shrink-0 self-center text-muted-foreground"
+                  aria-hidden="true"
+                />
+              }
+              title={member.name}
+              detail={describe(of(member), resources)}
             >
-              <option value="">Select a member</option>
-              {access?.members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.username}
-                </option>
-              ))}
-            </SearchSelect>
-          </Field>
+              <Button
+                size="sm"
+                aria-label={`Change database rights of ${member.name}`}
+                onClick={() => setChanging(member)}
+              >
+                Change
+              </Button>
+            </Row>
+          ))}
+          {!members.length && (
+            <Row
+              title="Nobody needs one"
+              detail="Everyone in this project manages it."
+            />
+          )}
+        </RowList>
+      )}
+      {changing && (
+        <RightsDialog
+          path={path}
+          member={changing}
+          saved={of(changing)}
+          resources={resources}
+          onClose={() => setChanging(undefined)}
+          onSaved={() => {
+            setChanging(undefined)
+            setRefresh((n) => n + 1)
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+function RightsDialog({
+  path,
+  member,
+  saved,
+  resources,
+  onClose,
+  onSaved,
+}: {
+  path: string
+  member: ProjectMember
+  saved: Right[]
+  resources: Resource[]
+  onClose: () => void
+  onSaved: () => void
+}) {
+  // Kept for all databases at once, so choosing another one loses nothing.
+  const [grants, setGrants] = useState(saved),
+    // Starts where this person has rights, so that they do not look missing.
+    [target, setTarget] = useState(
+      saved.some((grant) => grant.resource === null)
+        ? ''
+        : (saved[0]?.resource ?? ''),
+    )
+  const action = useAction(onSaved)
+  const resource = target || null
+  const here = grants.filter((grant) => grant.resource === resource)
+  const has = (capability: Right['capability']) =>
+    here.some((grant) => grant.capability === capability)
+  const more = here.some((grant) => grant.capability !== 'read')
+  return (
+    <Modal
+      title={`What ${member.name} can do with databases`}
+      description="Rights on all databases also count for those that are added later."
+      onClose={() => !action.busy && onClose()}
+    >
+      <Form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void action.run('save', () =>
+            api(path, 'PUT', { user_id: member.id, grants }),
+          )
+        }}
+      >
+        <ErrorMessage message={action.error} />
+        <FieldSet disabled={!!action.busy} className="flex flex-col gap-4">
           <Field>
-            <FieldLabel>Database scope</FieldLabel>
+            <FieldLabel>For</FieldLabel>
             <SearchSelect
               value={target}
-              onChange={(e) => {
-                setDirty(false)
-                setTarget(e.target.value)
-              }}
+              onChange={(event) => setTarget(event.target.value)}
             >
-              <option value="">All databases in this project</option>
-              {resources.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.name}
+              <option value="">All databases of this project</option>
+              {resources.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
                 </option>
               ))}
             </SearchSelect>
           </Field>
-          {capabilities.map((capability) => (
-            <Field
-              orientation="horizontal"
-              key={capability}
-              className="flex items-center gap-2"
-            >
-              <Checkbox
-                checked={checked.includes(capability)}
-                onCheckedChange={(v) => {
-                  setDirty(true)
-                  setChecked(
-                    v
-                      ? [...checked, capability]
-                      : checked.filter((c) => c !== capability),
-                  )
-                  setSaved(false)
-                }}
-              />
-              <FieldLabel>{labels[capability]}</FieldLabel>
-            </Field>
-          ))}
-          <p className="text-xs text-muted-foreground">
-            Creating databases, importing new archives and administering shared
-            destinations require a project-wide grant. Restoring a selected
-            database's backup may use a database-specific Restore grant.
-            Revealing credentials always requires Reveal.
-          </p>
-          <Button disabled={!member || !grants} onClick={() => void save()}>
-            Save database permissions
-          </Button>
-          {saved && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Database permissions saved.
-            </p>
-          )}
+          {rights.map(({ capability, label, detail }) => {
+            const shared = capability === 'destinations' && !!resource
+            return (
+              <Field key={capability} orientation="horizontal">
+                <Checkbox
+                  checked={has(capability) || (capability === 'read' && more)}
+                  disabled={
+                    (capability === 'read' && more) ||
+                    (shared && !has(capability))
+                  }
+                  onCheckedChange={(checked) =>
+                    setGrants(
+                      checked
+                        ? [...grants, { resource, capability }]
+                        : grants.filter(
+                            (grant) =>
+                              grant.resource !== resource ||
+                              grant.capability !== capability,
+                          ),
+                    )
+                  }
+                />
+                <div className="min-w-0">
+                  <FieldLabel>{label}</FieldLabel>
+                  <FieldDescription>
+                    {shared ? 'Only together for all databases.' : detail}
+                  </FieldDescription>
+                </div>
+              </Field>
+            )
+          })}
         </FieldSet>
-      </CardContent>
-    </Card>
+        <DialogFooter>
+          <Button type="button" disabled={!!action.busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!!action.busy}>
+            {action.busy ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogFooter>
+      </Form>
+    </Modal>
   )
 }
