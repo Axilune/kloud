@@ -1,7 +1,8 @@
 # A push to the default branch publishes the "edge" images, which no installation
-# follows by itself. Actions > Publish images > Run workflow with a version makes
-# a release: numbered images, then "latest" and the release on GitHub. Running
-# installations look for that release and update to it.
+# follows by itself. A commit with the title "ci: build and release v0.1.0" also
+# makes that release: numbered images, then "latest" and the release on GitHub,
+# if the tests pass. Running installations look for that release and update to it.
+# Actions > Publish images > Run workflow with a version does the same by hand.
 name: Publish images
 
 on:
@@ -20,24 +21,78 @@ permissions:
 concurrency:
   group: publish-images-${{ github.ref }}
   cancel-in-progress: false
+  # Otherwise the next push would cancel a release that is still waiting.
+  queue: max
 
 jobs:
   check:
     name: Check the version
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - name: Only a new number, from the default branch
+        id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          EVENT: ${{ github.event_name }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+          INPUT_VERSION: ${{ inputs.version }}
           ON_DEFAULT: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         run: |
-          if [ -z "$VERSION" ]; then exit 0; fi
-          echo "$VERSION" | grep -Eq '^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$' || { echo "::error::Use a number such as 0.1.0"; exit 1; }
-          [ "$ON_DEFAULT" = true ] || { echo "::error::Releases are made from the default branch"; exit 1; }
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "::error::Version $VERSION was already released"; exit 1
-          fi
+          version=$(bash scripts/release-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ -n "$version" ]; then echo "Releasing Kloud $version" >> "$GITHUB_STEP_SUMMARY"; fi
+
+  # Next to the images, so that it takes little extra time. Only a release waits for it.
+  test:
+    needs: check
+    name: Test the release
+    if: needs.check.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        # In memory, because many test databases are made at once.
+        options: >-
+          --tmpfs /var/lib/postgresql/data --health-cmd "pg_isready -U postgres" --health-interval 2s
+          --health-timeout 5s --health-retries 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: Install
+        run: |
+          npm install --global "$(node -p "require('./package.json').packageManager")"
+          pnpm install --frozen-lockfile
+
+      - name: Check types
+        run: pnpm typecheck
+
+      - name: Test
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
+        run: pnpm test
 
   publish:
     needs: check
@@ -84,8 +139,8 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           flavor: latest=false
           tags: |
-            type=raw,value=edge,enable=${{ inputs.version == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-            type=raw,value=${{ inputs.version }},enable=${{ inputs.version != '' }}
+            type=raw,value=edge,enable=${{ needs.check.outputs.version == '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            type=raw,value=${{ needs.check.outputs.version }},enable=${{ needs.check.outputs.version != '' }}
             type=sha,format=long
 
       - name: Set up QEMU
@@ -112,23 +167,40 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            KLOUD_VERSION=${{ inputs.version }}
+            KLOUD_VERSION=${{ needs.check.outputs.version }}
             KLOUD_REVISION=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
+      # A release commit is also a push. "edge" stays without a number, so that
+      # it is still offered the release. Everything else comes from the cache.
+      - name: Publish the same source as "edge"
+        if: github.event_name == 'push' && needs.check.outputs.version != ''
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            KLOUD_VERSION=
+            KLOUD_REVISION=${{ github.sha }}
+          tags: ${{ steps.image.outputs.name }}:edge
+          cache-from: type=gha,scope=${{ matrix.image }}
+
   release:
     name: Release
-    needs: publish
-    if: inputs.version != ''
+    needs: [check, test, publish]
+    if: needs.check.outputs.version != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
     env:
-      VERSION: ${{ inputs.version }}
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - name: Sign in to GHCR
         uses: docker/login-action@v4

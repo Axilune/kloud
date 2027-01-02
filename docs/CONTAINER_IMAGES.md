@@ -1,6 +1,6 @@
 # Published container images
 
-The **Publish container images** GitHub Actions workflow builds and pushes these
+The **Publish images** GitHub Actions workflow builds and pushes these
 images to GitHub Container Registry (GHCR), using the repository's owner in
 lowercase and the Kloud image names:
 
@@ -17,13 +17,30 @@ All images support `linux/amd64` and `linux/arm64`.
 
 ## Publish a release
 
-On GitHub, open **Actions > Publish images > Run workflow**, enter a version such as
-`0.1.0` and start it. The workflow builds all images with that number, then points `latest`
-at them and creates the release with its notes on GitHub. Running installations find it
-within an hour, so publish only what should reach them. Edit the notes on GitHub any time.
-No additional secrets are needed.
+Push a commit with exactly this title to the default branch, with your number:
 
-A push to the default branch publishes `edge` and `sha-<full-commit-sha>`, which nobody
+```sh
+git commit --allow-empty -m "ci: build and release v0.1.0"
+git push
+```
+
+The commit can be empty or contain changes. It has to be the newest one in the push,
+because that is the source that is released. The workflow builds all images with that
+number and runs the type check and all tests. Only if everything passes, it points `latest`
+at the images and creates the release with its notes on GitHub. Running installations find
+it within an hour, so publish only what should reach them. Edit the notes on GitHub any
+time. No additional secrets are needed.
+
+The number has to be higher than every earlier release. A title that is almost right, such
+as `ci: build and release v0.1`, makes the workflow fail instead of releasing nothing
+unnoticed. If a release fails on the way, run the failed jobs again on GitHub, or push a
+fix and then a new commit with the same title. A number is used up only once its release
+exists.
+
+To release without a commit, open **Actions > Publish images > Run workflow** on GitHub and
+enter a version such as `0.1.0`.
+
+Every push to the default branch publishes `edge` and `sha-<full-commit-sha>`, which nobody
 receives by themselves.
 
 Packages are initially private. For anonymous pulls, change each package's
