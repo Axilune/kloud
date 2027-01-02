@@ -14,7 +14,7 @@ needs `inventory.manage`.
 
 - Only a volume that no container has can be deleted. A stopped container counts as well.
   The server looks again right before it deletes, and it never forces Docker to.
-- Kloud remembers which app and project a volume belonged to. Admins of that project may
+- Axilune Kloud remembers which app and project a volume belonged to. Admins of that project may
   delete what is left of its apps. Everything else needs "Delete unused volumes"
   (`volumes.delete`), which organization administrators always have.
 - A volume that more than one project has used belongs to none of them.

@@ -6,7 +6,7 @@ Set a stable `PLATFORM_ENCRYPTION_KEY` in the API before creating connections, a
 
 ## Integrations
 
-**Integrations** lists every connection that Kloud uses: GitHub Apps and tokens, Forgejo or Gitea tokens, SSH keys, usernames with a password, and Cloudflare. Choose **Add connection**, pick a type and follow the window. Nothing is saved until the last step, except for a new SSH key, whose public half may already be on your server by then.
+**Integrations** lists every connection that Axilune Kloud uses: GitHub Apps and tokens, Forgejo or Gitea tokens, SSH keys, usernames with a password, and Cloudflare. Choose **Add connection**, pick a type and follow the window. Nothing is saved until the last step, except for a new SSH key, whose public half may already be on your server by then.
 
 - Each connection shows whether it works and when it was last used or tested. When a server stops accepting one, it moves to the top with what happened and how to fix it. Replacing a token or key keeps every app connected.
 - **Who can use it** is only you, chosen projects, or all projects, also new ones. Only Kloud administrators can choose the last one, and it does not include the spaces of friends. Cloudflare has no "only me", because domains are used through a project.

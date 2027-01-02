@@ -2,7 +2,7 @@
 
 The **Publish images** GitHub Actions workflow builds and pushes these
 images to GitHub Container Registry (GHCR), using the repository's owner in
-lowercase and the Kloud image names:
+lowercase and the Axilune Kloud image names:
 
 | Image                              | Purpose                        |
 | ---------------------------------- | ------------------------------ |

@@ -4,6 +4,7 @@ import { canBrowseConnectors, isOperator, type Connector } from '../api'
 import { useLive } from '../components'
 import { CommitMenu } from '../components/commit-menu'
 import { CopyButton } from '../components/copy-button'
+import { Logo } from '../components/logo'
 import { Card } from '../components/ui/card'
 import { Button } from '../components/ui/controls'
 import { useKloudVersion, versionName } from '../kloud-version'
@@ -24,7 +25,7 @@ function About() {
   const connected = servers?.filter((item) => item.seen && !item.stale).length
   // Nothing about your servers or addresses, because reports can be public.
   const details = [
-    `Kloud ${now ? versionName(now) : 'version not known'}`,
+    `Axilune Kloud ${now ? versionName(now) : 'version not known'}`,
     ...(now?.revision ? [`Commit ${now.revision}`] : []),
     ...(servers ? [`${connected} of ${servers.length} servers connected`] : []),
     `Browser ${navigator.userAgent}`,
@@ -33,15 +34,10 @@ function About() {
     <Page title="About Kloud">
       <div className="flex w-full max-w-[640px] flex-col gap-6">
         <div className="flex flex-wrap items-center gap-[18px]">
-          <div
-            aria-hidden="true"
-            className="grid size-14 shrink-0 place-items-center rounded-[14px] bg-primary text-[28px] font-bold text-primary-foreground"
-          >
-            K
-          </div>
+          <Logo variant="icon" className="size-14" />
           <div className="min-w-0 flex-[1_1_240px]">
             <p className="text-[26px] leading-tight font-semibold tracking-tight">
-              Kloud {now?.version}
+              Axilune Kloud {now?.version}
             </p>
             <p className="mt-1 text-muted-foreground">
               Kloud hosts your apps, sites and databases on your own servers.

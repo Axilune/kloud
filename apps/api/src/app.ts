@@ -201,5 +201,5 @@ app.openAPIRegistry.registerComponent('securitySchemes', 'session', {
 registerContracts(app.openAPIRegistry)
 app.doc('/openapi.json', {
   openapi: '3.0.0',
-  info: { title: 'Kloud API', version: running.version },
+  info: { title: 'Axilune Kloud API', version: running.version },
 })

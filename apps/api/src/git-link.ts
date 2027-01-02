@@ -230,8 +230,8 @@ async function guidance(user: User, place: Place, link: Link) {
         provider: 'github',
         url: `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams(
           {
-            name: 'Kloud',
-            description: 'Lets Kloud deploy your repositories',
+            name: 'Axilune Kloud',
+            description: 'Lets Axilune Kloud deploy your repositories',
             target_name: owner,
             contents: 'read',
             repository_hooks: 'write',
@@ -244,7 +244,7 @@ async function guidance(user: User, place: Place, link: Link) {
         ],
         note: `If you only collaborate on a repository of ${owner}, GitHub needs a classic token with the repo scope instead.`,
         classic_url:
-          'https://github.com/settings/tokens/new?scopes=repo&description=Kloud',
+          'https://github.com/settings/tokens/new?scopes=repo&description=Axilune%20Kloud',
       }
     : {
         // Plain Git works everywhere, but its pushes cannot start a deployment.

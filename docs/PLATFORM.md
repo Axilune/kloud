@@ -56,7 +56,7 @@ and require explicit review for deletions ([variable grammar and permissions](VA
 
 A static site is served by NGINX in its own container on port 80, with a health check.
 
-- **Uploaded files** stay in the Kloud database, up to 25 MiB per file, 5,000 files and
+- **Uploaded files** stay in the Axilune Kloud database, up to 25 MiB per file, 5,000 files and
   250 MiB per site. Uploading or deleting changes only the working files. **Publish site**
   freezes them as a release, saves a configuration and deploys it. The newest 10 releases
   are kept. Rolling back uses the image kept on the server.

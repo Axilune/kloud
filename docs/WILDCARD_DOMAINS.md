@@ -10,7 +10,7 @@ Every public certificate appears in transparency logs, which bots read to find n
 
 Unlisted is not private. Everyone who has the link can open the site, and a name can become known through links, browser history or DNS servers.
 
-Kloud never gets a certificate for a single name below a wildcard domain, also when the shared one is missing or has expired. HTTPS then does not work until there is a new one, and Home says so. A server also refuses HTTPS connections that ask for an unknown name or only for its IP address, because the answer would otherwise show the name of one of its sites.
+Axilune Kloud never gets a certificate for a single name below a wildcard domain, also when the shared one is missing or has expired. HTTPS then does not work until there is a new one, and Home says so. A server also refuses HTTPS connections that ask for an unknown name or only for its IP address, because the answer would otherwise show the name of one of its sites.
 
 ## Certificates
 

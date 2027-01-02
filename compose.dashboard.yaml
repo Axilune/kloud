@@ -1,4 +1,4 @@
-# Kloud dashboard: website, API and database. Requires Docker Compose 2.23.1+.
+# Axilune Kloud dashboard: website, API and database. Requires Docker Compose 2.23.1+.
 # Start it with: docker compose -f compose.dashboard.yaml up -d
 #
 # Nothing has to be configured to try it on http://localhost:8080. On a server,

@@ -10,7 +10,7 @@ export const cloudflareTokenUrl = `https://dash.cloudflare.com/profile/api-token
     ]),
     accountId: '*',
     zoneId: 'all',
-    name: 'Kloud DNS',
+    name: 'Axilune Kloud DNS',
   },
 )}`
 

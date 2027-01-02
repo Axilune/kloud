@@ -1,4 +1,4 @@
-# Kloud feature plan
+# Axilune Kloud feature plan
 
 Updated November 1, 2026. This document defines the agreed Kloud feature scope, implementation milestones, acceptance criteria, and deferred backlog. Current-state observations come from the local working tree and are not a live deployment audit.
 

@@ -1,6 +1,6 @@
 # Application releases
 
-Every app has the switch **Deploy without downtime** under **Settings**. With it on, Kloud starts the new version next to the old one, waits until it is ready, points NGINX at it, gives the old version time to finish and then stops it. If the new version never becomes ready, the old one keeps running and the deployment is marked as failed.
+Every app has the switch **Deploy without downtime** under **Settings**. With it on, Axilune Kloud starts the new version next to the old one, waits until it is ready, points NGINX at it, gives the old version time to finish and then stops it. If the new version never becomes ready, the old one keeps running and the deployment is marked as failed.
 
 It needs a domain, because there has to be traffic to move. Without one the deployment is refused before anything starts. It is not possible for an app that opens a port of the server or writes to storage. Leave it off for bots, which would be online twice for a moment. Both versions use the same database for a short time, so a migration must not break the old version.
 

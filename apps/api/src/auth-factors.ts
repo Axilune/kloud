@@ -42,7 +42,7 @@ export function decryptSecret(secret: string) {
 }
 export function newTotp(username: string) {
   return new OTPAuth.TOTP({
-    issuer: 'Kloud',
+    issuer: 'Axilune Kloud',
     label: username,
     algorithm: 'SHA1',
     digits: 6,
@@ -115,8 +115,8 @@ export async function sendEmailCode(to: string, code: string) {
     await transport.sendMail({
       from: process.env.SMTP_FROM,
       to,
-      subject: 'Your Kloud verification code',
-      text: `Your Kloud verification code is ${code}. It expires in 5 minutes. If you did not request this code, ignore this email.`,
+      subject: 'Your Axilune Kloud verification code',
+      text: `Your Axilune Kloud verification code is ${code}. It expires in 5 minutes. If you did not request this code, ignore this email.`,
     })
   } catch {
     throw new HTTPException(503, {

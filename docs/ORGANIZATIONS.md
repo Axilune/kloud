@@ -16,7 +16,7 @@ Choose **Edit organization** to update its display name, description, or website
 
 ## Invite by email
 
-From organization settings choose **Invite by email**, enter the recipient's email address, and choose whether they should become an Organization Administrator. When delivery is configured, Kloud sends the invitation; otherwise copy its one-time invitation link and share it with the intended recipient. Invitations expire and do not grant access until accepted.
+From organization settings choose **Invite by email**, enter the recipient's email address, and choose whether they should become an Organization Administrator. When delivery is configured, Axilune Kloud sends the invitation; otherwise copy its one-time invitation link and share it with the intended recipient. Invitations expire and do not grant access until accepted.
 
 Existing account holders sign in and accept using their account; invitation acceptance adds organization membership by user ID. New recipients choose a password to activate the account reserved for their email address. Email matching is case insensitive. An email address is not used to silently merge existing accounts or transfer permissions. Organization membership alone does not grant project or container access; grant those separately through the organization's access settings.
 

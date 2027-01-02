@@ -2,7 +2,7 @@
 
 **Manage Kloud > Versions and updates** shows what the dashboard runs, what every server
 runs, and what changed in newer releases. Releases are numbered, such as `0.1.0`, and are
-listed on [GitHub](https://github.com/Axilune/kloud/releases). Kloud looks there once an
+listed on [GitHub](https://github.com/Axilune/kloud/releases). Axilune Kloud looks there once an
 hour. Nothing about your installation is sent.
 
 ## What happens

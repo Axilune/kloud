@@ -54,6 +54,7 @@ import {
 } from './deploy-indicator'
 import type { DeploymentNow } from './deployments'
 import { attentionOf, ownSpace, useWorkspace } from './workspace'
+import { Logo } from './components/logo'
 import { useKloudVersion } from './kloud-version'
 import { cn } from '@/lib/utils'
 
@@ -413,6 +414,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label="Main navigation"
         className="sticky top-0 hidden h-dvh w-[232px] shrink-0 flex-col overflow-y-auto border-r border-border bg-sidebar p-3 desk:flex"
       >
+        <Logo variant="compact" className="mb-2 ml-1.5 self-start" />
         {switcher}
         <Button
           variant="outline"

@@ -124,7 +124,7 @@ disconnect can leave an unknown outcome: inspect host state before retrying.
 
 Open the app under **Servers / PM2** and choose **Give it a domain**, or open **Public
 access / Found on your servers**. Enter the port the app listens on and its domain. PM2
-keeps running the app; Kloud only passes visitors on, with the same HTTPS, login and
+keeps running the app; Axilune Kloud only passes visitors on, with the same HTTPS, login and
 certificate choices as for any other domain. The app may listen on `127.0.0.1` only.
 
 This needs the connector in Docker on that server with `DOCKER_ENABLED`, `MESH_ENABLED` and

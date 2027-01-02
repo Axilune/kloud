@@ -21,6 +21,7 @@ import type { AuthenticationResult } from '@kloud/protocol/auth'
 import { FactorVerification } from '../components/factor-verification'
 import { api, ApiError, organizationPath } from '../api'
 import { ErrorMessage, Icon } from '../components'
+import { Logo } from '../components/logo'
 import { loginDestination } from '../navigation'
 import { savedLoginUsername } from '../login-username'
 export const Route = createFileRoute('/login')({
@@ -120,10 +121,7 @@ function Login() {
     <main className="auth-page bg-background text-foreground">
       <Card className="auth-card">
         <CardHeader>
-          <div className="auth-mark">
-            <Icon />
-          </div>
-          <p className="eyebrow">KLOUD</p>
+          <Logo className="mb-[30px] self-start" />
           <CardTitle asChild className="text-2xl leading-tight">
             <h1>
               {setup && !created

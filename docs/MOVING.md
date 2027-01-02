@@ -1,7 +1,7 @@
 # Move apps and databases
 
 Both moves are in the settings of an app and in the overview of a database. They need
-someone who manages the project. Kloud first shows what changes and what is in the way.
+someone who manages the project. Axilune Kloud first shows what changes and what is in the way.
 
 ## To another project or space
 

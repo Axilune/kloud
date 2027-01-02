@@ -1,6 +1,6 @@
 # Databases and their backups
 
-Kloud runs PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, libSQL, Redis, Valkey and KeyDB. Choose
+Axilune Kloud runs PostgreSQL, MySQL, MariaDB, MongoDB, ClickHouse, libSQL, Redis, Valkey and KeyDB. Choose
 **New app / Database**. The server needs a connector with `DATABASES_ENABLED=true`, which
 `compose.connector.yaml` has by default. Versions are fixed in
 `apps/protocol/databases.js`.

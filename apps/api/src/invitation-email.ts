@@ -25,8 +25,8 @@ export async function sendInvitation(
     await transport.sendMail({
       from: process.env.SMTP_FROM,
       to: email,
-      subject: 'Your Kloud organization invitation',
-      text: `You have been invited to a Kloud organization. Open this link to accept using your account: ${url}\nThis invitation expires in 24 hours. If you did not expect this invitation, you can ignore it.`,
+      subject: 'Your Axilune Kloud organization invitation',
+      text: `You have been invited to an Axilune Kloud organization. Open this link to accept using your account: ${url}\nThis invitation expires in 24 hours. If you did not expect this invitation, you can ignore it.`,
     })
     return true
   } catch {

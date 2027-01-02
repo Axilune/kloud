@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/kloud-full-on-dark.svg">
+  <img src="docs/brand/kloud-full-on-light.svg" alt="Axilune Kloud" height="64">
+</picture>
+
 # Axilune Kloud
 
 An [Axilune](https://axilune.com) project.
@@ -43,6 +48,7 @@ See [implementation status and remaining release gates](docs/FEATURE_IMPLEMENTAT
 - [Back up Kloud itself and bring it back](docs/KLOUD_BACKUP.md)
 - [Move apps between projects, spaces and servers](docs/MOVING.md)
 - [Private connectivity and optional TCP/UDP listeners](docs/PRIVATE_CONNECTIVITY.md)
+- [Brand guidelines: name, logos and colors](docs/BRAND.md)
 - [Reversible platform cutover](docs/CUTOVER.md)
 
 These workflows have explicit compatibility and acceptance requirements. Read the

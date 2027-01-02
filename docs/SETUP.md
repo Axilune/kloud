@@ -1,4 +1,4 @@
-# Kloud setup
+# Axilune Kloud setup
 
 For a new server, follow [installation](INSTALL.md) instead. This page covers building
 from source, upgrading older installations and development.

@@ -4,7 +4,7 @@ Under **Servers > Connect a server** there are two ways. Both end with the same 
 
 ## Run a command yourself
 
-Kloud shows a few commands with a secret for that server. Run them as root. Kloud never sees a login.
+Axilune Kloud shows a few commands with a secret for that server. Run them as root. Kloud never sees a login.
 
 A server that has not connected yet has **Remove server** on its card. Its secret then stops working.
 

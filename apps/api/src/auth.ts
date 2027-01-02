@@ -928,7 +928,7 @@ auth.post('/security/enroll', async (c) => {
       )
     ).rows
     const options = await generateRegistrationOptions({
-      rpName: 'Kloud',
+      rpName: 'Axilune Kloud',
       rpID: requestRP,
       userName: user.account_email ?? user.username,
       userDisplayName: c.get('user').name,

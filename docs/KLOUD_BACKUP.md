@@ -1,4 +1,4 @@
-# Back up Kloud itself
+# Back up Axilune Kloud itself
 
 Projects, settings, domains, people and saved passwords are in the database of Kloud. Set up
 a daily backup under **Backups / Kloud**. The files and databases of your apps are not in it;

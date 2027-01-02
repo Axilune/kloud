@@ -1,4 +1,4 @@
-# Kloud connector: run one on every server you want to deploy to.
+# Axilune Kloud connector: run one on every server you want to deploy to.
 # Requires Linux Docker Engine with Docker Compose 2.23.1+.
 #
 # Create a connector in the dashboard and copy its API_URL and CONNECTOR_TOKEN

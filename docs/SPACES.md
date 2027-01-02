@@ -1,6 +1,6 @@
 # Spaces for other people
 
-A space lets someone host their own apps on your servers without seeing your projects. People in a space have no role in the rest of Kloud. They create projects and apps inside the space, and every check that protects projects also protects yours from them.
+A space lets someone host their own apps on your servers without seeing your projects. People in a space have no role in the rest of Axilune Kloud. They create projects and apps inside the space, and every check that protects projects also protects yours from them.
 
 ## Limits
 

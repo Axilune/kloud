@@ -1,6 +1,6 @@
 # S3 storage
 
-Kloud runs [Silo](https://github.com/pgsty/silo), a community version of MinIO under the
+Axilune Kloud runs [Silo](https://github.com/pgsty/silo), a community version of MinIO under the
 AGPLv3 license, for files that programs store over S3. Choose **New app / S3 storage**. The
 server needs a connector with the capability `s3-v1`.
 

@@ -22,7 +22,7 @@ sensitive data.
   of the private network. Add the Docker network `kloud-mesh` to a service and connect to
   `kloud-mesh:<port>`. S3 backup destinations accept `http://kloud-mesh:<port>`.
 
-- **Tunnels**: give a domain or a TCP/UDP port to something Kloud did not deploy, such as
+- **Tunnels**: give a domain or a TCP/UDP port to something Axilune Kloud did not deploy, such as
   Jellyfin or a Minecraft server at home. Kloud does not change that service.
 
 Only what you list is reachable. Private keys stay on their server. The tunnel runs in its

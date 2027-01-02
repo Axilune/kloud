@@ -49,7 +49,7 @@ jobs:
         run: |
           version=$(bash scripts/release-version.sh)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ -n "$version" ]; then echo "Releasing Kloud $version" >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ -n "$version" ]; then echo "Releasing Axilune Kloud $version" >> "$GITHUB_STEP_SUMMARY"; fi
 
   # Next to the images, so that it takes little extra time. Only a release waits for it.
   test:
@@ -224,4 +224,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: >-
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
-          --title "Kloud $VERSION" --generate-notes --latest
+          --title "Axilune Kloud $VERSION" --generate-notes --latest

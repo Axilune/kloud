@@ -15,7 +15,7 @@ rest of the dashboard works, but DNS credentials cannot be stored or used.
 Changing or losing it requires replacing every provider token. Never commit it.
 
 Use **Create Cloudflare API token** in the provider setup form to open Cloudflare
-with Zone Read, DNS Edit (which includes read), and the name `Kloud DNS`
+with Zone Read, DNS Edit (which includes read), and the name `Axilune Kloud DNS`
 prefilled. The template includes all zones; optionally restrict it to the desired
 zones before creating the token, then copy and paste the token into the form.
 Add **Account / Cloudflare Tunnel / Edit** to the token as well if you want to use

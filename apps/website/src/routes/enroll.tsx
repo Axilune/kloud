@@ -16,6 +16,7 @@ import {
   type User,
 } from '../api'
 import { ErrorMessage, Icon } from '../components'
+import { Logo } from '../components/logo'
 import { rememberLoginUsername } from '../login-username'
 export const Route = createFileRoute('/enroll')({ component: Enroll })
 type Invitation = {
@@ -149,10 +150,7 @@ function Enroll() {
     <main className="auth-page bg-background text-foreground">
       <Card className="auth-card">
         <CardHeader>
-          <div className="auth-mark">
-            <Icon icon={KeyRound} />
-          </div>
-          <p className="eyebrow">KLOUD</p>
+          <Logo className="mb-[30px] self-start" />
           <CardTitle asChild className="text-2xl leading-tight">
             <h1>
               {done

@@ -6,7 +6,7 @@ saved configuration has not been deployed successfully.
 
 ## What a variable is used for
 
-Each variable of an app that Kloud builds has a type, under **Used for**:
+Each variable of an app that Axilune Kloud builds has a type, under **Used for**:
 
 | Type                     | While building                      | While running |
 | ------------------------ | ----------------------------------- | ------------- |

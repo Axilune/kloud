@@ -14,7 +14,7 @@ push-deployment triggers. Preserve current configuration and routing backups
 outside the control-plane database. Record ownership of every persistent volume.
 Inventory discovery does not transfer deployment ownership.
 
-Create new Kloud PostgreSQL targets; validate a representative original custom
+Create new Axilune Kloud PostgreSQL targets; validate a representative original custom
 `.dmp` export using archive metadata and a compatible restore client. Restore to
 new databases, verify schema, known rows, extensions, role ownership and app queries,
 and verify a second recovery from an independently retained backup. Do not infer

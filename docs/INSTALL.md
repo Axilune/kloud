@@ -1,4 +1,4 @@
-# Install Kloud
+# Install Axilune Kloud
 
 Kloud is two Compose files. The dashboard runs once. The connector runs on every
 server you want to deploy to, and one of those can be the dashboard's own server.

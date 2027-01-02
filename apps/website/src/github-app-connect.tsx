@@ -19,7 +19,7 @@ export function defaultGithubAppName() {
     String(now.getMonth() + 1).padStart(2, '0'),
     String(now.getDate()).padStart(2, '0'),
   ].join('-')
-  return `Kloud-${date}-${Math.random().toString(36).slice(2, 8)}`
+  return `Axilune-Kloud-${date}-${Math.random().toString(36).slice(2, 8)}`
 }
 
 // GitHub requires a cross-origin form POST for manifests. This transport form is
@@ -258,7 +258,7 @@ export function GithubAppConnect({
     // GitHub remembers a name, so another try needs another one.
     onFailed: () =>
       setName((current) =>
-        /^Kloud-\d{4}-\d{2}-\d{2}-[a-z0-9]{6}$/.test(current)
+        /^Axilune-Kloud-\d{4}-\d{2}-\d{2}-[a-z0-9]{6}$/.test(current)
           ? defaultGithubAppName()
           : current,
       ),
