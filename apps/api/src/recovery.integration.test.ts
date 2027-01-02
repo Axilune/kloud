@@ -147,7 +147,9 @@ test(
           setImmediate(() =>
             acceptRpc(host, {
               id: message.id,
-              result: { output: `ready ${credentials.password}` },
+              result: {
+                output: `2027-01-02T00:00:00Z ready ${credentials.password}`,
+              },
             }),
           )
         },

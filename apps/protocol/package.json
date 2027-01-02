@@ -88,6 +88,10 @@
       "types": "./ship.d.ts",
       "default": "./ship.js"
     },
+    "./logs": {
+      "types": "./logs.d.ts",
+      "default": "./logs.js"
+    },
     "./version": {
       "types": "./version.d.ts",
       "default": "./version.js"

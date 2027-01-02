@@ -13,6 +13,8 @@ import { readConfig } from './config.js'
 import { createCollector } from './docker.js'
 import { serverMetrics, volumeSizes } from './server-metrics.js'
 import { endsWorker } from './container-ends.js'
+import { containerLogs } from './container-logs.js'
+import { logFollowCapability } from '@kloud/protocol/logs'
 import { deploymentWorker } from './deployments.js'
 import { serviceWorker } from './platform.js'
 import { runtimeOperations } from './runtime.js'
@@ -134,6 +136,9 @@ try {
         sentVolumes = unmeasured
       let pm2Timer: NodeJS.Timeout | undefined,
         pm2Awaiting = false
+      const logs = containerLogs(config.dockerSocket, (reply) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply))
+      })
       const sendPm2 = async () => {
         if (!pm2 || shutdown.signal.aborted) return
         if (pm2Awaiting) {
@@ -241,6 +246,7 @@ try {
                     ...(newCapabilities
                       ? [
                           'ended-v1',
+                          logFollowCapability,
                           'volumes-v1',
                           's3-v1',
                           'remove-database-v1',
@@ -317,6 +323,10 @@ try {
               )
             updater.follow(message.release)
             sendStatus()
+            return
+          }
+          if (runtimeEnabled && String(message.type).startsWith('log-')) {
+            logs.receive(message)
             return
           }
           if (message.type === 'operation') {
@@ -451,6 +461,7 @@ try {
         newCapabilities = code !== 1008 || !newCapabilities
         hostTerminal.close()
         runtime.close()
+        logs.close()
         pm2?.close()
         clearTimeout(timer)
         clearTimeout(pm2Timer)

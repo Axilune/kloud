@@ -21,6 +21,7 @@ import { pool } from './db.js'
 import { inventoryQuery } from './dashboard.js'
 import { pm2InventoryQuery } from './pm2-inventory.js'
 import { connectorRpc } from './connector-rpc.js'
+import { sendLog } from './connector-logs.js'
 import { connectorView } from './connector-view.js'
 
 export const connectorWorkspace = new Hono<Env>()
@@ -140,7 +141,11 @@ async function resource(
     throw new HTTPException(409, {
       message: 'Host inventory is stale or runtime unavailable',
     })
-  return { row, available }
+  return {
+    row,
+    available,
+    capabilities: connectorRow.capabilities as string[],
+  }
 }
 
 for (const isPm2 of [false, true]) {
@@ -253,7 +258,19 @@ for (const isPm2 of [false, true]) {
   })
   connectorWorkspace.get(target + '/logs', async (c) => {
     const { connector, id } = ids(c)
-    const query = isPm2 ? pm2LogQuerySchema.parse(c.req.query()) : {}
+    if (!isPm2)
+      return sendLog(c, async () => {
+        const user = await actor(c)
+        const { capabilities } = await resource(
+          user,
+          connector,
+          id,
+          false,
+          true,
+        )
+        return { connector, container: id, capabilities, owner: user.id }
+      })
+    const query = pm2LogQuerySchema.parse(c.req.query())
     await resource(await actor(c), connector, id, isPm2, true)
     c.header('X-Accel-Buffering', 'no')
     return streamSSE(c, async (stream) => {
@@ -261,31 +278,17 @@ for (const isPm2 of [false, true]) {
         try {
           const user = await actor(c)
           const { row } = await resource(user, connector, id, isPm2, true)
-          const result = await connectorRpc(
-            connector,
-            isPm2
-              ? {
-                  kind: 'pm2',
-                  action: 'logs',
-                  name: row.name,
-                  namespace: row.namespace,
-                  ...query,
-                }
-              : {
-                  kind: 'runtime',
-                  action: 'logs',
-                  container: id,
-                  owner: user.id,
-                  project: row.project,
-                  application: row.application,
-                },
-          )
+          const result = await connectorRpc(connector, {
+            kind: 'pm2',
+            action: 'logs',
+            name: row.name,
+            namespace: row.namespace,
+            ...query,
+          })
           await resource(await actor(c), connector, id, isPm2, true)
           if (!stream.aborted)
             await stream.writeSSE({
-              data: JSON.stringify(
-                isPm2 ? pm2LogsSchema.parse(result) : result,
-              ),
+              data: JSON.stringify(pm2LogsSchema.parse(result)),
             })
         } catch {
           if (!stream.aborted)

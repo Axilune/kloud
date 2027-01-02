@@ -201,7 +201,7 @@ test(
           queueMicrotask(() =>
             acceptRpc(host, {
               id: message.id,
-              result: { output: 'hello from container' },
+              result: { output: '2027-01-02T00:00:00Z hello from container' },
             }),
           )
         },

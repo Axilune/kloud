@@ -6,6 +6,7 @@ import { app } from './app.js'
 import { pool } from './db.js'
 import { publicOrigin } from './security.js'
 import { registerRpc, acceptRpc } from './connector-rpc.js'
+import { acceptLog } from './connector-logs.js'
 import type { User } from './auth.js'
 
 function fixture(t: TestContext) {
@@ -27,8 +28,11 @@ function fixture(t: TestContext) {
     assigned: false,
     capabilities: ['runtime', 'pm2', 'host-terminal'],
     onRpc: () => {},
+    output: '2027-01-02T00:00:00Z private output',
   }
   const operations: any[] = []
+  /** What a server that follows logs was asked. */
+  const logs: any[] = []
   const metadata = () => ({
     id: connector,
     name: 'Host',
@@ -95,11 +99,15 @@ function fixture(t: TestContext) {
     readyState: 1,
     send(data: string) {
       const message = JSON.parse(data)
+      if (message.type !== 'operation') {
+        logs.push(message)
+        return
+      }
       operations.push(message.operation)
       state.onRpc()
       const result =
         message.operation.action === 'logs'
-          ? { output: 'private output', unavailable: false }
+          ? { output: state.output, unavailable: false }
           : message.operation.action === 'terminal-open'
             ? { session: owner }
             : message.operation.kind === 'pm2'
@@ -120,7 +128,27 @@ function fixture(t: TestContext) {
       },
       body: body ? JSON.stringify(body) : undefined,
     })
-  return { state, connector, container, pm2, operations, request }
+  const write = (...texts: string[]) =>
+    acceptLog(socket as any, {
+      type: 'log-entries',
+      id: logs.findLast(({ type }) => type === 'log-open').id,
+      entries: texts.map((text, i) => ({
+        at: `2027-01-02T00:00:0${i}Z`,
+        source: i % 2 ? 'stderr' : 'stdout',
+        text,
+      })),
+    })
+  return {
+    state,
+    connector,
+    container,
+    pm2,
+    operations,
+    logs,
+    socket,
+    write,
+    request,
+  }
 }
 
 test('connector workspace permission matrix keeps browsing, operation and host administration independent', async (t) => {
@@ -312,4 +340,115 @@ test('permission loss during RPC suppresses private output and closes newly open
     assert.match(output, /event: unavailable/)
     assert.doesNotMatch(output, /private output/)
   }
+})
+
+/** The events of a log as they arrive. */
+function events(response: Response) {
+  const reader = response.body!.getReader()
+  let text = ''
+  return {
+    cancel: () => reader.cancel(),
+    async next() {
+      while (!text.includes('\n\n')) {
+        const { value, done } = await reader.read()
+        if (done) return 'closed'
+        text += new TextDecoder().decode(value)
+      }
+      const end = text.indexOf('\n\n')
+      const event = text.slice(0, end)
+      text = text.slice(end + 2)
+      if (event.includes('event: ')) return /event: (.*)/.exec(event)![1]
+      return JSON.parse(event.replace(/^data: /, '')).entries.map(
+        (entry: { text: string }) => entry.text,
+      )
+    },
+  }
+}
+const turn = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+test('a log is pushed by the server, one batch after the other', async (t) => {
+  const f = fixture(t)
+  f.state.capabilities.push('logs-follow-v1')
+  const path = `/connectors/${f.connector}/containers/${f.container}/logs`
+  assert.equal((await f.request(path + '?since=1;x')).status, 400)
+  const log = events(await f.request(path + '?since=1798848000.000000001'))
+  await turn()
+  assert.equal(f.logs[0].type, 'log-open')
+  assert.equal(f.logs[0].container, f.container)
+  assert.equal(f.logs[0].since, '1798848000.000000001')
+  f.write()
+  assert.deepEqual(await log.next(), [])
+  await turn()
+  assert.equal(f.logs.at(-1).type, 'log-next')
+  f.write('one', 'two')
+  assert.deepEqual(await log.next(), ['one', 'two'])
+  // Nobody asks the server for the log while nothing is written.
+  assert.deepEqual(f.operations, [])
+  // Another server cannot write into it.
+  acceptLog({} as any, {
+    type: 'log-entries',
+    id: f.logs[0].id,
+    entries: [{ at: '2027-01-02T00:00:00Z', text: 'forged' }],
+  })
+  f.socket.emit('close')
+  assert.equal(await log.next(), 'unavailable')
+  assert.equal(await log.next(), 'closed')
+})
+
+test('a log ends with the access to it, also while nothing is written', async (t) => {
+  const f = fixture(t)
+  f.state.capabilities.push('logs-follow-v1')
+  const path = `/connectors/${f.connector}/containers/${f.container}/logs`
+  for (const quiet of [false, true]) {
+    f.state.user.capabilities = ['connectors.operate']
+    const log = events(await f.request(path))
+    await turn()
+    f.write()
+    await log.next()
+    await turn()
+    f.state.user.capabilities = []
+    if (!quiet) f.write('private output')
+    assert.equal(await log.next(), 'unavailable')
+    await turn()
+    assert.equal(f.logs.at(-1).type, 'log-close')
+    assert.equal((await f.request(path)).status, 403)
+  }
+  // One that the browser closes is closed on the server too.
+  f.state.user.capabilities = ['connectors.operate']
+  const log = events(await f.request(path))
+  await turn()
+  f.write()
+  await log.next()
+  await log.cancel()
+  await turn()
+  assert.equal(f.logs.at(-1).type, 'log-close')
+})
+
+test('a server from before this only adds to the log as well', async (t) => {
+  const f = fixture(t)
+  const line = (second: number, text: string) =>
+    `2027-01-02T00:00:0${second}.000000001Z ${text}`
+  // Its two outputs come apart, and the first line is cut.
+  f.state.output = [
+    '00001Z cut',
+    line(2, 'out 2'),
+    line(4, 'out 4'),
+    line(1, 'error 1'),
+    line(3, 'error 3'),
+  ].join('\n')
+  const log = events(
+    await f.request(
+      `/connectors/${f.connector}/containers/${f.container}/logs`,
+    ),
+  )
+  assert.deepEqual(await log.next(), ['error 1', 'out 2', 'error 3', 'out 4'])
+  f.state.output = [
+    line(1, 'error 1'),
+    line(3, 'error 3'),
+    line(5, 'error 5'),
+    line(2, 'out 2'),
+    line(4, 'out 4'),
+  ].join('\n')
+  assert.deepEqual(await log.next(), ['error 5'])
+  await log.cancel()
 })

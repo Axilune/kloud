@@ -1192,7 +1192,7 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     method: 'get',
     path: '/projects/{project}/containers/{connector}/{container}/logs',
     summary:
-      'Stream bounded container logs; grants and session are rechecked for each event',
+      'Follow a container log; grants and session are rechecked for each event',
     tags: ['Projects'],
     security: [{ session: [] }],
     responses: {
@@ -1208,12 +1208,12 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     method: 'get',
     path: '/projects/{project}/databases/{id}/logs',
     summary:
-      'Stream bounded database logs without passwords; access is rechecked for each event',
+      'Follow a database log without passwords; access is rechecked for each event',
     tags: ['Projects'],
     security: [{ session: [] }],
     responses: {
       200: {
-        description: 'Bounded log snapshots; unavailable event ends access',
+        description: 'New lines in each event; unavailable event ends access',
         content: { 'text/event-stream': { schema: z.string() } },
       },
       403: { description: 'Database read permission required' },

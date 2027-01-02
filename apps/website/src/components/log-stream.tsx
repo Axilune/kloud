@@ -1,9 +1,16 @@
 import { Check, Download, Play } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { organizationApiPath } from '../api'
+import {
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { ErrorMessage } from '../components'
 import { cn } from '@/lib/utils'
-import { readLog, type LogLevel } from '../log-lines'
+import type { LogLevel, LogLine } from '../log-lines'
+import { useLog } from '../use-log'
 import { CopyButton } from './copy-button'
 import { SearchField } from './search-field'
 import { Button } from './ui/controls'
@@ -29,47 +36,24 @@ export function LogStream({
 }) {
   const [find, setFind] = useState(''),
     [level, setLevel] = useState<LogLevel | 'all'>('all'),
-    [paused, setPaused] = useState(false),
-    [output, setOutput] = useState(''),
-    [error, setError] = useState(''),
-    [turn, setTurn] = useState(0)
-  useEffect(() => {
-    setOutput('')
-    setError('')
-  }, [path])
-  useEffect(() => {
-    if (paused) return
-    setError('')
-    const stream = new EventSource(organizationApiPath(path))
-    stream.onmessage = (event) => {
-      try {
-        setOutput(JSON.parse(event.data).output ?? '')
-      } catch {
-        setError('The server sent a log that cannot be read.')
-      }
-    }
-    const ended = () => {
-      stream.close()
-      setError(
-        'The log stopped. The server may be offline, or you may not have access to it.',
-      )
-    }
-    stream.addEventListener('unavailable', ended)
-    stream.onerror = ended
-    return () => stream.close()
-  }, [path, paused, turn])
+    [paused, setPaused] = useState(false)
+  const { lines, error, setError, reconnect } = useLog(path, paused)
   const live = !paused && !error
   const view = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
-  const lines = useMemo(() => readLog(output), [output])
+  /** The line at the top, and how far it is from there. */
+  const top = useRef<{ id: string; at: number }>(undefined)
   const text = find.trim().toLowerCase()
-  const shown = lines.filter(
-    (line) =>
-      (level === 'all' || line.level === level) &&
-      (!text || line.raw.toLowerCase().includes(text)),
+  const shown = useMemo(
+    () =>
+      lines.filter(
+        (line) =>
+          (level === 'all' || line.level === level) &&
+          (!text || line.raw.toLowerCase().includes(text)),
+      ),
+    [lines, level, text],
   )
-  const raw = shown.map((line) => line.raw).join('\n')
-  const timed = lines.some((line) => line.at)
+  const raw = useMemo(() => shown.map((line) => line.raw).join('\n'), [shown])
   const leveled = lines.some((line) => line.level)
   // Only between two lines that are there, and not among search results.
   const markOf = (index: number) => {
@@ -83,10 +67,34 @@ export function LogStream({
             Date.parse(at) <= Date.parse(to),
         )
   }
-  useEffect(() => {
-    if (follow.current && view.current)
-      view.current.scrollTop = view.current.scrollHeight
-  }, [raw])
+  function rememberTop() {
+    const rows = view.current!.children as HTMLCollectionOf<HTMLElement>
+    const { scrollTop } = view.current!
+    let first = 0,
+      last = rows.length - 1
+    while (first < last) {
+      const middle = (first + last) >> 1
+      const row = rows[middle]!
+      if (row.offsetTop + row.offsetHeight > scrollTop) last = middle
+      else first = middle + 1
+    }
+    const row = rows[first]
+    top.current = row?.dataset.line
+      ? { id: row.dataset.line, at: row.offsetTop - scrollTop }
+      : undefined
+  }
+  // What someone reads stays where it is, also when lines above it go away.
+  useLayoutEffect(() => {
+    const box = view.current!
+    if (follow.current) box.scrollTop = box.scrollHeight
+    else if (top.current) {
+      const row = box.querySelector<HTMLElement>(
+        `[data-line="${top.current.id}"]`,
+      )
+      if (row) box.scrollTop = row.offsetTop - top.current.at
+    }
+    rememberTop()
+  }, [shown])
   function download() {
     const url = URL.createObjectURL(new Blob([raw], { type: 'text/plain' }))
     const link = document.createElement('a')
@@ -137,7 +145,7 @@ export function LogStream({
             type="button"
             aria-pressed={live}
             onClick={() =>
-              error && !paused ? setTurn((n) => n + 1) : setPaused(!paused)
+              error && !paused ? reconnect() : setPaused(!paused)
             }
           >
             {live ? <Check aria-hidden="true" /> : <Play aria-hidden="true" />}
@@ -147,7 +155,7 @@ export function LogStream({
       </div>
       <ErrorMessage message={error} />
       {error && !paused && (
-        <Button className="self-start" onClick={() => setTurn((n) => n + 1)}>
+        <Button className="self-start" onClick={reconnect}>
           Connect again
         </Button>
       )}
@@ -160,57 +168,18 @@ export function LogStream({
         onScroll={(event) => {
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
           follow.current = scrollHeight - scrollTop - clientHeight < 40
+          rememberTop()
         }}
-        className="h-[min(60dvh,640px)] overflow-auto rounded-xl border border-border bg-muted py-2.5 font-mono text-[12.5px] leading-[1.65]"
+        className="relative h-[min(60dvh,640px)] overflow-auto [overflow-anchor:none] rounded-xl border border-border bg-muted py-2.5 font-mono text-[12.5px] leading-[1.65]"
       >
-        {shown.map((line, index) => {
-          const mark = markOf(index)
-          return (
-            <div key={index}>
-              {mark && (
-                <div className="flex items-center gap-3 px-4 py-2 font-sans text-primary before:h-px before:flex-1 before:bg-selected-border after:h-px after:flex-1 after:bg-selected-border">
-                  {mark.text}
-                </div>
-              )}
-              <div
-                className={cn(
-                  'flex gap-x-3 px-4 py-[3px] max-sm:flex-wrap',
-                  line.level === 'error' && 'bg-danger-surface',
-                )}
-              >
-                {timed && (
-                  <time
-                    dateTime={line.at}
-                    title={line.at && new Date(line.at).toLocaleString()}
-                    className="w-[66px] shrink-0 text-dim"
-                  >
-                    {line.at && !line.continued && clock(line.at)}
-                  </time>
-                )}
-                {leveled && (
-                  <span
-                    className={cn(
-                      'w-10 shrink-0',
-                      line.level === 'error'
-                        ? 'text-status-danger'
-                        : 'text-status-warning',
-                    )}
-                  >
-                    {!line.continued && line.level}
-                  </span>
-                )}
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 break-words whitespace-pre-wrap max-sm:basis-full',
-                    line.continued && 'text-muted-foreground',
-                  )}
-                >
-                  {line.text}
-                </span>
-              </div>
-            </div>
-          )
-        })}
+        {shown.map((line, index) => (
+          <Line
+            key={line.id}
+            line={line}
+            leveled={leveled}
+            mark={markOf(index)?.text}
+          />
+        ))}
         {!shown.length && (
           <p className="px-4 font-sans text-[13px] text-muted-foreground">
             {lines.length ? 'No line matches that.' : 'No output yet.'}
@@ -220,6 +189,61 @@ export function LogStream({
     </div>
   )
 }
+
+/** Only drawn again when it changes itself, however much comes after it. */
+const Line = memo(function Line({
+  line,
+  leveled,
+  mark,
+}: {
+  line: LogLine
+  leveled: boolean
+  mark?: string
+}) {
+  return (
+    <div data-line={line.id}>
+      {mark && (
+        <div className="flex items-center gap-3 px-4 py-2 font-sans text-primary before:h-px before:flex-1 before:bg-selected-border after:h-px after:flex-1 after:bg-selected-border">
+          {mark}
+        </div>
+      )}
+      <div
+        className={cn(
+          'flex gap-x-3 px-4 py-[3px] max-sm:flex-wrap',
+          line.level === 'error' && 'bg-danger-surface',
+        )}
+      >
+        <time
+          dateTime={line.at}
+          title={new Date(line.at).toLocaleString()}
+          className="w-[66px] shrink-0 text-dim"
+        >
+          {!line.continued && clock(line.at)}
+        </time>
+        {leveled && (
+          <span
+            className={cn(
+              'w-10 shrink-0',
+              line.level === 'error'
+                ? 'text-status-danger'
+                : 'text-status-warning',
+            )}
+          >
+            {!line.continued && line.level}
+          </span>
+        )}
+        <span
+          className={cn(
+            'min-w-0 flex-1 break-words whitespace-pre-wrap max-sm:basis-full',
+            line.continued && 'text-muted-foreground',
+          )}
+        >
+          {line.text}
+        </span>
+      </div>
+    </div>
+  )
+})
 
 const clock = (at: string) =>
   new Date(at).toLocaleTimeString([], {

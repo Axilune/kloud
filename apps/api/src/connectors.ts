@@ -8,6 +8,8 @@ import { pool, transaction } from './db.js'
 import { digest } from './security.js'
 import { running } from './version.js'
 import { registerRpc, acceptRpc } from './connector-rpc.js'
+import { acceptLog } from './connector-logs.js'
+import { logFollowCapability } from '@kloud/protocol/logs'
 import { acceptPm2Snapshot } from './pm2-inventory.js'
 import { findOrganization } from './organizations.js'
 import {
@@ -193,6 +195,13 @@ export function attachConnectors(server: Server) {
                   acceptRpc(connector.id, message)
                   return
                 }
+                if (
+                  message.type === 'log-entries' ||
+                  message.type === 'log-end'
+                ) {
+                  acceptLog(ws, message)
+                  return
+                }
                 if (message.type === 'connector-status') {
                   const status = connectorStatusSchema.safeParse(message)
                   if (!status.success) {
@@ -232,6 +241,7 @@ export function attachConnectors(server: Server) {
                     'move-v1',
                     'ship-v1',
                     'ended-v1',
+                    logFollowCapability,
                     'volumes-v1',
                     'wildcards-v1',
                     'gate-v1',

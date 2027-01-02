@@ -36,6 +36,13 @@ export function registerRpc(connector: string, socket: WebSocket) {
       }
   })
 }
+/** The open connection of a server. */
+export function connectorSocket(connector: string) {
+  const socket = connections.get(organizationResourceKey(connector))
+  if (!socket || socket.readyState !== 1)
+    throw new HTTPException(503, { message: 'Host is disconnected' })
+  return socket
+}
 export function acceptRpc(connector: string, message: any) {
   connector = organizationResourceKey(connector)
   const entry = pending.get(message.id)
@@ -53,10 +60,8 @@ export function connectorRpc(
   operation: unknown,
   timeout = 35000,
 ): Promise<any> {
+  const socket = connectorSocket(connector)
   connector = organizationResourceKey(connector)
-  const socket = connections.get(connector)
-  if (!socket || socket.readyState !== 1)
-    throw new HTTPException(503, { message: 'Host is disconnected' })
   if (pending.size >= 200)
     throw new HTTPException(429, { message: 'Too many host operations' })
   const id = randomUUID()

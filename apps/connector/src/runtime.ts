@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { runtimeRequestSchema } from '@kloud/protocol/platform'
-import {
-  engine,
-  dockerHost,
-  commandEnvironment,
-  runCommand,
-} from './deployment-process.js'
+import { engine } from './deployment-process.js'
+import { lastLog } from './container-logs.js'
 import type { ConnectorConfig } from './config.js'
 import { openTerminal } from './terminal.js'
 import { removeApp } from './guest.js'
@@ -127,25 +123,14 @@ export function runtimeOperations(config: ConnectorConfig) {
         }
       }
       if (request.action === 'logs') {
-        let text = ''
-        await runCommand(
-          'docker',
-          [
-            '--host',
-            dockerHost(config.dockerSocket),
-            'logs',
-            '--tail',
-            '200',
-            '--timestamps',
+        // For a Kloud from before it could follow a log.
+        return {
+          output: await lastLog(
+            config.dockerSocket,
             raw.container,
-          ],
-          process.cwd(),
-          AbortSignal.timeout(10000),
-          (chunk) => {
-            text = (text + chunk).slice(-48000)
-          },
-        )
-        return { output: text.slice(-48000) }
+            !!container.Config.Tty,
+          ),
+        }
       }
       if (['start', 'stop', 'restart'].includes(request.action)) {
         await engine(

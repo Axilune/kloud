@@ -1960,11 +1960,14 @@ test('the log of a database is shown as it happens', async ({ page }) => {
   const ask = page.getByRole('button', { name: 'Read the database log' })
   const log = page.getByLabel('Log of Data')
   await workspace(page, { answers: { [`GET ${store}`]: detail(true) } })
-  await page.route(`**/api${store}/logs`, (route) =>
+  await page.route(`**/api${store}/logs*`, (route) =>
     route.fulfill({
       contentType: 'text/event-stream',
-      body: ['starting', 'starting\nready for connections']
-        .map((output) => `data: ${JSON.stringify({ output })}\n\n`)
+      body: [[], ['starting'], ['ready for connections']]
+        .map((texts) =>
+          texts.map((text) => ({ at: '2027-01-02T09:30:39Z', text })),
+        )
+        .map((entries) => `data: ${JSON.stringify({ entries })}\n\n`)
         .join(''),
     }),
   )

@@ -8,6 +8,7 @@ export default defineConfig({
     'databases-backups.spec.ts',
     'deploy-network.spec.ts',
     'enroll-login.spec.ts',
+    'logs.spec.ts',
     'people-kloud.spec.ts',
     'servers.spec.ts',
     'shadcn.spec.ts',

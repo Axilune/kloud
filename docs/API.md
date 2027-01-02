@@ -345,9 +345,15 @@ Provider errors are sanitized. After an uncertain write, refresh before retrying
 
 Project operations use `/projects/{project}/containers/{connector}/{container}`.
 `GET /permissions` reports effective `logs`, `lifecycle`, `terminal`, and
-`configuration` availability. `GET /logs` streams bounded logs as SSE; permission,
-account, inventory and connector state are rechecked before and after every host
-response. `POST /operation` accepts the matching action: `logs`, `start`, `stop`,
+`configuration` availability. `GET /logs` follows the log as SSE; permission,
+account, inventory and connector state are rechecked before every event and every
+1.5 seconds. Each event has only new lines, as
+`{ "entries": [{ "at", "source", "text" }] }`, oldest first. The first may be empty.
+It starts with up to 500 lines. To go on after a lost connection, send
+`?since=SECONDS.NANOSECONDS`, a moment before the last line, and leave out what was
+there already; up to 2000 lines are read again. `event: alive` says that the log is
+still open, `event: unavailable` ends it. The database and connector log addresses
+work the same way. `POST /operation` accepts the matching action: `logs`, `start`, `stop`,
 `restart`, `inspect`, `update`, or `terminal-open/read/write/resize/close`.
 Terminal sessions belong to the exact user and container. Newly opened sessions
 are closed if authorization is lost while the host responds.

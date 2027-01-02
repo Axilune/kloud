@@ -33,7 +33,10 @@ export function lastLines(limit = most) {
   }
 }
 /** Docker puts 8 bytes before each piece: which output it is and how long. */
-export function unframe(emit: (chunk: Buffer) => void) {
+export function unframe(
+  emit: (chunk: Buffer, source: 'stdout' | 'stderr', whole: boolean) => void,
+) {
+  let source: 'stdout' | 'stderr' = 'stdout'
   let waiting: Buffer = Buffer.alloc(0)
   let left = 0
   return (chunk: Buffer) => {
@@ -41,13 +44,14 @@ export function unframe(emit: (chunk: Buffer) => void) {
     while (waiting.length) {
       if (!left) {
         if (waiting.length < 8) return
+        source = waiting[0] === 2 ? 'stderr' : 'stdout'
         left = waiting.readUInt32BE(4)
         waiting = waiting.subarray(8)
         continue
       }
       const part = waiting.subarray(0, left)
-      emit(part)
       left -= part.length
+      emit(part, source, !left)
       waiting = waiting.subarray(part.length)
     }
   }

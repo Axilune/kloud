@@ -30,7 +30,7 @@ import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
 import { SettingRow } from '../components/setting-row'
-import { readLog } from '../log-lines'
+import { readLog, type LogLine } from '../log-lines'
 import {
   BackupDays,
   BackupDialog,
@@ -814,16 +814,20 @@ function TabLink({ tab, children }: { tab: string; children: ReactNode }) {
 }
 /** The end of the log, read once. The tab Logs follows it. */
 function LastLines({ path, label }: { path: string; label: string }) {
-  const [output, setOutput] = useState('')
+  const [lines, setLines] = useState<LogLine[]>([])
   useEffect(() => {
-    setOutput('')
+    setLines([])
     const stream = new EventSource(organizationApiPath(path))
     const end = () => stream.close()
     stream.onmessage = (event) => {
-      end()
       try {
-        setOutput(JSON.parse(event.data).output ?? '')
+        const { entries } = JSON.parse(event.data)
+        // The first message only says that the log is open.
+        if (!entries.length) return
+        end()
+        setLines(readLog(entries).slice(-6))
       } catch {
+        end()
         /* The tab Logs says what is wrong. */
       }
     }
@@ -831,7 +835,6 @@ function LastLines({ path, label }: { path: string; label: string }) {
     stream.onerror = end
     return end
   }, [path])
-  const lines = readLog(output).slice(-6)
   if (!lines.length) return null
   return (
     <Section
@@ -849,9 +852,9 @@ function LastLines({ path, label }: { path: string; label: string }) {
         aria-label={label}
         className="m-0 overflow-x-auto rounded-xl border border-border bg-muted px-4 py-3 font-mono text-[12.5px] leading-[1.65]"
       >
-        {lines.map((line, index) => (
+        {lines.map((line) => (
           <span
-            key={index}
+            key={line.id}
             className={cn(
               'block',
               line.level === 'error' && 'text-status-danger',

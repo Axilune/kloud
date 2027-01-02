@@ -35,7 +35,6 @@ import {
 } from '@kloud/protocol/platform'
 import { pool, transaction } from './db.js'
 import { requireUser, currentUser, type Env, type User } from './auth.js'
-import { streamSSE } from 'hono/streaming'
 import {
   allowedServers,
   demandConfigAllowed,
@@ -51,6 +50,7 @@ import { permissionTransaction, projectAccess } from './permissions.js'
 import { inventoryQuery } from './dashboard.js'
 import { containerName, jobNames } from './runtime-names.js'
 import { connectorRpc } from './connector-rpc.js'
+import { sendLog } from './connector-logs.js'
 import { seal, unseal, redact } from './platform-secrets.js'
 import {
   applyVariableTypes,
@@ -1002,61 +1002,31 @@ platform.get(
         .string()
         .regex(/^[a-f0-9]{64}$/)
         .parse(c.req.param('container'))
-    await containerPermission(
-      c.get('user'),
-      c.req.param('project'),
-      connector,
-      container,
-      'logs',
-    )
-    c.header('X-Accel-Buffering', 'no')
-    return streamSSE(c, async (stream) => {
-      while (!stream.aborted) {
-        try {
-          const user = await currentUser(c)
-          if (!user) throw new HTTPException(401)
-          const row = await containerPermission(
-            user,
-            c.req.param('project'),
-            connector,
-            container,
-            'logs',
-          )
-          const host = (
-            await pool.query(
-              'SELECT capabilities FROM connectors WHERE id=$1 AND NOT revoked',
-              [connector],
-            )
-          ).rows[0]
-          if (!host?.capabilities.includes('runtime'))
-            throw new HTTPException(409)
-          const result = await connectorRpc(connector, {
-            kind: 'runtime',
-            action: 'logs',
-            container,
-            owner: user.id,
-            ...labelsOf(row),
-          })
-          const current = await currentUser(c)
-          if (!current) throw new HTTPException(401)
-          await containerPermission(
-            current,
-            c.req.param('project'),
-            connector,
-            container,
-            'logs',
-          )
-          if (!stream.aborted)
-            await stream.writeSSE({ data: JSON.stringify(result) })
-        } catch {
-          if (!stream.aborted)
-            await stream.writeSSE({
-              event: 'unavailable',
-              data: 'Log access ended or host unavailable',
-            })
-          break
-        }
-        await stream.sleep(1500)
+    return sendLog(c, async () => {
+      const user = await currentUser(c)
+      if (!user) throw new HTTPException(401)
+      await containerPermission(
+        user,
+        c.req.param('project'),
+        connector,
+        container,
+        'logs',
+      )
+      const host = (
+        await pool.query(
+          'SELECT capabilities FROM connectors WHERE id=$1 AND NOT revoked',
+          [connector],
+        )
+      ).rows[0]
+      if (!host?.capabilities.includes('runtime'))
+        throw new HTTPException(409, {
+          message: 'Runtime operations are not enabled on this host',
+        })
+      return {
+        connector,
+        container,
+        capabilities: host.capabilities,
+        owner: user.id,
       }
     })
   },

@@ -390,10 +390,18 @@ for (const width of [360, 1280])
         },
       },
     })
-    await page.route(`**/api${store}/logs`, (route) =>
+    await page.route(`**/api${store}/logs*`, (route) =>
       route.fulfill({
         contentType: 'text/event-stream',
-        body: `data: ${JSON.stringify({ output: '2027-01-02T09:30:39Z checkpoint starting: time\n2027-01-02T09:31:39Z ERROR: relation does not exist' })}\n\n`,
+        body: `data: ${JSON.stringify({
+          entries: [
+            { at: '2027-01-02T09:30:39Z', text: 'checkpoint starting: time' },
+            {
+              at: '2027-01-02T09:31:39Z',
+              text: 'ERROR: relation does not exist',
+            },
+          ],
+        })}\n\n`,
       }),
     )
     for (const path of [

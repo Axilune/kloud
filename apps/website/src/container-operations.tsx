@@ -11,13 +11,7 @@ import {
   AlertTriangle,
   Info,
 } from 'lucide-react'
-import {
-  api,
-  organizationApiPath,
-  resourceBase,
-  type ResourceScope,
-  type ContainerRow,
-} from './api'
+import { api, resourceBase, type ResourceScope, type ContainerRow } from './api'
 import { usePolling, ErrorMessage } from './components'
 import { Button } from './components/ui/controls'
 import { Alert, AlertTitle, AlertDescription } from './components/ui/alert'
@@ -28,6 +22,7 @@ import {
   DialogDescription,
 } from './components/ui/dialog'
 import { ContainerTerminal } from './components/container-terminal'
+import { LogStream } from './components/log-stream'
 import { ContainerConfiguration } from './components/container-configuration'
 
 /** Docker Swarm names a container after its service, a number and a task. */
@@ -54,6 +49,7 @@ export function ContainerOperations({
   const [internalOpen, setInternalOpen] = useState(false),
     [mode, setMode] = useState<string>(start),
     [output, setOutput] = useState(''),
+    [notice, setNotice] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   useEffect(() => {
@@ -73,32 +69,9 @@ export function ContainerOperations({
   const operation = (body: unknown) =>
     api<any>(`${base}/operation`, 'POST', body)
   useEffect(() => {
-    if (
-      !open ||
-      ['terminal', 'configuration'].includes(mode) ||
-      !permissions ||
-      !permissions[mode === 'logs' ? 'logs' : 'configuration']
-    )
-      return
+    if (!open || mode !== 'inspect' || !permissions?.configuration) return
     setError('')
     setOutput('')
-    if (mode === 'logs') {
-      const stream = new EventSource(organizationApiPath(base + '/logs'))
-      stream.onmessage = (event) => {
-        try {
-          setOutput(JSON.parse(event.data).output ?? '')
-        } catch {
-          setError('Invalid log output')
-        }
-      }
-      const unavailable = () => {
-        stream.close()
-        setError('Log access ended or host unavailable')
-      }
-      stream.addEventListener('unavailable', unavailable)
-      stream.onerror = unavailable
-      return () => stream.close()
-    }
     let stopped = false
     void operation({ action: 'inspect' })
       .then((result) => {
@@ -110,7 +83,7 @@ export function ContainerOperations({
     return () => {
       stopped = true
     }
-  }, [open, mode, base, permissions?.logs, permissions?.configuration])
+  }, [open, mode, base, permissions?.configuration])
   async function lifecycle(action: string) {
     if (
       action === 'stop' &&
@@ -124,9 +97,10 @@ export function ContainerOperations({
       return
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       await operation({ action })
-      setOutput(
+      setNotice(
         `${action} completed. Runtime inventory refreshes every five seconds.`,
       )
     } catch (e) {
@@ -243,16 +217,22 @@ export function ContainerOperations({
             </Alert>
           )}
           <ErrorMessage message={error} />
-          {mode === 'configuration' && permissions?.configuration ? (
+          <p
+            role="status"
+            className="text-sm text-muted-foreground empty:hidden"
+          >
+            {notice}
+          </p>
+          {mode === 'logs' && permissions?.logs ? (
+            <LogStream path={`${base}/logs`} label="Container logs" />
+          ) : mode === 'configuration' && permissions?.configuration ? (
             <ContainerConfiguration path={`${base}/operation`} />
           ) : mode === 'terminal' && permissions?.terminal ? (
             <ContainerTerminal path={`${base}/operation`} onError={setError} />
           ) : (
             <pre
               aria-live="off"
-              aria-label={
-                mode === 'logs' ? 'Container logs' : 'Container details'
-              }
+              aria-label="Container details"
               tabIndex={0}
               className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-h-96 min-h-32 overflow-auto rounded-md border border-border bg-muted p-4 text-xs whitespace-pre-wrap break-all"
             >

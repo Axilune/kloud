@@ -1,12 +1,11 @@
 import { libsqlToken } from '@kloud/protocol/libsql'
 import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { streamSSE } from 'hono/streaming'
 import { z } from 'zod'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { pool, transaction } from './db.js'
 import { currentUser, requireUser, type Env, type User } from './auth.js'
-import { connectorRpc } from './connector-rpc.js'
+import { sendLog } from './connector-logs.js'
 import {
   permissionTransaction,
   projectAccess,
@@ -430,7 +429,7 @@ const databaseRuntime = async (id: string) =>
     await pool.query(
       `SELECT i.container_id,i.data->>'state' AS state,i.data->>'health' AS health,c.docker_seen AS seen,
          (c.docker_seen IS NULL OR c.docker_seen<now()-interval '20 seconds') AS stale,
-         (NOT c.revoked AND 'runtime'=ANY(c.capabilities)) AS live,r.connector_id,r.engine,r.encrypted_credentials
+         (NOT c.revoked AND 'runtime'=ANY(c.capabilities)) AS live,c.capabilities,r.connector_id,r.engine,r.encrypted_credentials
        FROM database_resources r JOIN inventory i ON i.connector_id=r.connector_id AND i.data->>'name'='kloud-' || r.engine || '-' || r.id::text
        JOIN connectors c ON c.id=r.connector_id WHERE r.id=$1`,
       [id],
@@ -498,49 +497,21 @@ function withoutSecrets(log: string, encrypted: string, engine?: string) {
 recovery.get(`${base}/:id/logs`, async (c) => {
   const id = uuid.parse(c.req.param('id'))
   const project = c.req.param('project')
-  await demandDatabase(c.get('user'), project, 'read', id)
-  c.header('X-Accel-Buffering', 'no')
-  return streamSSE(c, async (stream) => {
-    const reader = async () => {
-      const user = await currentUser(c)
-      if (!user) throw new HTTPException(401)
-      await demandDatabase(user, project, 'read', id)
-      return user
-    }
-    while (!stream.aborted) {
-      try {
-        const user = await reader()
-        // Looked up each time, because an update replaces the container.
-        const runtime = await databaseRuntime(id)
-        if (!runtime || runtime.stale || !runtime.live)
-          throw new HTTPException(409)
-        const { output } = await connectorRpc(runtime.connector_id, {
-          kind: 'runtime',
-          action: 'logs',
-          container: runtime.container_id,
-          owner: user.id,
-        })
-        // Access may have ended while the server answered.
-        await reader()
-        if (!stream.aborted)
-          await stream.writeSSE({
-            data: JSON.stringify({
-              output: withoutSecrets(
-                String(output ?? ''),
-                runtime.encrypted_credentials,
-                runtime.engine,
-              ),
-            }),
-          })
-      } catch {
-        if (!stream.aborted)
-          await stream.writeSSE({
-            event: 'unavailable',
-            data: 'Log access ended or host unavailable',
-          })
-        break
-      }
-      await stream.sleep(1500)
+  return sendLog(c, async () => {
+    const user = await currentUser(c)
+    if (!user) throw new HTTPException(401)
+    await demandDatabase(user, project, 'read', id)
+    // Looked up each time, because an update replaces the container.
+    const runtime = await databaseRuntime(id)
+    if (!runtime || runtime.stale || !runtime.live)
+      throw new HTTPException(409, { message: 'The server is unavailable' })
+    return {
+      connector: runtime.connector_id,
+      container: runtime.container_id,
+      capabilities: runtime.capabilities,
+      owner: user.id,
+      clean: (text) =>
+        withoutSecrets(text, runtime.encrypted_credentials, runtime.engine),
     }
   })
 })
