@@ -11,7 +11,7 @@ import {
 import { Form } from './components/ui/form'
 import { CollapsibleSection } from './components/ui/collapsible'
 import { StateMark } from './components/state-mark'
-import { Row, RowList } from './page'
+import { Row, RowList, Section } from './page'
 import { useState } from 'react'
 import type { ListenerConfig } from '@kloud/protocol/forwarding'
 import { api, type ContainerRow } from './api'
@@ -103,7 +103,19 @@ export function ServiceListeners({
     }
   }
   return (
-    <div className="flex flex-col gap-4">
+    <Section
+      title="Ports"
+      description="For game servers and anything else that is not a website."
+      action={
+        canDeploy &&
+        !adding && (
+          <Button onClick={() => setAdding(true)}>
+            <Plus aria-hidden="true" />
+            Open a port
+          </Button>
+        )
+      }
+    >
       {confirmationDialog}
       <ErrorMessage message={error || loadError} />
       {!!data?.length && (
@@ -209,13 +221,10 @@ export function ServiceListeners({
           })}
         </RowList>
       )}
-      {canDeploy && !adding && (
-        <div>
-          <Button onClick={() => setAdding(true)}>
-            <Plus aria-hidden="true" />
-            Open a port
-          </Button>
-        </div>
+      {data && !data.length && !adding && (
+        <Card className="text-[13px] text-muted-foreground">
+          No ports are open. Domains do not need one.
+        </Card>
       )}
       {canDeploy && adding && (
         <Card>
@@ -337,6 +346,6 @@ export function ServiceListeners({
           </Form>
         </Card>
       )}
-    </div>
+    </Section>
   )
 }

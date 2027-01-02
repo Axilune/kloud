@@ -43,22 +43,27 @@ interface Group {
   entries: Entry[]
 }
 
-/** True once something in a form of this page was typed and not saved. */
+/** True once something in a form of this page was typed and not saved. Parts
+ * that save each change at once have `data-saves-itself`. */
 function useTyped(page: string) {
   const typed = useRef(false)
   useEffect(() => {
     typed.current = false
     const change = (event: Event) => {
-      if ((event.target as Element).closest?.('main form')) typed.current = true
+      const field = event.target as Element
+      if (field.closest?.('main form') && !field.closest('[data-saves-itself]'))
+        typed.current = true
     }
     const sent = () => {
       typed.current = false
     }
     document.addEventListener('input', change)
     document.addEventListener('submit', sent, true)
+    document.addEventListener('reset', sent, true)
     return () => {
       document.removeEventListener('input', change)
       document.removeEventListener('submit', sent, true)
+      document.removeEventListener('reset', sent, true)
     }
   }, [page])
   return typed
@@ -247,7 +252,8 @@ function NameButton({
 const appEntry = (row: AppRow, tab?: string, here = false): Entry => ({
   key: `${row.project}/${row.id ?? row.slug}`,
   name: row.name,
-  hint: row.kind,
+  // What an app is made from does not help to find it.
+  hint: row.type === 'database' ? row.kind : undefined,
   icon: <StateIcon state={row.state} />,
   to: appHref(row),
   search: tab ? { tab } : {},

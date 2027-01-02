@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
+import { FolderInput } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api } from '../api'
 import { ErrorMessage } from '../components'
@@ -7,7 +8,7 @@ import { DialogFooter } from '../components/ui/dialog'
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
-import { Section } from '../page'
+import { Row, Section } from '../page'
 import { useAction } from '../use-action'
 import { appHref, useWorkspace } from '../workspace'
 import { Modal } from './database-backups'
@@ -41,28 +42,50 @@ export function MoveApp({
   name,
   project,
   kind,
+  row,
 }: {
   base: string
   name: string
   project: string
   kind: 'app' | 'database'
+  /** Inside a `RowList`, instead of a section of its own. */
+  row?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const dialog = open && (
+    <MoveDialog
+      base={base}
+      name={name}
+      project={project}
+      kind={kind}
+      onClose={() => setOpen(false)}
+    />
+  )
+  if (row)
+    return (
+      <Row
+        icon={
+          <FolderInput
+            className="size-4 shrink-0 self-center text-muted-foreground"
+            aria-hidden="true"
+          />
+        }
+        title="Move to another project or space"
+        detail="It stays on the same server and keeps running. Its settings, storage and history come along."
+      >
+        <Button type="button" onClick={() => setOpen(true)}>
+          Move
+        </Button>
+        {dialog}
+      </Row>
+    )
   return (
     <Section
       title={`Move this ${kind}`}
       description="Put it in another project or space on the same server. It keeps running, and its settings, storage and history come along."
       action={<Button onClick={() => setOpen(true)}>Move</Button>}
     >
-      {open && (
-        <MoveDialog
-          base={base}
-          name={name}
-          project={project}
-          kind={kind}
-          onClose={() => setOpen(false)}
-        />
-      )}
+      {dialog}
     </Section>
   )
 }

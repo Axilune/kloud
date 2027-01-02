@@ -263,11 +263,14 @@ export function Parts({
 
 /** Goes in the `bar` of a page as long as something is not saved. */
 export function UnsavedBar({
+  label = 'Changes that are not saved',
   title,
   detail,
   changes,
   children,
 }: {
+  /** For what it still says once everything is saved. */
+  label?: string
   title: string
   /** What saving does, such as starting a deployment. */
   detail?: ReactNode
@@ -279,7 +282,7 @@ export function UnsavedBar({
   return (
     <div
       role="region"
-      aria-label="Changes that are not saved"
+      aria-label={label}
       className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 border-t border-selected-border bg-selected px-4 py-3.5 desk:bottom-0 desk:px-9"
     >
       <div className="mx-auto w-full max-w-(--content-width)">

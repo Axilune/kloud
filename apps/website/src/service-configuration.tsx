@@ -9,10 +9,10 @@ import { RepositorySource } from './pages/repository-source'
 import { BuildInputsFields, type SavedSecrets } from './build-inputs-fields'
 import { ErrorMessage } from './components'
 import { useAction } from './use-action'
-import { Eye } from 'lucide-react'
+import { Eye, Plus } from 'lucide-react'
 import { newServicePolicy } from './deployment-policy-fields'
 import type { ServerAddresses } from './server-addresses'
-import { Children, isValidElement, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { PlatformConfig, RuntimeConfig } from '@kloud/protocol/platform'
 import {
   Button,
@@ -21,7 +21,8 @@ import {
   savedMask,
   Textarea,
 } from './components/ui/controls'
-import { Card, CardHeader, CardTitle, CardContent } from './components/ui/card'
+import { Card } from './components/ui/card'
+import { Nothing, Row, RowList, Section } from './page'
 import { LinesInput } from './components/lines-input'
 import { CollapsibleSection } from './components/ui/collapsible'
 
@@ -103,7 +104,6 @@ export function SourceFields({
   config,
   onChange,
   serviceType,
-  mode,
   project,
   service,
   saved,
@@ -114,46 +114,40 @@ export function SourceFields({
   project?: string
   service?: string
   saved?: SavedSecrets
-  mode?: 'create'
 }) {
   const [provider, setProvider] = useState<string>()
   const source = config.source
   return (
     <div className="flex flex-col gap-4">
-      {mode !== 'create' && (
-        <>
-          {' '}
-          <Field>
-            <FieldLabel>Where the app comes from</FieldLabel>
-            <SearchSelect
-              value={source.type}
-              onChange={(e) => {
-                const value = e.target.value
-                onChange({
-                  ...config,
-                  source:
-                    value === 'image'
-                      ? { type: 'image', image: '' }
-                      : value === 'compose'
-                        ? { type: 'compose', content: '' }
-                        : newGitSource(config.connector_id),
-                })
-              }}
-            >
-              <option value="github">Git repository</option>
-              <option value="image" disabled={serviceType === 'compose'}>
-                Registry image
-              </option>
-              <option value="compose" disabled={serviceType === 'application'}>
-                Pasted Compose
-              </option>
-              {source.type === 'static' && (
-                <option value="static">Uploaded files</option>
-              )}
-            </SearchSelect>
-          </Field>
-        </>
-      )}
+      <Field>
+        <FieldLabel>Where the app comes from</FieldLabel>
+        <SearchSelect
+          value={source.type}
+          onChange={(e) => {
+            const value = e.target.value
+            onChange({
+              ...config,
+              source:
+                value === 'image'
+                  ? { type: 'image', image: '' }
+                  : value === 'compose'
+                    ? { type: 'compose', content: '' }
+                    : newGitSource(config.connector_id),
+            })
+          }}
+        >
+          <option value="github">Git repository</option>
+          <option value="image" disabled={serviceType === 'compose'}>
+            Registry image
+          </option>
+          <option value="compose" disabled={serviceType === 'application'}>
+            Pasted Compose
+          </option>
+          {source.type === 'static' && (
+            <option value="static">Uploaded files</option>
+          )}
+        </SearchSelect>
+      </Field>
       {source.type === 'image' && (
         <>
           <Field>
@@ -171,83 +165,84 @@ export function SourceFields({
               }
             />
           </Field>
-          <CreationSettings
-            compact
+          <CollapsibleSection
             title="Registry credentials"
             count={source.registry ? 1 : 0}
           >
-            <Field>
-              <FieldLabel>Registry server (optional)</FieldLabel>
-              <Input
-                placeholder="ghcr.io"
-                value={source.registry?.server ?? ''}
-                onChange={(e) =>
-                  onChange({
-                    ...config,
-                    source: {
-                      ...source,
-                      registry: e.target.value
-                        ? {
-                            server: e.target.value,
-                            username: source.registry?.username ?? '',
-                            password: source.registry?.password ?? '',
-                          }
-                        : undefined,
-                    },
-                  })
-                }
-              />
-            </Field>
-            {source.registry && (
-              <>
-                <Field>
-                  <FieldLabel>Registry username</FieldLabel>
-                  <Input
-                    required
-                    value={source.registry.username}
-                    onChange={(e) =>
-                      onChange({
-                        ...config,
-                        source: {
-                          ...source,
-                          registry: {
-                            ...source.registry!,
-                            username: e.target.value,
+            <div className="flex flex-col gap-4">
+              <Field>
+                <FieldLabel>Registry server (optional)</FieldLabel>
+                <Input
+                  placeholder="ghcr.io"
+                  value={source.registry?.server ?? ''}
+                  onChange={(e) =>
+                    onChange({
+                      ...config,
+                      source: {
+                        ...source,
+                        registry: e.target.value
+                          ? {
+                              server: e.target.value,
+                              username: source.registry?.username ?? '',
+                              password: source.registry?.password ?? '',
+                            }
+                          : undefined,
+                      },
+                    })
+                  }
+                />
+              </Field>
+              {source.registry && (
+                <>
+                  <Field>
+                    <FieldLabel>Registry username</FieldLabel>
+                    <Input
+                      required
+                      value={source.registry.username}
+                      onChange={(e) =>
+                        onChange({
+                          ...config,
+                          source: {
+                            ...source,
+                            registry: {
+                              ...source.registry!,
+                              username: e.target.value,
+                            },
                           },
-                        },
-                      })
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel>Registry password</FieldLabel>
-                  <Input
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={source.registry.password}
-                    saved={
-                      saved && source.registry.password === savedMask
-                        ? async () => (await saved()).registry ?? ''
-                        : undefined
-                    }
-                    onChange={(e) =>
-                      onChange({
-                        ...config,
-                        source: {
-                          ...source,
-                          registry: {
-                            ...source.registry!,
-                            password: e.target.value,
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel>Registry password</FieldLabel>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      required
+                      value={source.registry.password}
+                      saved={
+                        saved && source.registry.password === savedMask
+                          ? async () => (await saved()).registry ?? ''
+                          : undefined
+                      }
+                      onChange={(e) =>
+                        onChange({
+                          ...config,
+                          source: {
+                            ...source,
+                            registry: {
+                              ...source.registry!,
+                              password: e.target.value,
+                            },
                           },
-                        },
-                      })
-                    }
-                  />
-                </Field>
-              </>
-            )}
-          </CreationSettings>
+                        })
+                      }
+                    />
+                  </Field>
+                </>
+              )}
+            </div>
+          </CollapsibleSection>
         </>
       )}
       {source.type === 'compose' && (
@@ -276,15 +271,10 @@ export function SourceFields({
               })
             }
           />
-          {mode !== 'create' && (
-            <>
-              {' '}
-              <span className="text-xs text-muted-foreground">
-                Compose owns environment, ports, volumes, networks, and health
-                checks. Use images here; use a Git repository for builds.
-              </span>
-            </>
-          )}
+          <FieldDescription>
+            Ports, folders, networks and health checks are in this file as well.
+            It can only use finished images. To build one, use a Git repository.
+          </FieldDescription>
         </Field>
       )}
       {source.type === 'github' && (
@@ -317,49 +307,7 @@ export function SourceFields({
               />
             </Field>
           )}
-          {source.config.connection_id && provider !== 'git' && (
-            <Field>
-              <FieldLabel>
-                Only deploy a push when these files change
-              </FieldLabel>
-              <LinesInput
-                rows={3}
-                className="font-mono text-xs"
-                data-config-path="source.config.watch_paths"
-                placeholder={'apps/api/**\npackages/shared/**'}
-                value={source.config.watch_paths ?? []}
-                onChange={(paths) =>
-                  onChange({
-                    ...config,
-                    source: {
-                      ...source,
-                      config: {
-                        ...source.config,
-                        watch_paths: paths.length ? paths : undefined,
-                      },
-                    },
-                  })
-                }
-              />
-              <FieldDescription>
-                One folder, file or pattern per line, from the top of the
-                repository. Start a line with ! to leave files out. Empty means
-                every push. Changes to {source.config.build_file} always count,
-                and skipped pushes stay in the history.
-              </FieldDescription>
-            </Field>
-          )}
-          <CreationSettings
-            compact
-            title="How it is built"
-            count={
-              Number(source.config.branch !== 'main') +
-              Number(
-                source.config.build_file !== defaultFiles[source.config.kind],
-              ) +
-              Number(source.config.context !== '.')
-            }
-          >
+          <FieldGroup className="grid items-start gap-4 sm:grid-cols-2">
             <Field>
               <FieldLabel>Deploy as</FieldLabel>
               <SearchSelect
@@ -424,11 +372,11 @@ export function SourceFields({
                   })
                 }
               />
-              <span className="text-xs text-muted-foreground">
+              <FieldDescription>
                 {source.config.kind === 'static'
                   ? 'The build command runs in this folder.'
                   : 'Where the app is inside the repository. A dot means the top level.'}
-              </span>
+              </FieldDescription>
             </Field>
             {source.config.kind === 'static' && (
               <>
@@ -454,10 +402,10 @@ export function SourceFields({
                       })
                     }
                   />
-                  <span className="text-xs text-muted-foreground">
+                  <FieldDescription>
                     Leave empty when the repository already contains the
                     finished HTML files.
-                  </span>
+                  </FieldDescription>
                 </Field>
                 <Field orientation="horizontal">
                   <Checkbox
@@ -530,7 +478,7 @@ export function SourceFields({
               />
             </Field>
             {!!Object.keys(source.config.build_arguments ?? {}).length && (
-              <Field>
+              <Field className="sm:col-span-2">
                 <FieldLabel>Older build arguments</FieldLabel>
                 <FieldDescription>
                   {Object.keys(source.config.build_arguments!).join(', ')}: the
@@ -558,7 +506,39 @@ export function SourceFields({
                 </Button>
               </Field>
             )}
-          </CreationSettings>
+          </FieldGroup>
+          {source.config.connection_id && provider !== 'git' && (
+            <Field>
+              <FieldLabel>
+                Only deploy a push when these files change
+              </FieldLabel>
+              <LinesInput
+                rows={3}
+                className="font-mono text-xs"
+                data-config-path="source.config.watch_paths"
+                placeholder={'apps/api/**\npackages/shared/**'}
+                value={source.config.watch_paths ?? []}
+                onChange={(paths) =>
+                  onChange({
+                    ...config,
+                    source: {
+                      ...source,
+                      config: {
+                        ...source.config,
+                        watch_paths: paths.length ? paths : undefined,
+                      },
+                    },
+                  })
+                }
+              />
+              <FieldDescription>
+                One folder, file or pattern per line, from the top of the
+                repository. Start a line with ! to leave files out. Empty means
+                every push. Changes to {source.config.build_file} always count,
+                and skipped pushes stay in the history.
+              </FieldDescription>
+            </Field>
+          )}
         </>
       )}
       {source.type === 'static' && (
@@ -580,106 +560,266 @@ export function SourceFields({
     </div>
   )
 }
-export type RuntimeSection =
-  'resources' | 'ports' | 'volumes' | 'networks' | 'health'
-export function RuntimeFields({
-  value,
-  onChange,
-  compact = false,
-  sections,
-}: {
+interface RuntimeProps {
   value: RuntimeConfig
   onChange: (value: RuntimeConfig) => void
-  compact?: boolean
-  /** Shows only these, when a page spreads the settings over tabs. */
-  sections?: RuntimeSection[]
+}
+const grid =
+  'grid grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] items-start gap-4'
+export function ResourceFields({
+  value,
+  memory,
+  onChange,
+}: RuntimeProps & {
+  /** What it uses now. */
+  memory?: number | null
 }) {
-  const shows = (section: RuntimeSection) =>
-    !sections || sections.includes(section)
   return (
-    <div className="flex flex-col gap-5">
-      {shows('resources') && (
-        <CreationSettings
-          compact={compact}
-          title="Memory, processor and restarts"
-          count={
-            Number(!!value.memoryMb) +
-            Number(!!value.cpus) +
-            Number(value.restart !== 'unless-stopped')
+    <FieldGroup className={grid}>
+      <Field>
+        <FieldLabel>Memory limit (MB)</FieldLabel>
+        <Input
+          placeholder="No limit"
+          type="number"
+          min={16}
+          value={value.memoryMb ?? ''}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              memoryMb: e.target.value ? Number(e.target.value) : undefined,
+            })
+          }
+        />
+        <FieldDescription>
+          {memory ? `Uses ${Math.round(memory / 1048576)} MB now. ` : ''}
+          The app is stopped when it needs more.
+        </FieldDescription>
+      </Field>
+      <Field>
+        <FieldLabel>Processor limit (cores)</FieldLabel>
+        <Input
+          placeholder="No limit"
+          type="number"
+          min={0.1}
+          step={0.1}
+          value={value.cpus ?? ''}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              cpus: e.target.value ? Number(e.target.value) : undefined,
+            })
+          }
+        />
+        <FieldDescription>
+          Above this it gets slower, but keeps running.
+        </FieldDescription>
+      </Field>
+      <Field>
+        <FieldLabel>When it stops by itself</FieldLabel>
+        <SearchSelect
+          value={value.restart}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              restart: e.target.value as RuntimeConfig['restart'],
+            })
           }
         >
-          <FieldGroup className="grid gap-4 md:grid-cols-3">
-            <Field>
-              <FieldLabel>Start again by itself</FieldLabel>
-              <SearchSelect
-                value={value.restart}
-                onChange={(e) =>
+          <option value="unless-stopped">
+            Start it again, until you stop it
+          </option>
+          <option value="always">
+            Start it again, also after a server restart
+          </option>
+          <option value="on-failure">Start it again only after a crash</option>
+          <option value="no">Leave it stopped</option>
+        </SearchSelect>
+      </Field>
+    </FieldGroup>
+  )
+}
+export function HealthFields({ value, onChange }: RuntimeProps) {
+  return (
+    <>
+      <Field>
+        <FieldLabel>How to check</FieldLabel>
+        <Textarea
+          className="font-mono text-xs"
+          placeholder={'/bin/sh\n-c\ncurl --fail http://localhost:3000/health'}
+          defaultValue={value.healthcheck?.command.join('\n') ?? ''}
+          onChange={(e) =>
+            onChange({
+              ...value,
+              healthcheck: e.target.value
+                ? {
+                    command: e.target.value.split('\n'),
+                    intervalSeconds: value.healthcheck?.intervalSeconds ?? 30,
+                  }
+                : undefined,
+            })
+          }
+        />
+        <FieldDescription>
+          A command that runs inside the app, with one argument per line. Empty
+          uses the check of the image, if it has one.
+        </FieldDescription>
+      </Field>
+      {value.healthcheck && (
+        <Field className="max-w-60">
+          <FieldLabel>Every (seconds)</FieldLabel>
+          <Input
+            type="number"
+            min={1}
+            max={3600}
+            value={value.healthcheck.intervalSeconds}
+            onChange={(e) =>
+              onChange({
+                ...value,
+                healthcheck: {
+                  ...value.healthcheck!,
+                  intervalSeconds: Number(e.target.value),
+                },
+              })
+            }
+          />
+        </Field>
+      )}
+    </>
+  )
+}
+/** The networks that the app joins besides its own. */
+export function NetworkFields({ value, onChange }: RuntimeProps) {
+  const [name, setName] = useState<string>()
+  const join = () => {
+    const next = name?.trim()
+    if (!next) return
+    if (!value.networks.includes(next))
+      onChange({ ...value, networks: [...value.networks, next] })
+    setName(undefined)
+  }
+  return (
+    <Section
+      title="Networks"
+      description="Apps in the same network can reach each other by name. The app is always in the one of its project."
+      action={
+        name === undefined && (
+          <Button type="button" onClick={() => setName('')}>
+            <Plus aria-hidden="true" />
+            Join another
+          </Button>
+        )
+      }
+    >
+      {name !== undefined && (
+        <Card>
+          <Field>
+            <FieldLabel>Name of the network</FieldLabel>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                className="min-w-0 flex-[1_1_200px]"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+                  // Enter would save all settings.
+                  event.preventDefault()
+                  join()
+                }}
+              />
+              <Button type="button" disabled={!name.trim()} onClick={join}>
+                Join
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setName(undefined)}
+              >
+                Cancel
+              </Button>
+            </div>
+            <FieldDescription>
+              A Docker network that exists on the server of the app.
+            </FieldDescription>
+          </Field>
+        </Card>
+      )}
+      {!!value.networks.length && (
+        <RowList>
+          {value.networks.map((network) => (
+            <Row
+              key={network}
+              title={
+                <span className="font-mono text-[12.5px] font-normal">
+                  {network}
+                </span>
+              }
+            >
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                aria-label={`Leave ${network}`}
+                onClick={() =>
                   onChange({
                     ...value,
-                    restart: e.target.value as RuntimeConfig['restart'],
+                    networks: value.networks.filter((item) => item !== network),
                   })
                 }
               >
-                <option value="unless-stopped">
-                  Always, until you stop it
-                </option>
-                <option value="always">
-                  Always, also after a server restart
-                </option>
-                <option value="on-failure">Only after a crash</option>
-                <option value="no">Never</option>
-              </SearchSelect>
-            </Field>
-            <Field>
-              <FieldLabel>Most memory (MB)</FieldLabel>
-              <Input
-                placeholder="No limit"
-                type="number"
-                min={16}
-                value={value.memoryMb ?? ''}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    memoryMb: e.target.value
-                      ? Number(e.target.value)
-                      : undefined,
-                  })
-                }
-              />
-            </Field>
-            <Field>
-              <FieldLabel>Most processor cores</FieldLabel>
-              <Input
-                placeholder="No limit"
-                type="number"
-                min={0.1}
-                step={0.1}
-                value={value.cpus ?? ''}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    cpus: e.target.value ? Number(e.target.value) : undefined,
-                  })
-                }
-              />
-            </Field>
-          </FieldGroup>
-        </CreationSettings>
+                Leave
+              </Button>
+            </Row>
+          ))}
+        </RowList>
       )}
-      {shows('ports') && (
-        <CreationSettings
-          compact={compact}
-          card
-          title="Ports of the server"
-          count={value.ports.length}
+    </Section>
+  )
+}
+/** Ports of the server itself, which a domain does not need. */
+export function PortFields({ value, onChange }: RuntimeProps) {
+  const change = (
+    index: number,
+    patch: Partial<(typeof value.ports)[number]>,
+  ) =>
+    onChange({
+      ...value,
+      ports: value.ports.map((port, i) =>
+        i === index ? { ...port, ...patch } : port,
+      ),
+    })
+  return (
+    <Section
+      title="Ports of the server"
+      description="Opened by the app itself. A domain does not need one, and two versions cannot use the same port at once."
+      action={
+        <Button
+          type="button"
+          onClick={() =>
+            onChange({
+              ...value,
+              ports: [
+                ...value.ports,
+                { host: 8080, container: 80, protocol: 'tcp' },
+              ],
+            })
+          }
         >
-          <h2 className="font-semibold">Ports of the server</h2>
+          <Plus aria-hidden="true" />
+          Add port
+        </Button>
+      }
+    >
+      {!!value.ports.length && (
+        <Card>
           {value.ports.map((port, i) => (
             <FieldGroup
               key={i}
-              className="flex flex-wrap items-end gap-2 flex-row"
+              className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_120px_auto]"
             >
-              <Field className="min-w-24 flex-1">
+              <Field>
                 <FieldLabel>Port of the server</FieldLabel>
                 <Input
                   type="number"
@@ -687,18 +827,11 @@ export function RuntimeFields({
                   min={1}
                   max={65535}
                   value={port.host}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      ports: value.ports.map((p, j) =>
-                        i === j ? { ...p, host: Number(e.target.value) } : p,
-                      ),
-                    })
-                  }
+                  onChange={(e) => change(i, { host: Number(e.target.value) })}
                 />
               </Field>
-              <Field className="min-w-24 flex-1">
-                <FieldLabel>Port of the app</FieldLabel>
+              <Field>
+                <FieldLabel>Port inside the app</FieldLabel>
                 <Input
                   type="number"
                   required
@@ -706,14 +839,7 @@ export function RuntimeFields({
                   max={65535}
                   value={port.container}
                   onChange={(e) =>
-                    onChange({
-                      ...value,
-                      ports: value.ports.map((p, j) =>
-                        i === j
-                          ? { ...p, container: Number(e.target.value) }
-                          : p,
-                      ),
-                    })
+                    change(i, { container: Number(e.target.value) })
                   }
                 />
               </Field>
@@ -722,14 +848,7 @@ export function RuntimeFields({
                 <SearchSelect
                   value={port.protocol}
                   onChange={(e) =>
-                    onChange({
-                      ...value,
-                      ports: value.ports.map((p, j) =>
-                        i === j
-                          ? { ...p, protocol: e.target.value as 'tcp' | 'udp' }
-                          : p,
-                      ),
-                    })
+                    change(i, { protocol: e.target.value as 'tcp' | 'udp' })
                   }
                 >
                   <option value="tcp">TCP</option>
@@ -738,7 +857,8 @@ export function RuntimeFields({
               </Field>
               <Button
                 type="button"
-                aria-label={'Remove port ' + port.host}
+                variant="ghost"
+                aria-label={`Remove port ${port.host}`}
                 onClick={() =>
                   onChange({
                     ...value,
@@ -750,199 +870,9 @@ export function RuntimeFields({
               </Button>
             </FieldGroup>
           ))}
-          <Button
-            type="button"
-            className="self-start"
-            onClick={() =>
-              onChange({
-                ...value,
-                ports: [
-                  ...value.ports,
-                  { host: 8080, container: 80, protocol: 'tcp' },
-                ],
-              })
-            }
-          >
-            Add port
-          </Button>
-        </CreationSettings>
+        </Card>
       )}
-      {shows('volumes') && (
-        <CreationSettings
-          compact={compact}
-          card
-          title="Persistent volumes"
-          count={value.volumes.length}
-        >
-          <h2 className="font-semibold">Persistent volumes</h2>
-          {value.volumes.map((volume, i) => (
-            <FieldGroup
-              key={i}
-              className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_160px_auto]"
-            >
-              <Field className="min-w-0">
-                <FieldLabel>Volume name</FieldLabel>
-                <Input
-                  required
-                  value={volume.source}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      volumes: value.volumes.map((v, j) =>
-                        i === j ? { ...v, source: e.target.value } : v,
-                      ),
-                    })
-                  }
-                />
-              </Field>
-              <Field className="min-w-0">
-                <FieldLabel>Mount path</FieldLabel>
-                <Input
-                  required
-                  placeholder="/data"
-                  value={volume.target}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      volumes: value.volumes.map((v, j) =>
-                        i === j ? { ...v, target: e.target.value } : v,
-                      ),
-                    })
-                  }
-                />
-              </Field>
-              <Field>
-                <FieldLabel>Access</FieldLabel>
-                <SearchSelect
-                  value={String(volume.readOnly)}
-                  onChange={(e) =>
-                    onChange({
-                      ...value,
-                      volumes: value.volumes.map((v, j) =>
-                        i === j
-                          ? { ...v, readOnly: e.target.value === 'true' }
-                          : v,
-                      ),
-                    })
-                  }
-                >
-                  <option value="false">Read and write</option>
-                  <option value="true">Read only</option>
-                </SearchSelect>
-              </Field>
-              <Button
-                type="button"
-                aria-label={'Remove volume ' + volume.source}
-                onClick={() =>
-                  onChange({
-                    ...value,
-                    volumes: value.volumes.filter((_, j) => j !== i),
-                  })
-                }
-              >
-                Remove
-              </Button>
-            </FieldGroup>
-          ))}
-          <Button
-            type="button"
-            className="self-start"
-            onClick={() =>
-              onChange({
-                ...value,
-                volumes: [
-                  ...value.volumes,
-                  { source: 'data', target: '/data', readOnly: false },
-                ],
-              })
-            }
-          >
-            Add volume
-          </Button>
-        </CreationSettings>
-      )}
-      {shows('networks') && (
-        <CreationSettings
-          compact={compact}
-          title="Docker networks"
-          count={value.networks.length}
-        >
-          <Field>
-            <FieldLabel>Docker networks</FieldLabel>
-            <Input
-              placeholder="app-network, shared-network"
-              defaultValue={value.networks.join(', ')}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  networks: e.target.value
-                    .split(',')
-                    .map((v) => v.trim())
-                    .filter(Boolean),
-                })
-              }
-            />
-            <FieldDescription>
-              Names of existing networks with commas between them. The app can
-              then reach the containers in them.
-            </FieldDescription>
-          </Field>
-        </CreationSettings>
-      )}
-      {shows('health') && (
-        <CreationSettings
-          compact={compact}
-          title="Health check"
-          count={value.healthcheck ? 1 : 0}
-        >
-          <Field>
-            <FieldLabel>Health check command</FieldLabel>
-            <Textarea
-              placeholder={
-                '/bin/sh\n-c\ncurl --fail http://localhost:3000/health'
-              }
-              defaultValue={value.healthcheck?.command.join('\n') ?? ''}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  healthcheck: e.target.value
-                    ? {
-                        command: e.target.value.split('\n'),
-                        intervalSeconds:
-                          value.healthcheck?.intervalSeconds ?? 30,
-                      }
-                    : undefined,
-                })
-              }
-            />
-            <FieldDescription>
-              One argument per line. Empty uses the check of the image, if it
-              has one.
-            </FieldDescription>
-          </Field>
-          {value.healthcheck && (
-            <Field>
-              <FieldLabel>Health check interval (seconds)</FieldLabel>
-              <Input
-                type="number"
-                min={1}
-                max={3600}
-                value={value.healthcheck.intervalSeconds}
-                onChange={(e) =>
-                  onChange({
-                    ...value,
-                    healthcheck: {
-                      ...value.healthcheck!,
-                      intervalSeconds: Number(e.target.value),
-                    },
-                  })
-                }
-              />
-            </Field>
-          )}
-        </CreationSettings>
-      )}
-    </div>
+    </Section>
   )
 }
 export function HostField({
@@ -1005,39 +935,95 @@ export function HostField({
   )
 }
 
-function CreationSettings({
-  compact,
-  title,
-  count,
-  children,
-  card = false,
-}: {
-  compact?: boolean
-  title: string
-  count: number
-  children: ReactNode
-  card?: boolean
-}) {
-  const parts = Children.toArray(children)
-  const heading = parts.find(
-    (part) => isValidElement(part) && part.type === 'h2',
-  )
-  if (compact)
-    return (
-      <CollapsibleSection title={title} count={count}>
-        <div className="flex flex-col gap-4 [&>h2]:hidden [&>p]:hidden">
-          {children}
-        </div>
-      </CollapsibleSection>
-    )
-  return card ? (
-    <Card size="compact" className="flex flex-col gap-3">
-      <CardHeader>
-        <CardTitle asChild>{heading ?? <h2>{title}</h2>}</CardTitle>
-      </CardHeader>
-      <CardContent>{parts.filter((part) => part !== heading)}</CardContent>
-    </Card>
-  ) : (
-    <>{children}</>
+/** Folders of the app that are kept in a volume of its server. */
+export function VolumeFields({ value, onChange }: RuntimeProps) {
+  const change = (
+    index: number,
+    patch: Partial<(typeof value.volumes)[number]>,
+  ) =>
+    onChange({
+      ...value,
+      volumes: value.volumes.map((volume, i) =>
+        i === index ? { ...volume, ...patch } : volume,
+      ),
+    })
+  return (
+    <Section
+      title="Folders that stay"
+      description="Files here survive a new deployment. Everything else in the app starts fresh each time."
+      action={
+        <Button
+          type="button"
+          onClick={() =>
+            onChange({
+              ...value,
+              volumes: [
+                ...value.volumes,
+                { source: 'data', target: '/data', readOnly: false },
+              ],
+            })
+          }
+        >
+          <Plus aria-hidden="true" />
+          Keep another folder
+        </Button>
+      }
+    >
+      {value.volumes.length ? (
+        <Card>
+          {value.volumes.map((volume, i) => (
+            <FieldGroup
+              key={i}
+              className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_160px_auto]"
+            >
+              <Field>
+                <FieldLabel>Folder in the app</FieldLabel>
+                <Input
+                  required
+                  placeholder="/data"
+                  value={volume.target}
+                  onChange={(e) => change(i, { target: e.target.value })}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>Kept in the volume</FieldLabel>
+                <Input
+                  required
+                  value={volume.source}
+                  onChange={(e) => change(i, { source: e.target.value })}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>The app</FieldLabel>
+                <SearchSelect
+                  value={String(volume.readOnly)}
+                  onChange={(e) =>
+                    change(i, { readOnly: e.target.value === 'true' })
+                  }
+                >
+                  <option value="false">Reads and writes</option>
+                  <option value="true">Only reads</option>
+                </SearchSelect>
+              </Field>
+              <Button
+                type="button"
+                variant="ghost"
+                aria-label={`Remove folder ${volume.target}`}
+                onClick={() =>
+                  onChange({
+                    ...value,
+                    volumes: value.volumes.filter((_, j) => j !== i),
+                  })
+                }
+              >
+                Remove
+              </Button>
+            </FieldGroup>
+          ))}
+        </Card>
+      ) : (
+        <Nothing title="Nothing is kept yet" />
+      )}
+    </Section>
   )
 }

@@ -1,6 +1,8 @@
+import { ArrowRightLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { bytes, ErrorMessage, usePolling } from '../components'
+import { Callout } from '../components/callout'
 import { StateMark } from '../components/state-mark'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button } from '../components/ui/controls'
@@ -55,11 +57,14 @@ export function MoveServer({
   base,
   name,
   kind,
+  row,
   onMoved,
 }: {
   base: string
   name: string
   kind: 'app' | 'database'
+  /** Inside a `RowList`, instead of a section of its own. */
+  row?: boolean
   onMoved?: () => void
 }) {
   const path = `${base}/server-move`
@@ -89,99 +94,81 @@ export function MoveServer({
     }
     before.current = running
   })
-  return (
-    <Section
-      title="Move to another server"
-      description={`For maintenance, or when a server gets too small. Kloud copies the ${kind} while it runs, and only leads visitors to the new server once it works there.`}
-      action={
-        <Button
-          disabled={!data?.servers.length || running || !!busy}
-          onClick={() => setOpen(true)}
-        >
-          Choose server
-        </Button>
+  const choose = (
+    <Button
+      type="button"
+      disabled={!data?.servers.length || running || !!busy}
+      onClick={() => setOpen(true)}
+    >
+      Choose server
+    </Button>
+  )
+  const nowhere =
+    data && !data.servers.length && 'There is no other server it could go to.'
+  const progress = move && running && (
+    <Row
+      title={`From ${move.from_name} to ${move.to_name}`}
+      detail={
+        <span className="tabular-nums">
+          {(steps[move.step] ?? steps.check!)(move)}
+          {move.bytes > 0 && `. ${bytes(move.bytes)} copied`}
+        </span>
       }
     >
+      <StateMark state="deploying" label="Moving" />
+    </Row>
+  )
+  const copies =
+    !running &&
+    data?.copies.map((copy) => (
+      <Row
+        key={copy.id}
+        title={`Old copy on ${copy.from_name}`}
+        detail={`Stopped ${ago(copy.finished)}, with the data of that moment.`}
+      >
+        {copy.id === data.back && (
+          <Button
+            type="button"
+            disabled={!!busy}
+            onClick={async () => {
+              if (
+                await confirm({
+                  title: `Use the old copy on ${copy.from_name}?`,
+                  description: `Everything saved in ${name} since the move is not in it. To keep that, move it to ${copy.from_name} with Choose server instead.`,
+                  actionLabel: 'Use old copy',
+                  variant: 'destructive',
+                })
+              )
+                void run('back', () => api(`${path}/back`, 'POST', {}))
+            }}
+          >
+            {busy === 'back' ? 'Going back…' : 'Use it again'}
+          </Button>
+        )}
+        <Button
+          type="button"
+          disabled={!!busy}
+          onClick={async () => {
+            if (
+              await confirm({
+                title: `Delete the old copy on ${copy.from_name}?`,
+                description: `Its containers and storage there are removed. ${name} keeps running on its server.`,
+                actionLabel: 'Delete old copy',
+                variant: 'destructive',
+              })
+            )
+              void run('delete', () =>
+                api(`${path}/copies/${copy.id}`, 'DELETE'),
+              )
+          }}
+        >
+          Delete
+        </Button>
+      </Row>
+    ))
+  const dialogs = (
+    <>
       {confirmationDialog}
-      <ErrorMessage message={error || loadError} />
-      {data && !data.servers.length && (
-        <p className="text-[13px] text-muted-foreground">
-          There is no other server it could go to.
-        </p>
-      )}
-      <div role="status">
-        {move && running && (
-          <RowList>
-            <Row
-              title={`From ${move.from_name} to ${move.to_name}`}
-              detail={
-                <span className="tabular-nums">
-                  {(steps[move.step] ?? steps.check!)(move)}
-                  {move.bytes > 0 && `. ${bytes(move.bytes)} copied`}
-                </span>
-              }
-            >
-              <StateMark state="deploying" label="Moving" />
-            </Row>
-          </RowList>
-        )}
-        {move?.state === 'failed' && (
-          <div className="rounded-xl border border-status-danger/40 bg-attention/50 px-4 py-3">
-            <p className="font-semibold">
-              The last move did not work. It still runs on {move.from_name}
-            </p>
-            <p className="mt-1 text-[13px]">{move.error}</p>
-          </div>
-        )}
-      </div>
-      {!!data?.copies.length && !running && (
-        <RowList>
-          {data.copies.map((copy) => (
-            <Row
-              key={copy.id}
-              title={`Old copy on ${copy.from_name}`}
-              detail={`Stopped ${ago(copy.finished)}, with the data of that moment.`}
-            >
-              {copy.id === data.back && (
-                <Button
-                  disabled={!!busy}
-                  onClick={async () => {
-                    if (
-                      await confirm({
-                        title: `Use the old copy on ${copy.from_name}?`,
-                        description: `Everything saved in ${name} since the move is not in it. To keep that, move it to ${copy.from_name} with Choose server instead.`,
-                        actionLabel: 'Use old copy',
-                        variant: 'destructive',
-                      })
-                    )
-                      void run('back', () => api(`${path}/back`, 'POST', {}))
-                  }}
-                >
-                  {busy === 'back' ? 'Going back…' : 'Use it again'}
-                </Button>
-              )}
-              <Button
-                disabled={!!busy}
-                onClick={async () => {
-                  if (
-                    await confirm({
-                      title: `Delete the old copy on ${copy.from_name}?`,
-                      description: `Its containers and storage there are removed. ${name} keeps running on its server.`,
-                      actionLabel: 'Delete old copy',
-                      variant: 'destructive',
-                    })
-                  )
-                    void run('delete', () =>
-                      api(`${path}/copies/${copy.id}`, 'DELETE'),
-                    )
-                }}
-              >
-                Delete
-              </Button>
-            </Row>
-          ))}
-        </RowList>
-      )}
       {open && data && (
         <ServerDialog
           path={path}
@@ -192,6 +179,63 @@ export function MoveServer({
           onStarted={() => setChanged((value) => value + 1)}
         />
       )}
+    </>
+  )
+  const failure = move?.state === 'failed' && (
+    <Callout
+      tone="danger"
+      title={`The last move did not work. It still runs on ${move.from_name}`}
+    >
+      {move.error}
+    </Callout>
+  )
+  if (row)
+    return (
+      <>
+        <Row
+          icon={
+            <ArrowRightLeft
+              className="size-4 shrink-0 self-center text-muted-foreground"
+              aria-hidden="true"
+            />
+          }
+          title="Move to another server"
+          detail={
+            <>
+              Kloud copies the {kind} while it runs, and only leads visitors to
+              the new server once it works there. {nowhere}
+            </>
+          }
+        >
+          {choose}
+          {dialogs}
+          {(error || loadError || failure) && (
+            <div className="basis-full">
+              <ErrorMessage message={error || loadError} />
+              {failure}
+            </div>
+          )}
+        </Row>
+        {progress}
+        {copies}
+      </>
+    )
+  return (
+    <Section
+      title="Move to another server"
+      description={`For maintenance, or when a server gets too small. Kloud copies the ${kind} while it runs, and only leads visitors to the new server once it works there.`}
+      action={choose}
+    >
+      {dialogs}
+      <ErrorMessage message={error || loadError} />
+      {nowhere && (
+        <p className="text-[13px] text-muted-foreground">{nowhere}</p>
+      )}
+      <div role="status">
+        {progress && <RowList>{progress}</RowList>}
+        {failure}
+      </div>
+      {copies && !!copies.length && <RowList>{copies}</RowList>}
     </Section>
   )
 }

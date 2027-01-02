@@ -160,7 +160,7 @@ test('deploying without downtime checks the port of the domain', async ({
   await page.goto(settings)
   await page.getByRole('switch', { name: 'Deploy without downtime' }).click()
   await expect(page.getByLabel('Port of the app')).toHaveValue('3000')
-  await page.getByRole('button', { name: 'Only save' }).click()
+  await page.getByRole('button', { name: 'Save for later' }).click()
   await expect.poll(() => calls.length).toBe(1)
   expect(calls[0]).toMatchObject({
     method: 'PUT',
@@ -1733,7 +1733,7 @@ test('an app from Git has one switch for pushes, and a list of files that count'
   await page.keyboard.press('Enter')
   await page.keyboard.type('!**/*.md')
   await expect(files).toHaveValue('apps/web/**\n!**/*.md')
-  await page.getByRole('button', { name: 'Only save' }).click()
+  await page.getByRole('button', { name: 'Save for later' }).click()
   await expect.poll(() => calls.length).toBe(2)
   expect(calls[1]!.body.config.source.config.watch_paths).toEqual([
     'apps/web/**',
@@ -1839,7 +1839,7 @@ test('new variables only need a restart if the build uses none', async ({
   const restart = page.getByRole('button', { name: 'Save and restart' })
   await expect(
     page.getByRole('button', { name: 'Save and deploy' }),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(restart).toHaveCount(0)
   await page
     .getByLabel(/^Value/)

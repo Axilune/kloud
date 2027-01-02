@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import { api } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
 import { overMemory, Sparkline } from '../components/sparkline'
@@ -23,27 +23,33 @@ export function MemoryUse({
 }: {
   app: AppRow
   path: string
+  /** Shows the button for the limit here. */
   editable: boolean
   onSaved: () => void
 }) {
-  const [open, setOpen] = useState(false)
   const over = app.memory !== null && overMemory(app.memory, app)
   return (
-    <div className="flex flex-col items-start gap-1.5">
-      <span className="text-[13px] text-muted-foreground">Memory</span>
-      <span
-        className={cn(
-          'text-[15px] font-semibold tabular-nums',
-          app.memory !== null &&
-            (over ? 'text-status-danger' : 'text-status-success'),
-        )}
-      >
-        {app.memory === null ? 'Not running' : bytes(app.memory)}
-      </span>
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      <div className="flex w-full flex-wrap items-baseline justify-between gap-x-3">
+        <span className="font-medium">Memory</span>
+        <span
+          className={cn(
+            'text-[13px] tabular-nums',
+            over ? 'font-semibold text-status-danger' : 'text-muted-foreground',
+          )}
+        >
+          {app.memory === null
+            ? 'Not running'
+            : app.memory_limit
+              ? `${bytes(app.memory)} of ${bytes(app.memory_limit)}`
+              : bytes(app.memory)}
+        </span>
+      </div>
       <Sparkline
         values={app.trend}
         limit={app.memory_warning ?? app.memory_limit}
         over={over}
+        className="h-[72px] w-full"
       />
       <span className="text-[13px] text-muted-foreground">
         {app.memory_warning
@@ -53,14 +59,33 @@ export function MemoryUse({
             : 'No limit set'}
       </span>
       {editable && (
-        <Button
+        <MemoryLimitButton
+          app={app}
+          path={path}
+          onSaved={onSaved}
           variant="link"
-          className="h-auto p-0 text-[13px]"
-          onClick={() => setOpen(true)}
-        >
-          {app.memory_warning ? 'Change the limit' : 'Set a limit'}
-        </Button>
+        />
       )}
+    </div>
+  )
+}
+/** Opens the question from how much memory on the line turns red. */
+export function MemoryLimitButton({
+  app,
+  path,
+  onSaved,
+  ...props
+}: {
+  app: AppRow
+  path: string
+  onSaved: () => void
+} & Pick<ComponentProps<typeof Button>, 'variant' | 'size'>) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button {...props} onClick={() => setOpen(true)}>
+        {app.memory_warning ? 'Change the limit' : 'Set a warning'}
+      </Button>
       {open && (
         <MemoryLimit
           app={app}
@@ -71,7 +96,7 @@ export function MemoryUse({
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 const units = { MiB: 1024 ** 2, GiB: 1024 ** 3 }
