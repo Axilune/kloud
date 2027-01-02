@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type { ContainerRow } from '../api'
 import { LogStream } from '../components/log-stream'
 import { SearchSelect } from '../components/ui/search-select'
-import { Field, FieldLabel } from '../components/ui/field'
 import { Nothing } from '../page'
 
 /** What the app prints, as it happens. */
@@ -34,19 +33,18 @@ export function AppLogs({
       label={`Log of ${current.data.name}`}
     >
       {containers.length > 1 && (
-        <Field className="w-auto max-w-full">
-          <FieldLabel>Showing</FieldLabel>
-          <SearchSelect
-            value={key(current)}
-            onChange={(event) => setChosen(event.target.value)}
-          >
-            {containers.map((item) => (
-              <option key={key(item)} value={key(item)}>
-                {item.data.name}
-              </option>
-            ))}
-          </SearchSelect>
-        </Field>
+        <SearchSelect
+          aria-label="Showing the log of"
+          className="h-9 w-auto max-w-60"
+          value={key(current)}
+          onChange={(event) => setChosen(event.target.value)}
+        >
+          {containers.map((item) => (
+            <option key={key(item)} value={key(item)}>
+              {item.data.name}
+            </option>
+          ))}
+        </SearchSelect>
       )}
     </LogStream>
   )
