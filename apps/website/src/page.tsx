@@ -317,11 +317,14 @@ export function Row({
   icon,
   title,
   detail,
+  below,
   children,
 }: {
   icon?: ReactNode
   title: ReactNode
   detail?: ReactNode
+  /** Over the whole width, below the rest. */
+  below?: ReactNode
   children?: ReactNode
 }) {
   return (
@@ -340,6 +343,7 @@ export function Row({
       {children && (
         <div className="flex flex-wrap items-center gap-2">{children}</div>
       )}
+      {below && <div className="min-w-0 basis-full">{below}</div>}
     </li>
   )
 }
