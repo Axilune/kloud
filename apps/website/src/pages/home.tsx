@@ -10,7 +10,12 @@ import {
 import { bytes, ErrorMessage, useLive } from '../components'
 import { Meter } from '../components/meter'
 import { MemoryTrend } from '../components/sparkline'
-import { StateIcon, stateLabel, StateMark } from '../components/state-mark'
+import {
+  runState,
+  StateIcon,
+  stateLabel,
+  StateMark,
+} from '../components/state-mark'
 import { Card, TableCard } from '../components/ui/card'
 import { Button } from '../components/ui/controls'
 import {
@@ -29,9 +34,10 @@ import {
   type Deployment,
   type DeploymentNow,
 } from '../deployments'
-import { Columns, Nothing, Page, Row, RowList, Section } from '../page'
+import { Columns, Facts, Nothing, Page, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import {
+  ago,
   appHref,
   attentionOf,
   ownSpace,
@@ -39,7 +45,7 @@ import {
   type AppRow,
   type AttentionItem,
 } from '../workspace'
-import { SpaceUsage, type SpaceRow } from './space-usage'
+import { memory, type SpaceRow } from './space-usage'
 
 export function NewButton() {
   const { space, list, projects } = useWorkspace()
@@ -71,9 +77,10 @@ export function HomePage() {
   const { data: activity } = useLive<{ deployments: Deployment[] }>(
     `/deployments?space=${space}&limit=30`,
   )
-  const { data: spaces } = useLive<{ spaces: SpaceRow[] }>(
-    own ? null : '/spaces',
-  )
+  const { data: spaces } = useLive<{
+    can_manage: boolean
+    spaces: SpaceRow[]
+  }>(own ? null : '/spaces')
   const mine = spaces?.spaces.find((item) => item.id === space)
   const servers = connectors?.filter((server) => !server.revoked) ?? []
   const online = servers.filter((server) => !server.stale)
@@ -97,7 +104,23 @@ export function HomePage() {
     .filter((app) => app !== undefined)
   const shown = [...new Set([...recent, ...apps])].slice(0, 8)
   const waiting = attention.length + (user.email ? 0 : 1)
+  const places = mine ? mine.servers : servers
+  // Whoever opens a space of one or two apps first wants to know how it went.
+  const last = own
+    ? []
+    : (activity?.deployments ?? [])
+        .filter(
+          (row, index, all) =>
+            all.findIndex(
+              (other) =>
+                other.project === row.project && other.service === row.service,
+            ) === index,
+        )
+        .slice(0, 5)
   const side = [
+    mine && (
+      <SpaceShare key="share" space={mine} mayChange={!!spaces?.can_manage} />
+    ),
     !!servers.length && (
       <ServersCard key="servers" servers={servers} space={space} />
     ),
@@ -118,9 +141,26 @@ export function HomePage() {
     ),
   ].filter(Boolean)
   const table = !!shown.length && (
-    <Section title="Your apps" action={<More to="/apps">All apps</More>}>
-      <AppsTable apps={shown} />
-    </Section>
+    <>
+      <Section
+        title={own ? 'Your apps' : 'Apps'}
+        action={<More to="/apps">All apps</More>}
+      >
+        <AppsTable apps={shown} />
+      </Section>
+      {!!last.length && (
+        <Section
+          title="Deployed last"
+          action={<More to="/deployments">All deployments</More>}
+        >
+          <RowList>
+            {last.map((row) => (
+              <DeployedRow key={row.id} row={row} />
+            ))}
+          </RowList>
+        </Section>
+      )}
+    </>
   )
   return (
     <Page
@@ -135,8 +175,8 @@ export function HomePage() {
         } ${apps.filter((app) => app.state === 'running').length} of ${apps.length} ${
           apps.length === 1 ? 'app is' : 'apps are'
         } running${
-          servers.length
-            ? ` on ${servers.length} ${servers.length === 1 ? 'server' : 'servers'}`
+          places.length
+            ? ` on ${places.length === 1 ? places[0]!.name : `${places.length} servers`}`
             : ''
         }.`
       }
@@ -174,11 +214,6 @@ export function HomePage() {
               />
             ))}
           </Card>
-        </Section>
-      )}
-      {mine && (
-        <Section title="Your share">
-          <SpaceUsage space={mine} />
         </Section>
       )}
       {list && !apps.length && (
@@ -334,6 +369,129 @@ function AppsTable({ apps }: { apps: AppRow[] }) {
         </TableBody>
       </Table>
     </TableCard>
+  )
+}
+
+/** The latest deployment of one app, with the way to its log. */
+function DeployedRow({ row }: { row: Deployment }) {
+  const { state, label } = runState(row.status)
+  return (
+    <Row
+      icon={<StateIcon state={state === 'running' ? 'done' : state} />}
+      title={
+        <Link
+          to={appHref({
+            type: 'service',
+            project: row.project,
+            slug: row.service,
+          })}
+          className="hover:underline"
+        >
+          {row.name}
+          <span className="sr-only">, {label}</span>
+        </Link>
+      }
+      detail={[
+        row.message,
+        row.manual || row.kind === 'build'
+          ? `by ${startedBy(row)}`
+          : 'after a push',
+        working(row) ? 'now' : ago(row.finished ?? row.created),
+      ]
+        .filter(Boolean)
+        .join(', ')}
+    >
+      <Button asChild size="sm">
+        <Link to="/deployments/$deploymentId" params={{ deploymentId: row.id }}>
+          {working(row) ? 'Follow the log' : 'Log'}
+        </Link>
+      </Button>
+    </Row>
+  )
+}
+
+/** What a space of a friend may use, and how much of it is taken. */
+function SpaceShare({
+  space,
+  mayChange,
+}: {
+  space: SpaceRow
+  mayChange: boolean
+}) {
+  const { used, limits } = space
+  const amounts = limits.trusted
+    ? []
+    : [
+        {
+          label: 'Memory',
+          value: used.memory_mb,
+          limit: limits.memory_mb,
+          text: `${memory(used.memory_mb)} of ${memory(limits.memory_mb)}`,
+        },
+        {
+          label: 'Processor',
+          value: used.cpus,
+          limit: limits.cpus,
+          text: `${Number(used.cpus.toFixed(2))} of ${limits.cpus} cores`,
+        },
+      ]
+  const names = space.servers.map((item) => item.name).join(' and ')
+  return (
+    <Section
+      title="What this space may use"
+      action={
+        mayChange && (
+          <Button asChild size="sm">
+            <Link to="/settings">Change</Link>
+          </Button>
+        )
+      }
+    >
+      <Card>
+        {amounts.map((item) => (
+          <div key={item.label} className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-semibold">{item.label}</span>
+              <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+                {item.text}
+              </span>
+            </div>
+            <Meter
+              label={item.label}
+              text={item.text}
+              value={item.value}
+              limit={item.limit}
+            />
+          </div>
+        ))}
+        <Facts
+          items={[
+            [
+              space.servers.length > 1 ? 'Servers' : 'Server',
+              (names || 'None yet') +
+                (limits.trusted && limits.all_servers
+                  ? ', and every server connected later'
+                  : ''),
+            ],
+            !limits.trusted && [
+              'Addresses',
+              [
+                limits.domains.length && `Below ${limits.domains.join(' or ')}`,
+                limits.own_domains && 'Own domains',
+              ]
+                .filter(Boolean)
+                .join(', ') || 'None',
+            ],
+            limits.trusted && [
+              'Trust',
+              limits.admin
+                ? 'Trusted, without limits. Manages the servers too'
+                : 'Trusted, without limits',
+            ],
+          ]}
+        />
+      </Card>
+    </Section>
   )
 }
 

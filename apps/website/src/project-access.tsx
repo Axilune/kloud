@@ -1,431 +1,720 @@
-import { SearchSelect } from './components/ui/search-select'
-import { useConfirmation } from './components/ui/confirmation-dialog'
-import { Badge } from './components/ui/badge'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import {
-  Table,
-  TableHeader,
-  TableRow,
-  TableHead,
-  TableBody,
-  TableCell,
-  TableCaption,
-} from '@/components/ui/table'
-import { FieldGroup, FieldSet, Field, FieldLabel } from '@/components/ui/field'
-import { Form } from '@/components/ui/form'
-import { TableCard, FormCard } from './components/ui/card'
-import { useRef, useState, type FormEvent } from 'react'
-import { ServiceGrantsEditor } from './service-grants'
-import { Pm2GrantsEditor } from './pm2-grants'
-import type { Pm2Grant } from '@kloud/protocol/pm2'
-import { DnsMemberGrants } from './dns'
 import type { DnsGrant } from '@kloud/protocol/dns'
-import type { Service, ServiceList, ServiceGrant } from './api'
-import { Search, UserPen, UserPlus, UserX } from 'lucide-react'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogFooter,
-  DialogTitle,
-  DialogDescription,
-} from './components/ui/dialog'
+import type { Pm2Grant } from '@kloud/protocol/pm2'
+import { ListChecks, Plus, ShieldCheck } from 'lucide-react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import {
   api,
   containerCapabilities,
+  hasServer,
+  type ContainerRow,
   type Grant,
   type ProjectAccess,
   type ProjectMember,
-  type ContainerRow,
+  type Service,
+  type ServiceGrant,
+  type ServiceList,
   type User,
-  type Project,
 } from './api'
-import { usePolling, ErrorMessage } from './components'
-import { Button, Input } from './components/ui/controls'
+import { ErrorMessage, useLive } from './components'
+import { Choice, Choices } from './components/choice'
+import { CopyButton } from './components/copy-button'
+import { SearchField } from './components/search-field'
+import { Alert, AlertDescription } from './components/ui/alert'
+import { Card, TableCard } from './components/ui/card'
 import {
   CheckboxTree,
   CheckboxTreeCheckboxState,
   getInitialCheckboxTreeValues,
   type CheckboxTreeItem,
 } from './components/ui/checkbox-tree'
+import { CollapsibleSection } from './components/ui/collapsible'
+import { useConfirmation } from './components/ui/confirmation-dialog'
+import { Button, Checkbox, Input } from './components/ui/controls'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from './components/ui/dialog'
+import { Field, FieldGroup, FieldLabel, FieldSet } from './components/ui/field'
+import { Form } from './components/ui/form'
+import { SearchSelect } from './components/ui/search-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from './components/ui/table'
+import { DnsMemberGrants } from './dns'
+import { Section } from './page'
+import { Pm2GrantsEditor } from './pm2-grants'
+import { useAction } from './use-action'
 
+const containerRights = {
+  view: 'View',
+  logs: 'Logs',
+  lifecycle: 'Start, stop and restart',
+  terminal: 'Interactive shell',
+  configuration: 'Configuration',
+}
 const containerPermissionItems: CheckboxTreeItem[] = [
-  { id: 1, parentId: 0, name: 'All container capabilities', value: 'all' },
+  { id: 1, parentId: 0, name: 'Everything', value: 'all' },
   ...containerCapabilities.map((value, index) => ({
     id: index + 2,
     parentId: 1,
-    name: {
-      view: 'View',
-      logs: 'Logs',
-      lifecycle: 'Start, stop and restart',
-      terminal: 'Interactive shell',
-      configuration: 'Configuration',
-    }[value],
+    name: containerRights[value],
     value,
     dependentIds: value === 'view' ? [] : [2],
   })),
 ]
 
-const permissions = (member: ProjectMember) =>
-  member.role === 'admin'
-    ? 'Project Administrator'
-    : `${member.grants.length} container grants · ${member.service_grants?.length ?? 0} service grants · ${member.pm2_grants?.length ?? 0} PM2 grants`
+const rights = [
+  { capability: 'read', label: 'See it', verb: 'See' },
+  { capability: 'deploy', label: 'Deploy and set up', verb: 'Deploy' },
+  { capability: 'update', label: 'Rename', verb: 'Rename' },
+  { capability: 'reveal', label: 'Show secrets', verb: 'Show secrets of' },
+  { capability: 'delete', label: 'Delete', verb: 'Delete' },
+] as const
+
+/** In words, such as "Deploy Web. See Worker. Add apps." */
+function describeMember(member: ProjectMember, services: Service[]) {
+  if (member.role === 'admin') return 'Everything in this project'
+  const grants = member.service_grants ?? []
+  const has = (capability: string, service: string | null) =>
+    grants.some(
+      (grant) => grant.capability === capability && grant.service === service,
+    )
+  const nameOf = (slug: string) =>
+    services.find((service) => service.slug === slug)?.name ?? slug
+  const sentences = [...rights].reverse().flatMap(({ capability, verb }) => {
+    if (has(capability, null))
+      // Seeing is part of every other right.
+      return capability === 'read' &&
+        grants.some(
+          (grant) =>
+            grant.service === null &&
+            !['read', 'create'].includes(grant.capability),
+        )
+        ? []
+        : [`${verb} every app`]
+    const names = grants
+      .filter(
+        (grant) =>
+          grant.capability === capability &&
+          grant.service !== null &&
+          (capability !== 'read' ||
+            !grants.some(
+              (other) =>
+                other.service === grant.service && other.capability !== 'read',
+            )),
+      )
+      .map((grant) => nameOf(grant.service!))
+    return names.length ? [`${verb} ${names.join(', ')}`] : []
+  })
+  if (has('create', null)) sentences.push('Add apps')
+  const others = [
+    member.grants.length && 'containers',
+    member.pm2_grants?.length && 'PM2',
+    member.dns_grants?.length && 'DNS records',
+  ].filter(Boolean)
+  if (others.length) sentences.push(`Some rights on ${others.join(', ')}`)
+  return sentences.length ? `${sentences.join('. ')}.` : 'Nothing yet'
+}
 
 export function ProjectAccessPage({
   user,
-  projects,
   project,
 }: {
   user: User
-  projects: Project[]
   project: string
 }) {
-  const { confirm: confirmAction, confirmationDialog } = useConfirmation()
+  const { confirm, confirmationDialog } = useConfirmation()
   const [revision, setRevision] = useState(0),
-    [error, setError] = useState(''),
+    [search, setSearch] = useState(''),
+    [changing, setChanging] = useState<string>(),
+    [inviting, setInviting] = useState(false),
     [message, setMessage] = useState(''),
-    [busy, setBusy] = useState(false)
+    [link, setLink] = useState('')
+  const action = useAction(() => setRevision((n) => n + 1))
   const base = `/projects/${project}/access`
-  const [search, setSearch] = useState('')
-  const { data, error: loadError } = usePolling<ProjectAccess>(base, revision)
-  const inventory = usePolling<ContainerRow[]>(
-    `/projects/${project}/containers`,
-  )
-  const serviceList = usePolling<ServiceList>(`/projects/${project}/services`)
+  const { data, error: loadError } = useLive<ProjectAccess>(base, revision)
+  const inventory = useLive<ContainerRow[]>(`/projects/${project}/containers`)
+  const serviceList = useLive<ServiceList>(`/projects/${project}/services`)
+  const services = serviceList.data?.services ?? []
   const query = search.trim().toLowerCase()
   const members =
     data?.members.filter((member) =>
-      [
-        member.name,
-        member.username,
-        member.email ?? '',
-        member.role,
-        member.disabled ? 'disabled' : 'active',
-      ].some((value) => value.toLowerCase().includes(query)),
+      [member.name, member.username, member.email ?? ''].some((value) =>
+        value.toLowerCase().includes(query),
+      ),
     ) ?? []
-  async function action(path: string, method: string, body?: unknown) {
-    setBusy(true)
-    setError('')
+  const member = data?.members.find((item) => item.id === changing)
+  // Whoever manages all projects is not a member of each of them.
+  const outside =
+    hasServer(user, 'projects.manage') &&
+    !data?.members.some((item) => item.id === user.id) &&
+    !query
+  const run = (name: string, work: () => Promise<unknown>) => {
     setMessage('')
-    try {
-      const result = await api<{ enrollmentUrl?: string }>(path, method, body)
-      setMessage(
-        result.enrollmentUrl
-          ? `Enrollment link (valid for 24 hours): ${result.enrollmentUrl}`
-          : 'Changes saved.',
-      )
-      setRevision((n) => n + 1)
-      return true
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Request failed')
-      return false
-    } finally {
-      setBusy(false)
-    }
+    setLink('')
+    return action.run(name, work)
+  }
+  const editor = {
+    project,
+    services,
+    containers: inventory.data ?? [],
+    mode: data?.grant_mode ?? ('id' as const),
+  }
+  async function change(id: string) {
+    if (
+      changing !== undefined &&
+      changing !== id &&
+      document.querySelector('[data-access-changed]') &&
+      !(await confirm({
+        title: 'Leave without saving?',
+        description: `What you changed for ${member?.name ?? 'this person'} is not saved yet.`,
+        actionLabel: 'Leave',
+      }))
+    )
+      return
+    setChanging(id)
+    setMessage('')
+  }
+  async function remove(target: ProjectMember) {
+    if (
+      !(await confirm({
+        title: `Remove ${target.name}?`,
+        description:
+          'They can no longer open this project. Their account stays.',
+        actionLabel: 'Remove from project',
+        variant: 'destructive',
+      }))
+    )
+      return
+    if (
+      await run('remove', () => api(`${base}/members/${target.id}`, 'DELETE'))
+    )
+      setChanging(undefined)
   }
   return (
     <>
       {confirmationDialog}
-      <section className="min-w-0 flex flex-col gap-6">
-        <ErrorMessage
-          message={error || loadError || inventory.error || serviceList.error}
+      <ErrorMessage
+        message={
+          action.error || loadError || inventory.error || serviceList.error
+        }
+      />
+      {link && (
+        <Card role="status">
+          <p>Send this link to the person you invited. It is shown only now.</p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <code className="min-w-0 flex-[1_1_260px] text-[13px] break-all">
+              {link}
+            </code>
+            <CopyButton text={link} label="Copy the link" variant="secondary">
+              Copy link
+            </CopyButton>
+          </div>
+        </Card>
+      )}
+      {message && (
+        <Alert role="status">
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
+      )}
+      {data && (
+        <Section
+          title="People in this project"
+          description="Everyone who manages Kloud can open it too."
+          action={
+            <Button variant="primary" onClick={() => setInviting(true)}>
+              <Plus aria-hidden="true" />
+              Give someone access
+            </Button>
+          }
+        >
+          {data.members.length > 7 && (
+            <SearchField
+              label="Find a person"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          )}
+          <TableCard>
+            <Table className="table-fixed">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="desk:w-[30%]">Person</TableHead>
+                  <TableHead className="max-desk:hidden">Can</TableHead>
+                  <TableHead className="w-28">
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {outside && (
+                  <Person
+                    name={user.name}
+                    login={user.email ?? user.username}
+                    can="Everything, manages Kloud"
+                  >
+                    <span className="text-[13px] text-muted-foreground">
+                      You
+                    </span>
+                  </Person>
+                )}
+                {members.map((item) => (
+                  <Person
+                    key={item.id}
+                    name={item.name}
+                    login={item.email ?? item.username}
+                    can={`${item.disabled ? 'Account disabled. ' : ''}${describeMember(item, services)}`}
+                    you={item.id === user.id}
+                    chosen={item.id === changing}
+                  >
+                    <Button
+                      size="sm"
+                      aria-label={`Change ${item.name}`}
+                      aria-pressed={item.id === changing}
+                      onClick={() => void change(item.id)}
+                    >
+                      Change
+                    </Button>
+                  </Person>
+                ))}
+                {!members.length && !outside && (
+                  <TableRow>
+                    <TableCell
+                      colSpan={3}
+                      className="h-24 text-center text-muted-foreground"
+                    >
+                      {query ? 'Nobody matches that.' : 'Nobody yet.'}
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </TableCard>
+        </Section>
+      )}
+      {member && (
+        <MemberForm
+          key={member.id}
+          {...editor}
+          member={member}
+          busy={!!action.busy}
+          onCancel={() => setChanging(undefined)}
+          onRemove={() => void remove(member)}
+          onSave={async (body) => {
+            if (
+              await run('save', () =>
+                api(`${base}/members/${member.id}`, 'PUT', body),
+              )
+            ) {
+              setMessage(`Saved what ${member.name} can do.`)
+              setChanging(undefined)
+            }
+          }}
         />
-        {message && (
-          <Alert role="status">
-            <AlertDescription className="break-all">{message}</AlertDescription>
-          </Alert>
-        )}
-        {data && (
-          <FieldSet disabled={busy} className="flex flex-col gap-6 min-w-0">
-            <FormCard
-              key={`settings:${revision}`}
-              onSubmit={(e) => {
-                e.preventDefault()
-                void action(`${base}/settings`, 'PUT', {
-                  grant_mode: new FormData(e.currentTarget).get('grant_mode'),
-                })
+      )}
+      {data && (
+        <Section
+          title="Rights on containers"
+          description="New rights on a container follow either this one container, or whichever container has its name. With the name they stay when the container is created again."
+          action={
+            <SearchSelect
+              aria-label="New rights on containers follow"
+              className="w-56"
+              value={data.grant_mode}
+              disabled={!!action.busy}
+              onChange={(event) => {
+                const grant_mode = event.target.value
+                void run('mode', () =>
+                  api(`${base}/settings`, 'PUT', { grant_mode }),
+                )
               }}
             >
-              <Field>
-                <FieldLabel>Default matching mode</FieldLabel>
-                <SearchSelect
-                  aria-label="Default matching mode"
-                  name="grant_mode"
-                  defaultValue={data.grant_mode}
-                >
-                  <option value="id">Container IDs</option>
-                  <option value="name">Exact container names</option>
-                </SearchSelect>
-              </Field>
-              <Button>Save default</Button>
-              <p className="text-muted-foreground text-sm">
-                Existing grants stay unchanged. Names follow recreated
-                containers on the same connector in this project.
-              </p>
-            </FormCard>
-            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-              <div className="relative w-80 max-w-full">
-                <Search
-                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <Input
-                  aria-label="Search members"
-                  placeholder="Search members..."
-                  className="pl-9"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </div>
-              <MemberDialog
-                project={project}
-                services={serviceList.data?.services ?? []}
-                mode={data.grant_mode}
-                containers={inventory.data ?? []}
-                onSave={(body) => action(`${base}/members`, 'POST', body)}
-              />
-            </div>
-            <h2>Members</h2>
-            <p className="text-muted-foreground text-sm">
-              Project Administrators manage access and see every container.
-              Members see only containers with View grants. Logs, lifecycle,
-              interactive shell, and configuration grants enable their matching
-              operations and include View for the same target.
-            </p>
-            <TableCard>
-              <Table>
-                <TableCaption className="sr-only">
-                  Project members and their access permissions
-                </TableCaption>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead scope="col" className="p-4 font-medium">
-                      Member
-                    </TableHead>
-                    <TableHead
-                      scope="col"
-                      className="p-4 font-medium max-desk:hidden"
-                    >
-                      Permissions
-                    </TableHead>
-                    <TableHead
-                      scope="col"
-                      className="p-4 font-medium max-desk:hidden"
-                    >
-                      Status
-                    </TableHead>
-                    <TableHead scope="col" className="p-4">
-                      <span className="sr-only">Actions</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {members.map((member) => (
-                    <TableRow
-                      key={member.id}
-                      className="border-b border-border last:border-0"
-                    >
-                      <TableCell className="p-4 font-medium">
-                        <span className="break-words">{member.name}</span>
-                        {(member.email ?? member.username) && (
-                          <p className="break-all text-xs font-normal text-muted-foreground">
-                            {member.email ?? member.username}
-                          </p>
-                        )}
-                        <p className="text-xs font-normal text-muted-foreground desk:hidden">
-                          {permissions(member)}
-                          {member.disabled && ', disabled'}
-                        </p>
-                      </TableCell>
-                      <TableCell className="p-4 text-muted-foreground max-desk:hidden">
-                        {permissions(member)}
-                      </TableCell>
-                      <TableCell className="p-4 text-muted-foreground max-desk:hidden">
-                        <Badge
-                          variant={member.disabled ? 'outline' : 'secondary'}
-                        >
-                          {member.disabled ? 'Disabled' : 'Active'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="p-4">
-                        <div className="flex justify-end gap-2">
-                          <MemberDialog
-                            project={project}
-                            services={serviceList.data?.services ?? []}
-                            member={member}
-                            mode={data.grant_mode}
-                            containers={inventory.data ?? []}
-                            onSave={(body) =>
-                              action(
-                                `${base}/members/${member.id}`,
-                                'PUT',
-                                body,
-                              )
-                            }
-                          />
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            size="icon"
-                            aria-label={`Remove ${member.name}`}
-                            onClick={async () => {
-                              if (
-                                await confirmAction({
-                                  title: 'Remove project member',
-                                  description: `Remove ${member.name} from this project?`,
-                                  actionLabel: 'Remove member',
-                                  variant: 'destructive',
-                                })
-                              )
-                                void action(
-                                  `${base}/members/${member.id}`,
-                                  'DELETE',
-                                )
-                            }}
-                          >
-                            <UserX
-                              data-icon="inline-start"
-
-                              aria-hidden="true"
-                            />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                  {!members.length && (
-                    <TableRow>
-                      <TableCell
-                        colSpan={4}
-                        className="h-28 p-4 text-center text-muted-foreground"
-                      >
-                        {query
-                          ? 'No members match your search.'
-                          : 'No project members yet.'}
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </TableCard>
-          </FieldSet>
-        )}
-      </section>
+              <option value="id">This one container</option>
+              <option value="name">The name of it</option>
+            </SearchSelect>
+          }
+        >
+          {null}
+        </Section>
+      )}
+      <Dialog
+        open={inviting}
+        onOpenChange={(open) => !action.busy && setInviting(open)}
+      >
+        <DialogContent className="max-w-3xl">
+          <DialogHeader className="pr-6">
+            <DialogTitle>Give someone access</DialogTitle>
+            <DialogDescription>
+              They get an invitation to this project. Somebody who already has
+              an account keeps it.
+            </DialogDescription>
+          </DialogHeader>
+          <ErrorMessage message={action.error} />
+          <MemberForm
+            {...editor}
+            busy={!!action.busy}
+            onCancel={() => setInviting(false)}
+            onSave={async (body) => {
+              let made: { enrollmentUrl?: string } = {}
+              if (
+                await run('invite', async () => {
+                  made = await api(`${base}/members`, 'POST', body)
+                })
+              ) {
+                setInviting(false)
+                if (made.enrollmentUrl) setLink(made.enrollmentUrl)
+                else setMessage('They can use this project now.')
+              }
+            }}
+          />
+        </DialogContent>
+      </Dialog>
     </>
   )
 }
 
-type MemberEditorProps = {
-  project: string
-  services: Service[]
-  member?: ProjectMember
-  mode: 'id' | 'name'
-  containers: ContainerRow[]
-  onSave: (body: unknown) => Promise<boolean>
-}
-
-function MemberDialog(props: MemberEditorProps) {
-  const [open, setOpen] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const submitting = useRef(false)
-  const trigger = useRef<HTMLButtonElement>(null)
+function Person({
+  name,
+  login,
+  can,
+  you,
+  chosen,
+  children,
+}: {
+  name: string
+  login: string
+  can: string
+  you?: boolean
+  chosen?: boolean
+  children: ReactNode
+}) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!submitting.current) setOpen(next)
-      }}
-    >
-      <Button
-        ref={trigger}
-        type="button"
-        variant={props.member ? 'outline' : 'primary'}
-        size={props.member ? 'icon' : 'default'}
-        aria-label={props.member ? `Edit ${props.member.name}` : undefined}
-        onClick={() => setOpen(true)}
-      >
-        {props.member ? (
-          <UserPen data-icon="inline-start" aria-hidden="true" />
-        ) : (
-          <>
-            <UserPlus
-              data-icon="inline-start"
-
-              aria-hidden="true"
-            />{' '}
-            Invite or add member
-          </>
-        )}
-      </Button>
-      <DialogContent
-        className="max-w-xl"
-        onCloseAutoFocus={(event) => {
-          event.preventDefault()
-          trigger.current?.focus()
-        }}
-      >
-        <DialogHeader className="pr-6">
-          <DialogTitle className="break-all">
-            {props.member
-              ? `Edit ${props.member.name}`
-              : 'Invite or add a member'}
-          </DialogTitle>
-          <DialogDescription>
-            {props.member
-              ? "Make changes to this member's role and container permissions."
-              : 'Invite an email address to this project. Existing accounts keep their password and can belong to multiple organizations.'}
-          </DialogDescription>
-        </DialogHeader>
-        <MemberEditor
-          {...props}
-          saving={saving}
-          onCancel={() => setOpen(false)}
-          onSave={async (body) => {
-            if (submitting.current) return false
-            submitting.current = true
-            setSaving(true)
-            try {
-              const success = await props.onSave(body)
-              if (success) setOpen(false)
-              return success
-            } finally {
-              submitting.current = false
-              setSaving(false)
-            }
-          }}
-        />
-      </DialogContent>
-    </Dialog>
+    <TableRow data-state={chosen ? 'selected' : undefined}>
+      <TableCell className="whitespace-normal">
+        <div className="font-semibold break-words">
+          {name}
+          {you && <span className="font-normal text-dim"> (you)</span>}
+        </div>
+        <div className="text-[12.5px] break-all text-muted-foreground">
+          {login}
+        </div>
+        <div className="mt-1 text-[12.5px] break-words text-muted-foreground desk:hidden">
+          {can}
+        </div>
+      </TableCell>
+      <TableCell className="break-words whitespace-normal max-desk:hidden">
+        {can}
+      </TableCell>
+      <TableCell className="text-right">{children}</TableCell>
+    </TableRow>
   )
 }
 
-function MemberEditor({
+/** What one person can do. Without a member it invites somebody new. */
+function MemberForm({
   project,
   services,
-  member,
-  mode,
   containers,
+  mode,
+  member,
+  busy,
   onSave,
   onCancel,
-  saving,
-}: MemberEditorProps & { onCancel: () => void; saving: boolean }) {
-  const [saveError, setSaveError] = useState('')
-  const [pm2Grants, setPm2Grants] = useState<Pm2Grant[]>(
-    member?.pm2_grants ?? [],
+  onRemove,
+}: {
+  project: string
+  services: Service[]
+  containers: ContainerRow[]
+  mode: 'id' | 'name'
+  member?: ProjectMember
+  busy: boolean
+  onSave: (body: unknown) => Promise<void>
+  onCancel: () => void
+  onRemove?: () => void
+}) {
+  const [role, setRole] = useState(member?.role ?? 'member'),
+    [grants, setGrants] = useState<Grant[]>(member?.grants ?? []),
+    [serviceGrants, setServiceGrants] = useState<ServiceGrant[]>(
+      member?.service_grants ?? [],
+    ),
+    [pm2Grants, setPm2Grants] = useState<Pm2Grant[]>(member?.pm2_grants ?? []),
+    [dnsGrants, setDnsGrants] = useState<DnsGrant[]>(member?.dns_grants ?? [])
+  const same = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b)
+  // The same rights can be picked in another order.
+  const sorted = (list: ServiceGrant[]) =>
+    list.map((grant) => `${grant.capability} ${grant.service}`).sort()
+  const dnsChanged = !same(dnsGrants, member?.dns_grants ?? [])
+  const changed =
+    !member ||
+    role !== member.role ||
+    dnsChanged ||
+    !same(grants, member.grants) ||
+    !same(pm2Grants, member.pm2_grants ?? []) ||
+    !same(sorted(serviceGrants), sorted(member.service_grants ?? []))
+  const all = role === 'admin'
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void onSave({
+      role,
+      grants,
+      service_grants: serviceGrants,
+      pm2_grants: pm2Grants,
+      ...(dnsChanged || !member ? { dns_grants: dnsGrants } : {}),
+      ...(member
+        ? {}
+        : { email: new FormData(event.currentTarget).get('email') }),
+    })
+  }
+  const save = (
+    <Button type="submit" variant="primary" disabled={busy || !changed}>
+      {busy ? 'Saving…' : member ? 'Save' : 'Give access'}
+    </Button>
   )
-  const [dnsGrants, setDnsGrants] = useState<DnsGrant[]>(
-    member?.dns_grants ?? [],
+  const body = (
+    <FieldSet disabled={busy} className="min-w-0 gap-4">
+      {!member && (
+        <Field className="max-w-sm">
+          <FieldLabel>Email address</FieldLabel>
+          <Input
+            name="email"
+            type="email"
+            required
+            maxLength={254}
+            autoComplete="email"
+            placeholder="person@example.com"
+          />
+        </Field>
+      )}
+      <Choices label="How much they can do">
+        <Choice
+          icon={ListChecks}
+          title="Only what you pick"
+          detail="Per app, and nothing else"
+          chosen={!all}
+          disabled={busy}
+          onChoose={() => setRole('member')}
+        />
+        <Choice
+          icon={ShieldCheck}
+          title="Everything in this project"
+          detail="Also later apps, and who can use it"
+          chosen={all}
+          disabled={busy}
+          onChoose={() => setRole('admin')}
+        />
+      </Choices>
+      {!all && (
+        <>
+          <ServiceRights
+            services={services}
+            value={serviceGrants}
+            onChange={setServiceGrants}
+          />
+          <CollapsibleSection
+            title="Logs, containers, PM2 and DNS"
+            count={grants.length + pm2Grants.length + dnsGrants.length}
+          >
+            <div className="flex flex-col gap-6">
+              <ContainerRights
+                containers={containers}
+                mode={mode}
+                grants={grants}
+                onChange={setGrants}
+              />
+              <Pm2GrantsEditor
+                project={project}
+                value={pm2Grants}
+                onChange={setPm2Grants}
+                disabled={false}
+              />
+              <DnsMemberGrants
+                project={project}
+                grants={dnsGrants}
+                onChange={setDnsGrants}
+                disabled={false}
+              />
+            </div>
+          </CollapsibleSection>
+        </>
+      )}
+    </FieldSet>
   )
-  const [role, setRole] = useState(member?.role ?? 'member')
-  const [grants, setGrants] = useState<Grant[]>(member?.grants ?? [])
-  const [serviceGrants, setServiceGrants] = useState<ServiceGrant[]>(
-    member?.service_grants ?? [],
+  return (
+    <Form
+      aria-busy={busy}
+      onSubmit={submit}
+      className="min-w-0"
+      data-access-changed={member && changed ? '' : undefined}
+    >
+      {member ? (
+        <Section
+          title={`What ${member.name} can do`}
+          description="Pick per app. A right that needs another one turns it on as well."
+          action={
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={onRemove}
+              >
+                Remove from project
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                onClick={onCancel}
+              >
+                Cancel
+              </Button>
+              {save}
+            </div>
+          }
+        >
+          {body}
+        </Section>
+      ) : (
+        <>
+          {body}
+          <DialogFooter className="border-t border-border pt-4">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={onCancel}
+            >
+              Cancel
+            </Button>
+            {save}
+          </DialogFooter>
+        </>
+      )}
+    </Form>
   )
-  const [kind, setKind] = useState<Grant['kind']>(mode)
-  const [selected, setSelected] = useState('')
-  const [capabilities, setCapabilities] = useState<Grant['capability'][]>([
-    'view',
-  ])
+}
+
+/** A row for each app and a column for each right. */
+function ServiceRights({
+  services,
+  value,
+  onChange,
+}: {
+  services: Service[]
+  value: ServiceGrant[]
+  onChange: (value: ServiceGrant[]) => void
+}) {
+  const has = (
+    capability: ServiceGrant['capability'],
+    service: string | null,
+  ) =>
+    value.some(
+      (grant) => grant.capability === capability && grant.service === service,
+    )
+  function toggle(
+    capability: ServiceGrant['capability'],
+    service: string | null,
+    on: boolean,
+  ) {
+    const others = value.filter(
+      (grant) =>
+        grant.service !== service ||
+        (grant.capability !== capability &&
+          // Every other right needs to see the app.
+          (on || capability !== 'read' || grant.capability === 'create')),
+    )
+    if (!on) return onChange(others)
+    onChange([
+      ...others,
+      { capability, service },
+      ...(['read', 'create'].includes(capability) || has('read', service)
+        ? []
+        : [{ capability: 'read' as const, service }]),
+    ])
+  }
+  const rows = [
+    { slug: null, name: 'Every app, also later ones' },
+    ...services.map(({ slug, name }) => ({ slug, name })),
+  ]
+  return (
+    <>
+      <TableCard>
+        <Table className="min-w-[620px]">
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-[30%]">App</TableHead>
+              {rights.map((right) => (
+                <TableHead key={right.capability} className="text-center">
+                  {right.label}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={row.slug ?? ''}>
+                <TableCell className="break-words whitespace-normal">
+                  {row.name}
+                </TableCell>
+                {rights.map(({ capability, label }) => {
+                  const everywhere = row.slug !== null && has(capability, null)
+                  return (
+                    <TableCell
+                      key={capability}
+                      className="text-center last:pr-3"
+                    >
+                      <Checkbox
+                        aria-label={`${label}: ${row.name}`}
+                        className="align-middle"
+                        checked={everywhere || has(capability, row.slug)}
+                        disabled={everywhere}
+                        onCheckedChange={(on) =>
+                          toggle(capability, row.slug, on === true)
+                        }
+                      />
+                    </TableCell>
+                  )
+                })}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </TableCard>
+      <Field orientation="horizontal" className="items-center gap-2.5">
+        <Checkbox
+          checked={has('create', null)}
+          onCheckedChange={(on) => toggle('create', null, on === true)}
+        />
+        <FieldLabel>Add apps to this project</FieldLabel>
+      </Field>
+    </>
+  )
+}
+
+function ContainerRights({
+  containers,
+  mode,
+  grants,
+  onChange,
+}: {
+  containers: ContainerRow[]
+  mode: 'id' | 'name'
+  grants: Grant[]
+  onChange: (grants: Grant[]) => void
+}) {
+  const [kind, setKind] = useState<Grant['kind']>(mode),
+    [selected, setSelected] = useState(''),
+    [capabilities, setCapabilities] = useState<Grant['capability'][]>(['view'])
   function addGrant() {
     const row = containers.find(
       (c) => `${c.connector_id}:${c.container_id}` === selected,
@@ -447,239 +736,118 @@ function MemberEditor({
             ? row!.container_id
             : row!.data.name,
     }))
-    setGrants((old) => [
-      ...old,
+    onChange([
+      ...grants,
       ...next.filter(
-        (g) => !old.some((o) => JSON.stringify(o) === JSON.stringify(g)),
+        (g) => !grants.some((o) => JSON.stringify(o) === JSON.stringify(g)),
       ),
     ])
   }
-  function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    const body = {
-      role,
-      grants,
-      service_grants: serviceGrants,
-      pm2_grants: pm2Grants,
-      ...(JSON.stringify(dnsGrants) !==
-        JSON.stringify(member?.dns_grants ?? []) || !member
-        ? { dns_grants: dnsGrants }
-        : {}),
-      ...(!member ? { email: new FormData(e.currentTarget).get('email') } : {}),
-    }
-    setSaveError('')
-    void onSave(body).then((success) => {
-      if (!success)
-        setSaveError('Could not save member access. Please try again.')
-    })
-  }
   return (
-    <Form
-      className="mt-5 flex flex-col gap-4 min-w-0"
-      aria-busy={saving}
-      onSubmit={submit}
-    >
-      <FieldSet disabled={saving} className="min-w-0 flex flex-col gap-4">
-        <FieldGroup className="flex flex-wrap items-end gap-4 flex-row">
-          {member ? (
-            <strong className="break-all">
-              {member.name} ({member.email ?? member.username})
-              {member.disabled && ' (disabled)'}
-            </strong>
-          ) : (
-            <Field>
-              <FieldLabel>Email address</FieldLabel>
-              <Input
-                name="email"
-                type="email"
-                required
-                maxLength={254}
-                autoComplete="email"
-                placeholder="person@example.com"
-              />
-            </Field>
-          )}
-          <Field>
-            <FieldLabel>Project role</FieldLabel>
-            <SearchSelect
-              aria-label="Project role"
-              value={role}
-              onChange={(e) => setRole(e.target.value as typeof role)}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-2">
+        <h3 className="font-medium">Containers</h3>
+        <p className="text-[13px] text-muted-foreground">
+          For logs, a terminal and restarts. Every other right includes View.
+        </p>
+        {grants.map((g, index) => (
+          <div
+            key={index}
+            className="flex flex-wrap items-center gap-2 text-sm"
+          >
+            <span className="break-all">
+              {containerRights[g.capability]}:{' '}
+              {g.kind === 'all'
+                ? 'All containers in this project'
+                : `${g.target} on ${containers.find((c) => c.connector_id === g.connector_id)?.connector_name ?? g.connector_id}`}
+            </span>
+            <Button
+              type="button"
+              aria-label={`Remove ${g.capability} grant ${index + 1}`}
+              onClick={() =>
+                onChange(
+                  grants.filter(
+                    (_, i) =>
+                      i !== index &&
+                      !(
+                        g.capability === 'view' &&
+                        grants[i]?.kind === g.kind &&
+                        grants[i]?.connector_id === g.connector_id &&
+                        grants[i]?.target === g.target
+                      ),
+                  ),
+                )
+              }
             >
-              <option value="member">Project Member</option>
-              <option value="admin">Project Administrator</option>
-            </SearchSelect>
-          </Field>
-        </FieldGroup>
-        {role === 'admin' && (
+              Remove
+            </Button>
+          </div>
+        ))}
+        {!grants.length && (
           <p className="text-muted-foreground text-sm">
-            This role grants all project container capabilities and access
-            management. Saved member grants are retained.
+            No rights on containers yet.
           </p>
         )}
-        <ServiceGrantsEditor
-          value={serviceGrants}
-          onChange={setServiceGrants}
-          services={services}
-          disabled={role === 'admin'}
-        />
-        <Pm2GrantsEditor
-          project={project}
-          value={pm2Grants}
-          onChange={setPm2Grants}
-          disabled={role === 'admin'}
-        />
-        <DnsMemberGrants
-          project={project}
-          grants={dnsGrants}
-          onChange={setDnsGrants}
-          disabled={role === 'admin'}
-        />
-        <div className="flex flex-col gap-2">
-          <h3>Container grants</h3>
-          {grants.map((g, index) => (
-            <div
-              key={index}
-              className="flex flex-wrap items-center gap-2 text-sm"
-            >
-              <span className="break-all">
-                {g.capability}·{' '}
-                {g.kind === 'all'
-                  ? 'All containers in this project'
-                  : `${g.kind}: ${g.target} · ${containers.find((c) => c.connector_id === g.connector_id)?.connector_name ?? g.connector_id}`}
-              </span>
-              <Button
-                type="button"
-                aria-label={`Remove ${g.capability} grant ${index + 1}`}
-                onClick={() =>
-                  setGrants((old) =>
-                    old.filter(
-                      (_, i) =>
-                        i !== index &&
-                        !(
-                          g.capability === 'view' &&
-                          old[i]?.kind === g.kind &&
-                          old[i]?.connector_id === g.connector_id &&
-                          old[i]?.target === g.target
-                        ),
-                    ),
-                  )
-                }
-              >
-                Remove
-              </Button>
-            </div>
-          ))}
-          {!grants.length && (
-            <p className="text-muted-foreground text-sm">
-              {role === 'admin'
-                ? 'No member grants. The administrator role provides project-wide access.'
-                : 'No grants. Project Members cannot view containers until granted access.'}
-            </p>
-          )}
-        </div>
-        <FieldGroup className="flex flex-wrap gap-4 items-end flex-row">
+      </div>
+      <FieldGroup className="flex flex-wrap gap-4 items-end flex-row">
+        <Field>
+          <FieldLabel>For</FieldLabel>
+          <SearchSelect
+            aria-label="Which containers"
+            value={kind}
+            onChange={(e) => setKind(e.target.value as Grant['kind'])}
+          >
+            <option value="all">All containers of this project</option>
+            <option value="id">This one container</option>
+            <option value="name">Whichever has its name</option>
+          </SearchSelect>
+        </Field>
+        {kind !== 'all' && (
           <Field>
-            <FieldLabel>Grant target</FieldLabel>
+            <FieldLabel>Container</FieldLabel>
             <SearchSelect
-              aria-label="Grant target"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as Grant['kind'])}
+              aria-label="Container"
+              value={selected}
+              onChange={(e) => setSelected(e.target.value)}
             >
-              <option value="all">All containers in this project</option>
-              <option value="id">Container ID</option>
-              <option value="name">Exact container name</option>
+              <option value="">Select container</option>
+              {containers.map((c) => (
+                <option
+                  key={`${c.connector_id}:${c.container_id}`}
+                  value={`${c.connector_id}:${c.container_id}`}
+                >
+                  {c.data.name} ({c.connector_name})
+                </option>
+              ))}
             </SearchSelect>
           </Field>
-          {kind !== 'all' && (
-            <Field>
-              <FieldLabel>Container</FieldLabel>
-              <SearchSelect
-                aria-label="Container"
-                value={selected}
-                onChange={(e) => setSelected(e.target.value)}
-              >
-                <option value="">Select container</option>
-                {containers.map((c) => (
-                  <option
-                    key={`${c.connector_id}:${c.container_id}`}
-                    value={`${c.connector_id}:${c.container_id}`}
-                  >
-                    {c.data.name} ({c.connector_name})
-                  </option>
-                ))}
-              </SearchSelect>
-            </Field>
-          )}
-          <Button
-            type="button"
-            onClick={addGrant}
-            disabled={
-              role === 'admin' ||
-              !capabilities.length ||
-              (kind !== 'all' && !selected)
-            }
-          >
-            Add grant
-          </Button>
-        </FieldGroup>
-        <CheckboxTree
-          data={containerPermissionItems}
-          value={getInitialCheckboxTreeValues(
-            containerPermissionItems,
-            role === 'admin' ? ['all'] : capabilities,
-          )}
-          disabled={role === 'admin'}
-          onChange={(states) =>
-            setCapabilities(
-              containerCapabilities.filter((capability) =>
-                states.some(
-                  (state) =>
-                    state.value === capability &&
-                    state.state === CheckboxTreeCheckboxState.CHECKED,
-                ),
-              ),
-            )
-          }
-        />
-      </FieldSet>
-      {saveError && (
-        <Alert variant="destructive">
-          <AlertDescription>{saveError}</AlertDescription>
-        </Alert>
-      )}
-      <DialogFooter className="flex-wrap border-t border-border pt-4">
+        )}
         <Button
           type="button"
-          variant="outline"
-          disabled={saving}
-          onClick={onCancel}
+          onClick={addGrant}
+          disabled={!capabilities.length || (kind !== 'all' && !selected)}
         >
-          Cancel
+          Add these rights
         </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={
-            saving ||
-            (!!member &&
-              role === member.role &&
-              JSON.stringify(pm2Grants) ===
-                JSON.stringify(member.pm2_grants ?? []) &&
-              JSON.stringify(grants) === JSON.stringify(member.grants) &&
-              JSON.stringify(dnsGrants) ===
-                JSON.stringify(member.dns_grants ?? []) &&
-              JSON.stringify(serviceGrants) ===
-                JSON.stringify(member.service_grants ?? []))
-          }
-        >
-          {saving
-            ? 'Saving…'
-            : member
-              ? 'Save member access'
-              : 'Invite or add member'}
-        </Button>
-      </DialogFooter>
-    </Form>
+      </FieldGroup>
+      <CheckboxTree
+        data={containerPermissionItems}
+        value={getInitialCheckboxTreeValues(
+          containerPermissionItems,
+          capabilities,
+        )}
+        onChange={(states) =>
+          setCapabilities(
+            containerCapabilities.filter((capability) =>
+              states.some(
+                (state) =>
+                  state.value === capability &&
+                  state.state === CheckboxTreeCheckboxState.CHECKED,
+              ),
+            ),
+          )
+        }
+      />
+    </div>
   )
 }
