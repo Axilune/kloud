@@ -701,9 +701,8 @@ test('encryption is turned off later only after the warning', async ({
   })
   await page.goto('/backups?tab=kloud')
   await expect(page.locator('main')).toContainText('Not encrypted.')
-  await page.getByRole('button', { name: 'Encryption' }).click()
+  await page.getByRole('switch', { name: 'Encrypted' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('switch', { name: 'Encrypt backups' }).click()
   await expect(dialog.getByRole('alert')).toContainText('stay encrypted')
   await dialog.getByRole('button', { name: 'Turn off encryption' }).click()
   await expect

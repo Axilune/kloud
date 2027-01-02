@@ -41,3 +41,62 @@ export function connectionString(
       return `postgres://${at}/${database}`
   }
 }
+
+/** How common libraries take the address, by language. */
+export function codeExamples(engine: DatabaseEngine): Record<string, string> {
+  switch (engine) {
+    case 'postgres':
+      return {
+        'Node.js': `import pg from 'pg'
+
+const pool = new pg.Pool({
+  connectionString: process.env.DATABASE_URL,
+})`,
+        Python: `import os
+import psycopg
+
+connection = psycopg.connect(os.environ["DATABASE_URL"])`,
+      }
+    case 'mysql':
+    case 'mariadb':
+      return {
+        'Node.js': `import mysql from 'mysql2/promise'
+
+const pool = mysql.createPool(process.env.DATABASE_URL)`,
+      }
+    case 'mongodb':
+      return {
+        'Node.js': `import { MongoClient } from 'mongodb'
+
+const client = new MongoClient(process.env.DATABASE_URL)`,
+        Python: `import os
+from pymongo import MongoClient
+
+client = MongoClient(os.environ["DATABASE_URL"])`,
+      }
+    case 'redis':
+    case 'valkey':
+    case 'keydb':
+      return {
+        'Node.js': `import { createClient } from 'redis'
+
+const client = createClient({ url: process.env.REDIS_URL })
+await client.connect()`,
+        Python: `import os
+import redis
+
+client = redis.from_url(os.environ["REDIS_URL"])`,
+      }
+    case 'libsql':
+      return {
+        'Node.js': `import { createClient } from '@libsql/client'
+
+const client = createClient({
+  url: process.env.TURSO_DATABASE_URL,
+  authToken: process.env.TURSO_AUTH_TOKEN,
+})`,
+      }
+    default:
+      return {}
+  }
+}
