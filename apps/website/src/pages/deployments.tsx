@@ -544,7 +544,7 @@ export function DeploymentPage({ id }: { id: string }) {
         title: 'Go back to this version?',
         description:
           'The code and settings of that version come back. Data in databases and storage stays as it is now.',
-        actionLabel: 'Roll back',
+        actionLabel: 'Go back',
       })
     )
       await action.run('deploy', () =>
@@ -618,7 +618,7 @@ export function DeploymentPage({ id }: { id: string }) {
           )}
           {run.can_deploy && replaced && run.kept && (
             <Button disabled={!!action.busy} onClick={() => void rollBack()}>
-              Roll back to this
+              Go back to this
             </Button>
           )}
           {run.can_deploy && !working(run) && run.latest && !replaced && (

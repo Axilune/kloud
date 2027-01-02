@@ -413,20 +413,24 @@ export function DatabasePage({
             </RowList>
           </Section>
           {home?.can_manage && (
-            <>
-              <MoveServer
-                base={path}
-                name={resource.name}
-                kind="database"
-                onMoved={refresh}
-              />
-              <MoveApp
-                base={path}
-                name={resource.name}
-                project={project}
-                kind="database"
-              />
-            </>
+            <Section title="Move">
+              <RowList>
+                <MoveServer
+                  row
+                  base={path}
+                  name={resource.name}
+                  kind="database"
+                  onMoved={refresh}
+                />
+                <MoveApp
+                  row
+                  base={path}
+                  name={resource.name}
+                  project={project}
+                  kind="database"
+                />
+              </RowList>
+            </Section>
           )}
         </>
       )}

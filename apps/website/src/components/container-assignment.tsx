@@ -8,6 +8,7 @@ import { Field, FieldLabel } from './ui/field'
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogDescription,
   DialogTitle,
   DialogTrigger,
@@ -109,14 +110,17 @@ export function ContainerAssignment({
               placeholder="Application slug"
             />
           </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || !projects.data?.length}>
-              {busy ? 'Saving…' : 'Assign'}
+          <DialogFooter>
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => setOpen(false)}
+            >
+              Cancel
             </Button>
             {container.assignment === 'manual' && (
               <Button
                 type="button"
-                variant="outline"
                 disabled={busy}
                 onClick={() => void save(null)}
               >
@@ -124,14 +128,13 @@ export function ContainerAssignment({
               </Button>
             )}
             <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setOpen(false)}
+              type="submit"
+              variant="primary"
+              disabled={busy || !projects.data?.length}
             >
-              Cancel
+              {busy ? 'Saving…' : 'Assign'}
             </Button>
-          </div>
+          </DialogFooter>
         </Form>
       </DialogContent>
     </Dialog>

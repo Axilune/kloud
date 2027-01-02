@@ -172,7 +172,8 @@ export function Section({
     <section className={cn('flex min-w-0 flex-col gap-3', className)}>
       {(title || action) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="min-w-0">
+          {/* A long description wraps, rather than pushing the action down. */}
+          <div className={cn('min-w-0', description && 'flex-[1_1_240px]')}>
             {title && (
               <div className="flex items-center gap-3">
                 <h2>{title}</h2>

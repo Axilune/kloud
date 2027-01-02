@@ -196,12 +196,15 @@ test('the settings of a database have its version and its moves', async ({
 }) => {
   await workspace(page, { answers: answers() })
   await page.goto(`${store}?tab=settings`)
+  for (const name of ['Version', 'Move'])
+    await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
   for (const name of [
-    'Version',
     'Move to another server',
-    'Move this database',
+    'Move to another project or space',
   ])
-    await expect(page.getByRole('heading', { name })).toBeVisible()
+    await expect(
+      page.getByRole('listitem').filter({ hasText: name }),
+    ).toBeVisible()
 })
 
 const s3 = '/projects/shop/services/web'
