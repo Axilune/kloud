@@ -199,10 +199,16 @@ export function SearchSelect({
           tabIndex={-1}
           className="min-w-[min(14rem,calc(100vw-2rem))]"
           onOpenAutoFocus={(event) => {
-            // On a phone the keyboard would cover the list, so it waits.
-            if (!matchMedia('(pointer: coarse)').matches) return
             event.preventDefault()
-            content.current?.focus()
+            // On a phone the keyboard would cover the list, so it waits.
+            if (matchMedia('(pointer: coarse)').matches) {
+              content.current?.focus()
+              return
+            }
+            // Selected text would be replaced by the next letter typed.
+            const input = content.current?.querySelector('input')
+            input?.focus()
+            input?.setSelectionRange(input.value.length, input.value.length)
           }}
         >
           <Command

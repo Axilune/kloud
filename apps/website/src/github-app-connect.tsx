@@ -230,13 +230,14 @@ export function useGithubApp({
   return { connect, cancel, busy, error, setError, status, installUrl }
 }
 
+/** Without a project, the app belongs to the person who connects it. */
 export function GithubAppConnect({
   project,
   service,
   onConnected,
   allowShared = false,
 }: {
-  project: string
+  project?: string
   service?: string
   allowShared?: boolean
   onConnected: (id: string) => Promise<void>
@@ -246,7 +247,9 @@ export function GithubAppConnect({
   const [scope, setScope] = useState('personal')
   const [done, setDone] = useState(false)
   const { connect, cancel, busy, error, status, installUrl } = useGithubApp({
-    base: `/projects/${project}/git-connections/github-app`,
+    base: project
+      ? `/projects/${project}/git-connections/github-app`
+      : '/integrations/github-app',
     service,
     onConnected: async (id) => {
       await onConnected(id)

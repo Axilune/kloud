@@ -190,7 +190,7 @@ export function HomePage() {
           <p className="max-w-[52ch] text-[13px] text-muted-foreground">
             {servers && connectors && !online.length
               ? 'Connect a server first. Your apps run on it.'
-              : 'Paste a repository link, upload a site or start a database.'}
+              : 'Choose a Git repository, upload a site or start a database.'}
           </p>
           {servers && connectors && !online.length ? (
             <Button asChild variant="primary">

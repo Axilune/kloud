@@ -7,6 +7,7 @@ import {
   Globe,
   KeyRound,
   Lock,
+  RefreshCw,
 } from 'lucide-react'
 import type { DeploymentConfig } from '@kloud/protocol'
 import {
@@ -86,11 +87,15 @@ export function sourceOf(found: Found, option?: DeploymentOption) {
   return option ? applyOption(config, option) : config
 }
 
+/** The app, or where it will be created. */
+export interface Where {
+  made?: Place
+  project?: string
+  space?: string
+}
+
 /** Checks a pasted link shortly after it stops changing. */
-export function useLinkCheck(
-  url: string,
-  where: { made?: Place; project?: string; space?: string },
-) {
+export function useLinkCheck(url: string, where: Where) {
   const [answer, setAnswer] = useState<LinkAnswer>(),
     [checking, setChecking] = useState(false),
     [error, setError] = useState(''),
@@ -164,12 +169,12 @@ export function LinkStatus({
   )
 }
 
-type Way = 'auto' | 'password' | 'ssh' | 'app'
+type Way = 'app' | 'public' | 'password' | 'ssh'
 const ways: { id: Way; label: string; icon: typeof Lock }[] = [
-  { id: 'auto', label: 'Public or already connected', icon: Globe },
+  { id: 'app', label: 'GitHub App', icon: GitBranch },
+  { id: 'public', label: 'Public repository', icon: Globe },
   { id: 'password', label: 'Username and password', icon: KeyRound },
   { id: 'ssh', label: 'SSH key', icon: FileKey },
-  { id: 'app', label: 'GitHub App', icon: GitBranch },
 ]
 /** The server and repository of a link, as far as it is typed. */
 export function readLink(link: string) {
@@ -204,112 +209,126 @@ export function splitAddress(value: string) {
   }
 }
 
-/** The link of a repository, and how Kloud gets into it. */
+/** How Kloud gets into a repository, and then which one it is. */
 export function RepositoryLink({
   link,
   onLink,
   check,
+  where,
   prepare,
-  autoFocus,
 }: {
   link: string
   onLink: (link: string) => void
   check: ReturnType<typeof useLinkCheck>
+  where: Where
   /** Connections belong to an app, so the app is created first. */
   prepare: () => Promise<Place>
-  autoFocus?: boolean
 }) {
-  const [chosen, setChosen] = useState<Way>(),
+  const [way, setWay] = useState<Way>(),
     [username, setUsername] = useState(''),
-    [secret, setSecret] = useState('')
+    [secret, setSecret] = useState(''),
+    // The link that was just connected, and one that gets another connection.
+    [connected, setConnected] = useState<string>(),
+    [another, setAnother] = useState<string>()
   const { answer } = check
   const found = answer && answer.access !== 'none' ? answer : undefined
   const closed = answer?.access === 'none' ? answer : undefined
   const target = readLink(link)
-  // An SSH address that is not open yet can only need a key.
-  const way = chosen ?? (closed && target?.ssh ? 'ssh' : 'auto')
-  const connected = () => {
-    setChosen(undefined)
+  const github = target?.host === 'github.com'
+  const done = () => {
+    setConnected(link)
+    setAnother(undefined)
     setSecret('')
     check.again()
   }
+  // Something that already opens the repository needs no second connection.
+  const open =
+    !!found &&
+    (connected === link || found.access === 'connection' || way === 'ssh')
   return (
     <>
-      <Field>
-        <FieldLabel>Repository link</FieldLabel>
-        <Input
-          required
-          autoFocus={autoFocus}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={
-            way === 'ssh'
-              ? 'git@github.com:you/your-app.git'
-              : 'https://github.com/you/your-app'
-          }
-          value={link}
-          onChange={(event) => {
-            const parts = splitAddress(event.target.value)
-            if (parts.secret) {
-              // The password must not stay readable in the link.
-              setChosen('password')
-              setUsername(parts.username)
-              setSecret(parts.secret)
-            }
-            // A password does not open an SSH address.
-            else if (way === 'password' && readLink(parts.link)?.ssh)
-              setChosen('ssh')
-            onLink(parts.link)
-          }}
-        />
-      </Field>
       <div
         role="group"
-        aria-label="How Kloud opens it"
+        aria-label="How should Kloud open it?"
         className="flex flex-col gap-2"
       >
         <span className="text-sm font-medium" aria-hidden="true">
-          How Kloud opens it
+          How should Kloud open it?
         </span>
         <div className="flex flex-wrap gap-2">
-          {ways
-            .filter(
-              ({ id }) =>
-                id !== 'app' || !target || target.host === 'github.com',
-            )
-            .map(({ id, label, icon: Icon }) => (
-              <Button
-                key={id}
-                type="button"
-                variant="outline"
-                aria-pressed={way === id}
-                className="aria-pressed:border-primary aria-pressed:bg-accent"
-                onClick={() => setChosen(id)}
-              >
-                <Icon aria-hidden="true" />
-                {label}
-              </Button>
-            ))}
+          {ways.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              type="button"
+              variant="outline"
+              aria-pressed={way === id}
+              className="aria-pressed:border-primary aria-pressed:bg-accent"
+              onClick={() => {
+                // The list only has repositories of GitHub.
+                if (id === 'app' && link && !github) onLink('')
+                setWay(id)
+              }}
+            >
+              <Icon aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
         </div>
       </div>
+      {way === 'app' && (
+        <AppRepositories
+          where={where}
+          link={link}
+          onLink={onLink}
+          onConnected={check.again}
+        />
+      )}
+      {way && way !== 'app' && (
+        <Field>
+          <FieldLabel>Repository link</FieldLabel>
+          <Input
+            required
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={
+              way === 'ssh'
+                ? 'git@github.com:you/your-app.git'
+                : 'https://github.com/you/your-app'
+            }
+            value={link}
+            onChange={(event) => {
+              const parts = splitAddress(event.target.value)
+              if (parts.secret) {
+                // The password must not stay readable in the link.
+                setWay('password')
+                setUsername(parts.username)
+                setSecret(parts.secret)
+              }
+              // An SSH address can only need a key.
+              else if (readLink(parts.link)?.ssh) setWay('ssh')
+              onLink(parts.link)
+            }}
+          />
+        </Field>
+      )}
       {check.checking && (
         <p role="status" className="text-[13px] text-muted-foreground">
-          Checking the link…
+          {way === 'app' ? 'Opening the repository…' : 'Checking the link…'}
         </p>
       )}
       <ErrorMessage message={check.error} />
-      {found && way === 'auto' && (
+      {found && (
         <LinkStatus
           answer={found}
           onConnect={
-            found.access === 'public'
-              ? () =>
-                  setChosen(target?.host === 'github.com' ? 'app' : 'password')
+            way === 'public' && found.access === 'public'
+              ? () => setWay(github ? 'app' : 'password')
               : undefined
           }
         />
       )}
-      {closed && way === 'auto' && (
+      {closed && (way === 'public' || way === 'app' || connected === link) && (
         <div className="rounded-lg border border-border bg-background p-4">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Lock className="size-4" aria-hidden="true" />
@@ -317,13 +336,22 @@ export function RepositoryLink({
           </h3>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {closed.message}{' '}
-            {closed.help.can_connect
+            {way === 'public' && closed.help.can_connect
               ? 'If it is private, choose another way above.'
               : ''}
           </p>
         </div>
       )}
-      {way !== 'auto' && (
+      {open && (way === 'password' || way === 'ssh') && another !== link && (
+        <Button
+          type="button"
+          className="self-start"
+          onClick={() => setAnother(link)}
+        >
+          {way === 'ssh' ? 'Add an SSH key anyway' : 'Use another password'}
+        </Button>
+      )}
+      {(way === 'password' || way === 'ssh') && (!open || another === link) && (
         <section
           aria-label={ways.find(({ id }) => id === way)!.label}
           className="flex flex-col gap-3 rounded-lg border border-border bg-background p-4"
@@ -343,21 +371,15 @@ export function RepositoryLink({
               onUsername={setUsername}
               onSecret={setSecret}
               prepare={prepare}
-              onConnected={connected}
+              onConnected={done}
             />
-          ) : way === 'ssh' ? (
+          ) : (
             <KeyAccess
               key={target && `${target.host}/${target.repository}`}
               link={link.trim()}
               target={target}
               prepare={prepare}
-              onConnected={connected}
-            />
-          ) : (
-            <AppAccess
-              ready={!!target}
-              prepare={prepare}
-              onConnected={connected}
+              onConnected={done}
             />
           )}
         </section>
@@ -634,41 +656,167 @@ function KeyAccess({
   )
 }
 
-function AppAccess({
-  ready,
-  prepare,
+interface AppList {
+  can_connect: boolean
+  apps: { id: string; name: string; manage_url?: string }[]
+  repositories: { name: string; url: string }[]
+  /** Apps that GitHub did not answer for. */
+  failed: string[]
+  /** Set when there are too many repositories to list them all. */
+  more: boolean
+}
+
+/** A repository to choose from what the connected GitHub Apps can open. */
+function AppRepositories({
+  where: { made: now, project, space },
+  link,
+  onLink,
   onConnected,
 }: {
-  ready: boolean
-  prepare: () => Promise<Place>
+  where: Where
+  link: string
+  onLink: (link: string) => void
   onConnected: () => void
 }) {
-  const [place, setPlace] = useState<Place>()
-  const { busy, error, run } = useAction()
-  if (place)
-    return (
-      <GithubAppConnect
-        project={place.project}
-        service={place.slug}
-        onConnected={async () => onConnected()}
-      />
+  // Deploying creates the app, which must not load the same list again.
+  const [made] = useState(now)
+  const [list, setList] = useState<AppList>(),
+    [error, setError] = useState(''),
+    [adding, setAdding] = useState(false),
+    [turn, setTurn] = useState(0)
+  useEffect(() => {
+    let cancelled = false
+    setList(undefined)
+    setError('')
+    api<AppList>(
+      made
+        ? `/projects/${made.project}/git-repositories?service=${encodeURIComponent(made.slug)}`
+        : project
+          ? `/git-repositories?project=${encodeURIComponent(project)}`
+          : space
+            ? `/git-repositories?space=${encodeURIComponent(space)}`
+            : '/git-repositories',
     )
+      .then((value) => !cancelled && setList(value))
+      .catch((e) => !cancelled && setError(e.message))
+    return () => {
+      cancelled = true
+    }
+  }, [made?.project, made?.slug, project, space, turn])
+  const again = () => setTurn((n) => n + 1)
+  if (error)
+    return (
+      <>
+        <ErrorMessage message={error} />
+        <Button type="button" className="self-start" onClick={again}>
+          Try again
+        </Button>
+      </>
+    )
+  if (!list)
+    return (
+      <p role="status" className="text-[13px] text-muted-foreground">
+        Loading your repositories…
+      </p>
+    )
+  const setup = (
+    <GithubAppConnect
+      project={made?.project}
+      service={made?.slug}
+      onConnected={async () => {
+        setAdding(false)
+        again()
+        onConnected()
+      }}
+    />
+  )
+  if (!list.apps.length)
+    return list.can_connect ? (
+      <>
+        <Muted>
+          No GitHub App is connected yet. Set one up once, and you can choose
+          from its repositories here. Every push then deploys on its own.
+        </Muted>
+        {setup}
+      </>
+    ) : (
+      <Muted>
+        No GitHub App is connected, and you cannot add one here. Ask the person
+        who runs this Kloud.
+      </Muted>
+    )
+  const wanted = readLink(link)?.repository.toLowerCase()
+  const chosen = list.repositories.find(
+    (item) => item.name.toLowerCase() === wanted,
+  )
+  const manage = list.apps.filter((app) => app.manage_url)
   return (
     <>
-      <Muted>
-        The best way for GitHub: every push deploys on its own, and you choose
-        which repositories Kloud can see.
-      </Muted>
-      <ErrorMessage message={error} />
-      <Button
-        type="button"
-        className="self-start"
-        disabled={!!busy || !ready}
-        onClick={() => void run('app', async () => setPlace(await prepare()))}
-      >
-        Set up a GitHub App
-      </Button>
-      {!ready && <Muted>Enter the repository link above first.</Muted>}
+      <Field>
+        <FieldLabel>Repository</FieldLabel>
+        <SearchSelect
+          required
+          value={chosen?.url ?? ''}
+          onChange={(event) => onLink(event.target.value)}
+        >
+          <option value="">Choose a repository</option>
+          {list.repositories.map((item) => (
+            <option key={item.url} value={item.url}>
+              {item.name}
+            </option>
+          ))}
+        </SearchSelect>
+        {!list.repositories.length && !list.failed.length && (
+          <FieldDescription>
+            Your GitHub App has no repositories yet. Give it access to one on
+            GitHub, then load the list again.
+          </FieldDescription>
+        )}
+      </Field>
+      {wanted && !chosen && (
+        <Muted>
+          {readLink(link)!.repository} is not in this list. Give the app access
+          to it on GitHub, then load the list again.
+        </Muted>
+      )}
+      {list.more && (
+        <Muted>
+          There are too many repositories to list them all. If yours is missing,
+          choose Public repository and paste its link. Kloud still opens it with
+          the app.
+        </Muted>
+      )}
+      {!!list.failed.length && (
+        <ErrorMessage
+          message={`Kloud could not read the repositories of ${list.failed.join(', ')}. Check the app under Integrations.`}
+        />
+      )}
+      <div className="flex flex-wrap gap-2">
+        {manage.map((app) => (
+          <Button asChild key={app.id}>
+            <a href={app.manage_url} target="_blank" rel="noreferrer">
+              <ExternalLink aria-hidden="true" />
+              {manage.length > 1
+                ? `Choose repositories for ${app.name}`
+                : 'Choose its repositories on GitHub'}
+            </a>
+          </Button>
+        ))}
+        <Button type="button" onClick={again}>
+          <RefreshCw aria-hidden="true" />
+          Load the list again
+        </Button>
+        {list.can_connect && (
+          <Button
+            type="button"
+            aria-expanded={adding}
+            onClick={() => setAdding(!adding)}
+          >
+            {adding ? 'Do not add another app' : 'Add another GitHub App'}
+          </Button>
+        )}
+      </div>
+      {adding && setup}
     </>
   )
 }

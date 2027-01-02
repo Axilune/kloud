@@ -200,6 +200,7 @@ test('a pasted link that cannot be read explains how to connect it', async ({
     },
   })
   await page.goto('/apps/new')
+  await page.getByRole('button', { name: 'Public repository' }).click()
   await page
     .getByLabel('Repository link')
     .fill('https://github.com/someone/secret')
@@ -208,7 +209,7 @@ test('a pasted link that cannot be read explains how to connect it', async ({
   )
 })
 
-test('ways into a private repository show before a link is typed', async ({
+test('how Kloud opens a repository is asked before its link', async ({
   page,
 }) => {
   const closed = {
@@ -237,8 +238,10 @@ test('ways into a private repository show before a link is typed', async ({
   await page.goto('/apps/new')
   const link = page.getByLabel('Repository link')
   const way = (name: string) => page.getByRole('button', { name, exact: true })
-  await expect(way('SSH key')).toBeVisible()
   await expect(way('GitHub App')).toBeVisible()
+  await expect(way('Public repository')).toBeVisible()
+  await expect(way('SSH key')).toBeVisible()
+  await expect(link).toBeHidden()
   await way('Username and password').click()
   await expect(
     page.getByText('Enter the repository link above first.'),
@@ -250,7 +253,6 @@ test('ways into a private repository show before a link is typed', async ({
   await expect(page.getByLabel('Username', { exact: true })).toHaveValue('me')
   await expect(page.getByLabel('Password or access token')).toHaveValue('p@ss')
   await expect(page.getByText('Create an access token.')).toBeVisible()
-  await expect(way('GitHub App')).toBeHidden()
   expect(JSON.stringify(calls)).not.toContain('p%40ss')
   await way('Save and open the repository').click()
   await expect
@@ -272,6 +274,104 @@ test('ways into a private repository show before a link is typed', async ({
   expect(calls.at(-1)?.body).toMatchObject({
     url: 'ssh://git@git.example.com:2222/team/app.git',
   })
+})
+
+const installed = {
+  can_connect: true,
+  apps: [
+    {
+      id: 'a',
+      name: 'Kloud',
+      manage_url: 'https://github.com/apps/kloud/installations/new',
+    },
+  ],
+  repositories: ['me/blog', 'team/api', 'team/shop'].map((name) => ({
+    name,
+    url: `https://github.com/${name}`,
+  })),
+  failed: [],
+  more: false,
+}
+test('a repository of the GitHub App is found by typing its name', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /git-repositories': installed,
+      'POST /git-link': (body: { url: string }) => ({
+        access: 'connection',
+        connection_id: '50000000-0000-4000-8000-000000000001',
+        connection: 'Kloud',
+        auto_deploy: true,
+        repository: body.url.replace('https://github.com/', ''),
+        repository_id: '1',
+        provider_url: 'https://github.com',
+        branch: 'main',
+        branches: ['main'],
+        inspection: {
+          options: [
+            {
+              kind: 'dockerfile',
+              build_file: 'Dockerfile',
+              context: '.',
+              app_root: '.',
+              port: 3000,
+              reason: 'It has a Dockerfile.',
+            },
+          ],
+        },
+      }),
+      'POST /apps': { project: 'shop', slug: 'shop' },
+      'PUT /projects/shop/services/shop/configuration': { id: revision },
+    },
+  })
+  await page.goto('/apps/new')
+  await page.getByRole('button', { name: 'GitHub App' }).click()
+  await expect(page.getByLabel('Repository link')).toBeHidden()
+  await page.getByRole('combobox', { name: 'Repository' }).focus()
+  await page.keyboard.type('shop')
+  await expect(page.getByPlaceholder('Search')).toHaveValue('shop')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('Every push deploys on its own.')).toBeVisible()
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('shop')
+  expect(calls).toEqual([
+    {
+      method: 'POST',
+      path: '/git-link',
+      body: { url: 'https://github.com/team/shop' },
+    },
+  ])
+  await page.getByRole('button', { name: 'Deploy', exact: true }).click()
+  await expect
+    .poll(() => calls.find((call) => call.path.endsWith('/configuration')))
+    .toMatchObject({
+      body: {
+        config: {
+          source: {
+            type: 'github',
+            config: { repository: 'team/shop', enabled: true },
+          },
+        },
+      },
+    })
+})
+
+test('without a GitHub App it is set up first, and no app is made for it', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /git-repositories': { ...installed, apps: [], repositories: [] },
+    },
+  })
+  await page.goto('/apps/new')
+  await page.getByRole('button', { name: 'GitHub App' }).click()
+  await expect(page.getByText('No GitHub App is connected yet.')).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Create GitHub App' }),
+  ).toBeEnabled()
+  expect(calls).toEqual([])
 })
 
 const gigabyte = 1024 ** 3

@@ -66,7 +66,7 @@ const groups: {
       {
         id: 'git',
         label: 'Git repository',
-        detail: 'Paste a GitHub or Forgejo link',
+        detail: 'From GitHub, Forgejo or any Git server',
         icon: GitBranch,
       },
       {
@@ -328,11 +328,12 @@ function NewForm({
     usable?.find((item) => item.id === server) ??
     usable?.find((item) => !item.away) ??
     usable?.[0]
-  const check = useLinkCheck(kind === 'git' ? link : '', {
+  const where = {
     made,
     project: target || undefined,
     space: own ? undefined : space,
-  })
+  }
+  const check = useLinkCheck(kind === 'git' ? link : '', where)
   const found =
     check.answer && check.answer.access !== 'none' ? check.answer : undefined
   const [source, setSource] =
@@ -502,8 +503,8 @@ function NewForm({
       if (kind === 'git' && !source)
         throw new Error(
           check.checking
-            ? 'Kloud is still checking the link.'
-            : 'Paste a link to a repository that Kloud can open.',
+            ? 'Kloud is still checking the repository.'
+            : 'Choose how Kloud opens your repository, and which one it is.',
         )
       if (empty)
         throw new Error('Choose a Dockerfile for this repository first.')
@@ -573,10 +574,10 @@ function NewForm({
       {kind === 'git' && (
         <>
           <RepositoryLink
-            autoFocus
             link={link}
             onLink={setLink}
             check={check}
+            where={where}
             prepare={create}
           />
           {found && source && (

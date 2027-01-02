@@ -14,6 +14,7 @@ import { parseRemote, RepositoryRefused } from './git-remote.js'
 import {
   accessToken,
   appJwt,
+  canonicalRepository,
   getRepository,
   providerOrigin,
   providerRequest,
@@ -32,6 +33,8 @@ import { anonymousConnection, demandPublicHost } from './git-public.js'
 export const gitLink = new Hono<Env>()
 gitLink.use('/projects/:project/git-link', requireUser)
 gitLink.use('/git-link', requireUser)
+gitLink.use('/projects/:project/git-repositories', requireUser)
+gitLink.use('/git-repositories', requireUser)
 
 /** Accepts what people copy: clone addresses and pages inside a repository. */
 export function parseLink(raw: string) {
@@ -127,33 +130,52 @@ async function futureConnections(user: User, place: Place) {
   ).rows
 }
 
-/** The best saved connection of this person that can open the repository. */
-async function findConnection(user: User, place: Place, link: Link) {
-  const { project, service } = place
-  const mine = (row: { origin: string }) =>
-    new URL(row.origin).hostname === link.hostname
-  const candidates =
+/** The saved connections that the app could use, each opened when needed. */
+async function candidatesOf(user: User, { project, service, inSpace }: Place) {
+  type Access = Pick<
+    Awaited<ReturnType<typeof usable>>,
+    'broad' | 'bindings'
+  > & { row: GitConnection }
+  const list: {
+    id: string
+    name: string
+    provider: GitConnection['provider']
+    origin: string
+    identity?: Record<string, unknown>
+    open: () => Promise<Access>
+  }[] =
     project && service
-      ? (await visibleConnections(pool, user, project, service))
-          .filter(mine)
-          .map(({ id, name }) => ({
-            name: name as string,
-            open: () => usable(pool, user, project, service, id),
-          }))
-      : (await futureConnections(user, place)).filter(mine).map((row) => ({
+      ? (await visibleConnections(pool, user, project, service)).map((row) => ({
+          id: row.id,
           name: row.name,
+          provider: row.provider,
+          origin: row.origin,
+          identity: row.identity,
+          open: () => usable(pool, user, project, service, row.id),
+        }))
+      : (await futureConnections(user, { project, inSpace })).map((row) => ({
+          id: row.id,
+          name: row.name,
+          provider: row.provider,
+          origin: row.origin,
+          identity: row.identity,
           open: async () => {
             providerOrigin(row.provider, row.origin)
             return { row, broad: true, bindings: [] }
           },
         }))
+  return list
+}
+
+/** The best saved connection of this person that can open the repository. */
+async function findConnection(user: User, place: Place, link: Link) {
+  const candidates = (await candidatesOf(user, place)).filter(
+    (row) => new URL(row.origin).hostname === link.hostname,
+  )
   const found = await Promise.all(
     candidates.map(async ({ name, open }) => {
       try {
-        const access: Pick<
-          Awaited<ReturnType<typeof usable>>,
-          'broad' | 'bindings'
-        > & { row: GitConnection } = await open()
+        const access = await open()
         const reached = await reach(access.row, link)
         if (
           !access.broad &&
@@ -179,22 +201,24 @@ async function findConnection(user: User, place: Place, link: Link) {
     .sort((a, b) => rank(b) - rank(a))[0]
 }
 
+async function allowed(action: () => unknown) {
+  try {
+    await action()
+    return true
+  } catch (error) {
+    if (error instanceof HTTPException) return false
+    throw error
+  }
+}
+/** Whether this person may add a connection of their own for the app. */
+const mayConnect = async (user: User, { project, service, inSpace }: Place) =>
+  project && service
+    ? allowed(() => demandGitCreation(pool, user, project, service))
+    : inSpace || hasServer(user, 'git.create')
+
 /** What to do when nothing can open the repository. */
 async function guidance(user: User, place: Place, link: Link) {
-  const allowed = async (action: () => unknown) => {
-    try {
-      await action()
-      return true
-    } catch (error) {
-      if (error instanceof HTTPException) return false
-      throw error
-    }
-  }
-  const { project, service } = place
-  const connect =
-    project && service
-      ? await allowed(() => demandGitCreation(pool, user, project, service))
-      : place.inSpace || hasServer(user, 'git.create')
+  const connect = await mayConnect(user, place)
   const github = link.hostname === 'github.com'
   const forgejo =
     !github &&
@@ -263,59 +287,154 @@ const describe = (repository: Repository, branches: string[], link: Link) => {
   return { branch: branch ?? repository.default_branch, path }
 }
 
+/** An app that exists, if this person may deploy it. */
+async function madePlace(user: User, project: string, service: string) {
+  await demandService(user, project, 'deploy', service)
+  return { project, service, inSpace: !!(await spaceOf(pool, project)) }
+}
+/** Where a new app would go, if this person may add one there. */
+async function newPlace(
+  user: User,
+  { project, space }: { project?: string; space?: string },
+) {
+  if (project) {
+    if (!(await serviceAccess(user, project)).allows('create'))
+      throw new HTTPException(403, { message: 'Service permission required' })
+    return { project, inSpace: !!(await spaceOf(pool, project)) }
+  }
+  if (!space) demandServer(user, 'projects.create')
+  else if (!(await memberSpaces(pool, user)).some((item) => item.id === space))
+    throw new HTTPException(404, { message: 'Space not found' })
+  return { inSpace: !!space }
+}
+
 const linkUrl = z.string().min(1).max(2000)
+const placeSchema = z
+  .object({
+    project: z.string().min(1).optional(),
+    space: z.string().uuid().optional(),
+  })
+  .strict()
 gitLink.post('/projects/:project/git-link', async (c) => {
   const body = z
     .object({ service: z.string().min(1), url: linkUrl })
     .strict()
     .parse(await c.req.json())
   const user = c.get('user')
-  const project = c.req.param('project')
-  await demandService(user, project, 'deploy', body.service)
-  return c.json(
-    await checkLink(
-      user,
-      {
-        project,
-        service: body.service,
-        inSpace: !!(await spaceOf(pool, project)),
-      },
-      body.url,
-    ),
-  )
+  const place = await madePlace(user, c.req.param('project'), body.service)
+  return c.json(await checkLink(user, place, body.url))
 })
 /** The same check before the app exists, in a project or on its own. */
 gitLink.post('/git-link', async (c) => {
-  const body = z
-    .object({
-      url: linkUrl,
-      project: z.string().min(1).optional(),
-      space: z.string().uuid().optional(),
-    })
-    .strict()
+  const { url, ...where } = placeSchema
+    .extend({ url: linkUrl })
     .parse(await c.req.json())
   const user = c.get('user')
-  if (body.project) {
-    if (!(await serviceAccess(user, body.project)).allows('create'))
-      throw new HTTPException(403, { message: 'Service permission required' })
-  } else if (!body.space) demandServer(user, 'projects.create')
-  else if (
-    !(await memberSpaces(pool, user)).some((space) => space.id === body.space)
-  )
-    throw new HTTPException(404, { message: 'Space not found' })
+  return c.json(await checkLink(user, await newPlace(user, where), url))
+})
+gitLink.get('/projects/:project/git-repositories', async (c) => {
+  const service = z.string().min(1).parse(c.req.query('service'))
+  const user = c.get('user')
   return c.json(
-    await checkLink(
+    await appRepositories(
       user,
-      {
-        project: body.project,
-        inSpace: body.project
-          ? !!(await spaceOf(pool, body.project))
-          : !!body.space,
-      },
-      body.url,
+      await madePlace(user, c.req.param('project'), service),
     ),
   )
 })
+gitLink.get('/git-repositories', async (c) => {
+  const user = c.get('user')
+  return c.json(
+    await appRepositories(
+      user,
+      await newPlace(user, placeSchema.parse(c.req.query())),
+    ),
+  )
+})
+
+const perPage = 100
+/** More than this from one installation is found by its link instead. */
+const maxPages = 10
+/** Everything that an installation of a GitHub App was given access to. */
+async function installationRepositories(row: GitConnection) {
+  const token = await accessToken(
+    row,
+    unseal(row.encrypted_credentials) as Credentials,
+  )
+  const read = async (page: number) =>
+    z
+      .object({ total_count: z.number(), repositories: z.array(z.unknown()) })
+      .parse(
+        await providerRequest(
+          row,
+          token,
+          `/installation/repositories?per_page=${perPage}&page=${page}`,
+        ),
+      )
+  const first = await read(1)
+  const pages = Math.ceil(first.total_count / perPage)
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, Math.min(pages, maxPages) - 1) }, (_, i) =>
+      read(i + 2),
+    ),
+  )
+  return {
+    repositories: [first, ...rest]
+      .flatMap((page) => page.repositories)
+      .map((item) => canonicalRepository(item, row.origin)),
+    more: pages > maxPages,
+  }
+}
+
+/** The repositories of every GitHub App that the app could use. */
+async function appRepositories(user: User, place: Place) {
+  const apps = (await candidatesOf(user, place)).filter(
+    (row) => row.provider === 'github_app',
+  )
+  const read = await Promise.all(
+    apps.map(async ({ name, open }) => {
+      try {
+        const access = await open()
+        const { repositories, more } = await installationRepositories(
+          access.row,
+        )
+        return {
+          more,
+          repositories: repositories.filter(
+            (item) =>
+              access.broad ||
+              access.bindings.some(
+                (binding) => binding.repository_id === item.id,
+              ),
+          ),
+        }
+      } catch (error) {
+        // One app that was uninstalled must not hide the others.
+        if (error instanceof HTTPException) return { failed: name }
+        throw error
+      }
+    }),
+  )
+  const repositories = new Map<string, { name: string; url: string }>()
+  for (const item of read.flatMap((app) => app.repositories ?? []))
+    repositories.set(item.id, { name: item.name, url: item.url })
+  return {
+    can_connect: await mayConnect(user, place),
+    apps: apps.map(({ id, name, identity }) => ({
+      id,
+      name,
+      // Where GitHub lets its owner choose other repositories.
+      manage_url: identity?.slug
+        ? `https://github.com/apps/${identity.slug}/installations/new`
+        : undefined,
+    })),
+    repositories: [...repositories.values()].sort((a, b) =>
+      a.name.localeCompare(b.name),
+    ),
+    failed: read.flatMap((app) => app.failed ?? []),
+    more: read.some((app) => app.more),
+  }
+}
 
 async function checkLink(user: User, place: Place, url: string) {
   const link = parseLink(url)

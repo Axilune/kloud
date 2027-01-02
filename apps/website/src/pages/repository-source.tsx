@@ -60,6 +60,7 @@ export function RepositorySource({
             link={link}
             onLink={setLink}
             check={check}
+            where={{ made: place }}
             prepare={async () => place}
           />
           {found && !!found.inspection.options?.length && (
