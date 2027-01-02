@@ -80,11 +80,14 @@ export function FactorVerification({
       className="flex flex-col gap-4"
       aria-label="Second-factor verification"
     >
-      <p>Verify your identity with one of your enabled methods.</p>
+      <p className="text-sm text-muted-foreground">
+        Verify your identity with one of your enabled methods.
+      </p>
       <ToggleGroup
         type="single"
         value={method ?? ''}
         aria-label="Verification method"
+        className="flex w-full"
         onValueChange={(value) => {
           if (value) void choose(value as FactorMethod | 'recovery')
         }}
@@ -93,6 +96,7 @@ export function FactorVerification({
           <ToggleGroupItem
             key={value}
             value={value}
+            className="grow"
             onClick={() => {
               if (method === value) void choose(value)
             }}
@@ -106,7 +110,7 @@ export function FactorVerification({
             {factorLabels[value]}
           </ToggleGroupItem>
         ))}
-        <ToggleGroupItem value="recovery" disabled={busy}>
+        <ToggleGroupItem value="recovery" className="grow" disabled={busy}>
           Recovery code
         </ToggleGroupItem>
       </ToggleGroup>
@@ -148,6 +152,7 @@ export function FactorVerification({
           </Field>
           <Button
             variant="primary"
+            className="w-full"
             disabled={busy || (method === 'email' && !sentAt)}
           >
             {busy ? 'Verifying…' : 'Verify code'}
@@ -156,6 +161,7 @@ export function FactorVerification({
             <Button
               type="button"
               variant="outline"
+              className="w-full"
               disabled={busy}
               onClick={() => void choose('email')}
             >

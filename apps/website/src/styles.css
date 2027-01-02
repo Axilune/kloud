@@ -270,53 +270,6 @@
     font-size: 12.5px;
     margin-top: 17px;
   }
-  .auth-page {
-    min-height: 100vh;
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    place-items: center;
-    padding: clamp(16px, 4vw, 32px);
-    background-image: radial-gradient(
-      ellipse at top,
-      var(--color-accent) 0,
-      transparent 60%
-    );
-  }
-  .auth-card {
-    width: 100%;
-    max-width: 440px;
-    justify-self: center;
-    padding: clamp(20px, 4vw, 32px);
-  }
-  .auth-card h1 {
-    font-size: 27px;
-  }
-  .auth-card [data-slot='card-description'] {
-    font-size: 13px;
-    color: var(--color-muted-foreground);
-    line-height: 1.7;
-    margin: 12px 0 28px;
-  }
-  .auth-card form {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-  .auth-card .primary {
-    justify-content: space-between;
-    margin-top: 5px;
-  }
-  .auth-foot {
-    width: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 7px;
-    font-size: 12.5px !important;
-    border-top: 1px solid var(--color-border);
-    padding-top: 24px;
-    margin-top: 28px !important;
-  }
   .admin-controls {
     border: 0;
     padding: 0;

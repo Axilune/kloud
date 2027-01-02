@@ -2,26 +2,18 @@ import {
   browserSupportsWebAuthn,
   startAuthentication,
 } from '@simplewebauthn/browser'
-import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react'
+import { KeyRound } from 'lucide-react'
 import { Field, FieldLabel, FieldSeparator } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { Button, Input } from '../components/ui/controls'
-import {
-  Card,
-  CardHeader,
-  CardTitle,
-  CardDescription,
-  CardContent,
-  CardFooter,
-} from '../components/ui/card'
 import { markFieldInvalid } from '@/components/ui/field-control'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import type { AuthenticationResult } from '@kloud/protocol/auth'
 import { FactorVerification } from '../components/factor-verification'
 import { api, ApiError, organizationPath } from '../api'
-import { ErrorMessage, Icon } from '../components'
-import { Logo } from '../components/logo'
+import { ErrorMessage } from '../components'
+import { AuthPage } from '../components/auth-page'
 import { loginDestination } from '../navigation'
 import { savedLoginUsername } from '../login-username'
 export const Route = createFileRoute('/login')({
@@ -118,130 +110,116 @@ function Login() {
     }
   }
   return (
-    <main className="auth-page bg-background text-foreground">
-      <Card className="auth-card">
-        <CardHeader>
-          <Logo className="mb-[30px] self-start" />
-          <CardTitle asChild className="text-2xl leading-tight">
-            <h1>
-              {setup && !created
-                ? 'Create your Organization Administrator account'
-                : 'Welcome back'}
-            </h1>
-          </CardTitle>
-          <CardDescription>
-            {created
-              ? 'Your Organization Administrator account is ready. Sign in with your password.'
-              : setup
-                ? 'No accounts exist yet. Enter your email address and choose a password to get started. You can enable two-factor authentication in account security.'
-                : 'One account gives you access to all your organizations.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {challenge ? (
-            <FactorVerification
-              challenge={challenge}
-              onComplete={() => location.assign(organizationPath(next))}
-              onCancel={() => {
-                setChallenge(undefined)
-                setError('')
-              }}
+    <AuthPage
+      title={
+        challenge
+          ? 'Confirm it’s you'
+          : setup && !created
+            ? 'Create your Organization Administrator account'
+            : 'Welcome back'
+      }
+      description={
+        challenge
+          ? undefined
+          : created
+            ? 'Your Organization Administrator account is ready. Sign in with your password.'
+            : setup
+              ? 'No accounts exist yet. Enter your email address and choose a password to get started.'
+              : undefined
+      }
+    >
+      {challenge ? (
+        <FactorVerification
+          challenge={challenge}
+          onComplete={() => location.assign(organizationPath(next))}
+          onCancel={() => {
+            setChallenge(undefined)
+            setError('')
+          }}
+        />
+      ) : (
+        <Form
+          onSubmit={(e) => {
+            void submit(e)
+          }}
+        >
+          {setup && !created && (
+            <Field>
+              <FieldLabel>Your name</FieldLabel>
+              <Input name="name" autoComplete="name" required maxLength={60} />
+            </Field>
+          )}
+          <Field>
+            <FieldLabel>Email address</FieldLabel>
+            {/* An older account without one still signs in with its username. */}
+            <Input
+              name="username"
+              type={setup && !created ? 'email' : 'text'}
+              inputMode="email"
+              autoCapitalize="none"
+              spellCheck={false}
+              autoComplete="username"
+              defaultValue={setup ? '' : savedUsername}
+              required
+              maxLength={254}
             />
-          ) : (
-            <Form
-              onSubmit={(e) => {
-                void submit(e)
-              }}
-            >
-              {setup && !created && (
-                <Field>
-                  <FieldLabel>Your name</FieldLabel>
-                  <Input
-                    name="name"
-                    autoComplete="name"
-                    required
-                    maxLength={60}
-                  />
-                </Field>
-              )}
+          </Field>
+          <Field>
+            <FieldLabel>Password</FieldLabel>
+            <Input
+              name="password"
+              type="password"
+              autoComplete={
+                setup && !created ? 'new-password' : 'current-password'
+              }
+              required
+              minLength={setup && !created ? 12 : undefined}
+              maxLength={256}
+            />
+          </Field>
+          {setup && !created && (
+            <>
               <Field>
-                <FieldLabel>Email address</FieldLabel>
-                {/* An older account without one still signs in with its username. */}
+                <FieldLabel>Confirm password</FieldLabel>
                 <Input
-                  name="username"
-                  type={setup && !created ? 'email' : 'text'}
-                  inputMode="email"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  autoComplete="username"
-                  defaultValue={setup ? '' : savedUsername}
-                  required
-                  maxLength={254}
-                />
-              </Field>
-              <Field>
-                <FieldLabel>Password</FieldLabel>
-                <Input
-                  name="password"
+                  name="confirm"
                   type="password"
-                  autoComplete={
-                    setup && !created ? 'new-password' : 'current-password'
-                  }
+                  autoComplete="new-password"
                   required
-                  minLength={setup && !created ? 12 : undefined}
+                  minLength={12}
                   maxLength={256}
                 />
               </Field>
-              {setup && !created && (
-                <>
-                  <Field>
-                    <FieldLabel>Confirm password</FieldLabel>
-                    <Input
-                      name="confirm"
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      minLength={12}
-                      maxLength={256}
-                    />
-                  </Field>
-                  <small className="text-muted-foreground">
-                    Use at least 12 characters. You sign in with your email
-                    address, and other people see your name.
-                  </small>
-                </>
-              )}
-              <ErrorMessage message={error} />
-              <Button variant="primary" disabled={busy}>
-                {busy
-                  ? phase + '…'
-                  : setup && !created
-                    ? 'Create Organization Administrator'
-                    : 'Sign in'}
-                <Icon data-icon="inline-start" icon={ArrowRight} />
-              </Button>
-              {(!setup || created) && browserSupportsWebAuthn() && (
-                <>
-                  <FieldSeparator>or</FieldSeparator>
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void passkey()}
-                  >
-                    <KeyRound aria-hidden="true" />
-                    Sign in with a passkey
-                  </Button>
-                </>
-              )}
-            </Form>
+              <small className="text-muted-foreground">
+                Use at least 12 characters. You sign in with your email address,
+                and other people see your name.
+              </small>
+            </>
           )}
-        </CardContent>
-        <CardFooter>
-          <p className="auth-foot">
-            <Icon icon={ShieldCheck} /> Optional two-factor authentication
-          </p>
-        </CardFooter>
-      </Card>
-    </main>
+          <ErrorMessage message={error} />
+          <Button variant="primary" className="w-full" disabled={busy}>
+            {busy
+              ? phase + '…'
+              : setup && !created
+                ? 'Create Organization Administrator'
+                : 'Sign in'}
+          </Button>
+          {(!setup || created) && browserSupportsWebAuthn() && (
+            <>
+              <FieldSeparator>or</FieldSeparator>
+              <Button
+                type="button"
+                className="w-full"
+                disabled={busy}
+                onClick={() => void passkey()}
+              >
+                <KeyRound aria-hidden="true" />
+                Sign in with a passkey
+              </Button>
+            </>
+          )}
+        </Form>
+      )}
+    </AuthPage>
   )
 }

@@ -4,7 +4,6 @@ import { KeyRound, ArrowRight } from 'lucide-react'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
 import { Form } from '@/components/ui/form'
 import { Button, Input } from '../components/ui/controls'
-import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/card'
 import { markFieldInvalid } from '@/components/ui/field-control'
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -16,7 +15,7 @@ import {
   type User,
 } from '../api'
 import { ErrorMessage, Icon } from '../components'
-import { Logo } from '../components/logo'
+import { AuthPage } from '../components/auth-page'
 import { rememberLoginUsername } from '../login-username'
 export const Route = createFileRoute('/enroll')({ component: Enroll })
 type Invitation = {
@@ -147,165 +146,157 @@ function Enroll() {
     }
   }
   return (
-    <main className="auth-page bg-background text-foreground">
-      <Card className="auth-card">
-        <CardHeader>
-          <Logo className="mb-[30px] self-start" />
-          <CardTitle asChild className="text-2xl leading-tight">
-            <h1>
-              {done
-                ? 'You’re ready'
-                : existing
-                  ? 'Join organization'
-                  : 'Set up your account'}
-            </h1>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {done ? (
-            <>
-              <p>
-                {existing
-                  ? 'Your account now has access to this organization. Your password and security settings are unchanged.'
-                  : 'Your password is registered. Sign in to access your organization.'}
-              </p>
-              {!existing && login && (
-                <p>
-                  Sign in with <strong>{login}</strong> and the password you
-                  just created.
-                </p>
-              )}
-              {existing ? (
-                <Button
-                  variant="primary"
-                  onClick={() => location.assign(organizationPath('/'))}
-                >
-                  Open organization
-                  <Icon data-icon="inline-start" icon={ArrowRight} />
-                </Button>
-              ) : (
-                <Button asChild variant="primary">
-                  <Link to="/login" search={{ next: organizationPath('/') }}>
-                    Continue to sign in{' '}
-                    <Icon data-icon="inline-start" icon={ArrowRight} />
-                  </Link>
-                </Button>
-              )}
-            </>
-          ) : !invitation ? (
-            <Alert variant="destructive">
-              <AlertDescription>
-                Open the enrollment link provided by your administrator.
-              </AlertDescription>
-            </Alert>
-          ) : loading ? (
-            <p role="status">Loading invitation…</p>
-          ) : existing ? (
-            <div className="flex flex-col gap-4">
-              <p>
-                You were invited{details.email ? ` as ${details.email}` : ''} to{' '}
-                {details.organization.name}. Use your existing account to accept
-                this invitation.
-              </p>
-              <ErrorMessage message={error} />
-              {matchingAccount ? (
-                <Button
-                  variant="primary"
-                  disabled={busy}
-                  onClick={() => void accept()}
-                >
-                  {busy ? 'Joining…' : 'Accept invitation'}
-                </Button>
-              ) : (
-                <>
-                  {account && (
-                    <p className="text-sm text-muted-foreground">
-                      You are signed in as {account.email ?? account.username}.
-                      Sign in with the invited account to continue.
-                    </p>
-                  )}
-                  <Button
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() => void signIn()}
-                  >
-                    Sign in to accept invitation
-                    <Icon data-icon="inline-start" icon={ArrowRight} />
-                  </Button>
-                </>
-              )}
-            </div>
+    <AuthPage
+      title={
+        done
+          ? 'You’re ready'
+          : existing
+            ? 'Join organization'
+            : 'Set up your account'
+      }
+    >
+      {done ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {existing
+              ? 'Your account now has access to this organization. Your password and security settings are unchanged.'
+              : 'Your password is registered. Sign in to access your organization.'}
+          </p>
+          {!existing && login && (
+            <p className="text-sm text-muted-foreground">
+              Sign in with <strong>{login}</strong> and the password you just
+              created.
+            </p>
+          )}
+          {existing ? (
+            <Button
+              variant="primary"
+              onClick={() => location.assign(organizationPath('/'))}
+            >
+              Open organization
+              <Icon data-icon="inline-start" icon={ArrowRight} />
+            </Button>
+          ) : (
+            <Button asChild variant="primary">
+              <Link to="/login" search={{ next: organizationPath('/') }}>
+                Continue to sign in{' '}
+                <Icon data-icon="inline-start" icon={ArrowRight} />
+              </Link>
+            </Button>
+          )}
+        </>
+      ) : !invitation ? (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Open the enrollment link provided by your administrator.
+          </AlertDescription>
+        </Alert>
+      ) : loading ? (
+        <p role="status">Loading invitation…</p>
+      ) : existing ? (
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-muted-foreground">
+            You were invited{details.email ? ` as ${details.email}` : ''} to{' '}
+            {details.organization.name}. Use your existing account to accept
+            this invitation.
+          </p>
+          <ErrorMessage message={error} />
+          {matchingAccount ? (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => void accept()}
+            >
+              {busy ? 'Joining…' : 'Accept invitation'}
+            </Button>
           ) : (
             <>
-              <p>
-                Choose a password to activate your account
-                {details?.email ? ` for ${details.email}` : ''} in{' '}
-                {details?.organization.name ?? currentOrganization()}.
-              </p>
-              <Form onSubmit={(event) => void submit(event)}>
-                {login && (
-                  <Field>
-                    <FieldLabel>
-                      {details?.email ? 'Email address' : 'Username'}
-                    </FieldLabel>
-                    <Input
-                      name="username"
-                      autoComplete="username"
-                      value={login}
-                      readOnly
-                    />
-                    <FieldDescription>You sign in with this.</FieldDescription>
-                  </Field>
-                )}
-                <Field>
-                  <FieldLabel>Your name</FieldLabel>
-                  <Input
-                    name="name"
-                    autoComplete="name"
-                    defaultValue={details?.name}
-                    required
-                    maxLength={60}
-                  />
-                  <FieldDescription>
-                    This is what other people see.
-                  </FieldDescription>
-                </Field>
-                <Field>
-                  <FieldLabel>Password</FieldLabel>
-                  <Input
-                    name="password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={12}
-                    maxLength={256}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel>Confirm password</FieldLabel>
-                  <Input
-                    name="confirm"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={12}
-                    maxLength={256}
-                  />
-                </Field>
-                <small>
-                  Use at least 12 characters. Your account can join multiple
-                  organizations.
-                </small>
-                <ErrorMessage message={error} />
-                <Button variant="primary" disabled={busy}>
-                  {busy ? 'Creating account…' : 'Set password'}
-                  <Icon data-icon="inline-start" icon={KeyRound} />
-                </Button>
-              </Form>
+              {account && (
+                <p className="text-sm text-muted-foreground">
+                  You are signed in as {account.email ?? account.username}. Sign
+                  in with the invited account to continue.
+                </p>
+              )}
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void signIn()}
+              >
+                Sign in to accept invitation
+                <Icon data-icon="inline-start" icon={ArrowRight} />
+              </Button>
             </>
           )}
-        </CardContent>
-      </Card>
-    </main>
+        </div>
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            Choose a password to activate your account
+            {details?.email ? ` for ${details.email}` : ''} in{' '}
+            {details?.organization.name ?? currentOrganization()}.
+          </p>
+          <Form onSubmit={(event) => void submit(event)}>
+            {login && (
+              <Field>
+                <FieldLabel>
+                  {details?.email ? 'Email address' : 'Username'}
+                </FieldLabel>
+                <Input
+                  name="username"
+                  autoComplete="username"
+                  value={login}
+                  readOnly
+                />
+                <FieldDescription>You sign in with this.</FieldDescription>
+              </Field>
+            )}
+            <Field>
+              <FieldLabel>Your name</FieldLabel>
+              <Input
+                name="name"
+                autoComplete="name"
+                defaultValue={details?.name}
+                required
+                maxLength={60}
+              />
+              <FieldDescription>
+                This is what other people see.
+              </FieldDescription>
+            </Field>
+            <Field>
+              <FieldLabel>Password</FieldLabel>
+              <Input
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={12}
+                maxLength={256}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>Confirm password</FieldLabel>
+              <Input
+                name="confirm"
+                type="password"
+                autoComplete="new-password"
+                required
+                minLength={12}
+                maxLength={256}
+              />
+            </Field>
+            <small className="text-muted-foreground">
+              Use at least 12 characters. Your account can join multiple
+              organizations.
+            </small>
+            <ErrorMessage message={error} />
+            <Button variant="primary" className="w-full" disabled={busy}>
+              {busy ? 'Creating account…' : 'Set password'}
+              <Icon data-icon="inline-start" icon={KeyRound} />
+            </Button>
+          </Form>
+        </>
+      )}
+    </AuthPage>
   )
 }
