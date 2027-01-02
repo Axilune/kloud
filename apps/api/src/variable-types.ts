@@ -7,6 +7,7 @@ import {
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
 import { unseal } from './platform-secrets.js'
+import { sharedNow, sharedOfRun, withShared } from './shared-variables.js'
 
 const argument = (type?: string) => type === 'build' || type === 'both'
 
@@ -203,7 +204,7 @@ export async function restartOf(
   ).rows[0]
   const live = (
     await db.query(
-      `SELECT r.commit,r.artifacts,r.connector_id,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision
+      `SELECT r.commit,r.artifacts,r.connector_id,r.encrypted_shared,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision
        WHERE v.project=$1 AND v.service=$2 AND r.status='succeeded' ORDER BY r.receipt_order DESC LIMIT 1`,
       [project, service],
     )
@@ -219,9 +220,14 @@ export async function restartOf(
       [project, service, live.artifacts],
     )
   ).rows[0]
+  // What the project shares reaches the app too, so it counts as much.
+  const shared = await sharedNow(db, project, service)
   const restart = variableRestart(
-    unseal(live.encrypted_config),
-    unseal(saved.encrypted_config),
+    withShared(
+      unseal(live.encrypted_config),
+      sharedOfRun(live.encrypted_shared),
+    ),
+    withShared(unseal(saved.encrypted_config), shared),
     built?.build_arguments ?? null,
   )
   return (
@@ -230,6 +236,7 @@ export async function restartOf(
       revision: saved.id as string,
       commit: live.commit as string | null,
       artifacts: live.artifacts as Record<string, string>,
+      shared,
     }
   )
 }

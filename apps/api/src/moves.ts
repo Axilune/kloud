@@ -33,6 +33,12 @@ import {
   reserve,
   spaceOf,
 } from './space-limits.js'
+import {
+  leaveShared,
+  ownNames,
+  usesVariables,
+  withShared,
+} from './shared-variables.js'
 import { createProject } from './spaces.js'
 import { moveVolumes } from './storage.js'
 
@@ -394,6 +400,7 @@ async function relocate(
         // Only what it really uses, so nothing of anyone else comes along.
         if (inspection.volumes.includes(name)) storage[source] = name
       }
+    const left = await leaveShared(db, item.project, item.service)
     await db.query(
       'UPDATE services SET project_slug=$3,slug=$4,runtime_project=$5,runtime_service=$6,storage=$7 WHERE project_slug=$1 AND slug=$2',
       [
@@ -462,6 +469,18 @@ async function relocate(
         [id, seal(config)],
       )
       latest = config
+    }
+    await left.keep(project, slug)
+    if (found.config) {
+      const own = ownNames(found.config)
+      const kept = Object.keys(left.shared.environment).filter(
+        (name) => !own.has(name),
+      )
+      if (kept.length && usesVariables(found.config))
+        changes.push(
+          `It keeps a copy of ${kept.join(', ')} from its old project. Later changes there do not reach it any more.`,
+        )
+      found.config = withShared(found.config, left.shared)
     }
     if (found.config?.runtime.networks.includes(before))
       changes.push(

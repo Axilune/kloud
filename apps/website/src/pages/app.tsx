@@ -15,6 +15,7 @@ import type { PlatformConfig } from '@kloud/protocol/platform'
 import { api, type ContainerRow } from '../api'
 import { ErrorMessage, useLive } from '../components'
 import { StateMark } from '../components/state-mark'
+import { Badge } from '../components/ui/badge'
 import { Card } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button, Input } from '../components/ui/controls'
@@ -47,7 +48,13 @@ import { ServiceDomains, type AppRoute } from '../service-domains'
 import { ServiceListeners } from '../service-listeners'
 import { SiteFiles } from '../site-files'
 import { useAction } from '../use-action'
-import { ago, operateApp, useWorkspace, type AppRow } from '../workspace'
+import {
+  ago,
+  operateApp,
+  useWorkspace,
+  type AppRow,
+  type ProjectRow,
+} from '../workspace'
 import { EndedContainers } from './ended-containers'
 import { AppLogs } from './logs'
 import { Buckets, S3Connect } from './buckets'
@@ -56,6 +63,7 @@ import {
   DraftBar,
   DraftForm,
   useDraft,
+  type SharedName,
   type VariableRestart,
 } from './app-draft'
 import { AppOverview } from './app-overview'
@@ -78,6 +86,8 @@ interface History {
   build_arguments?: string[] | null
   /** Missing if more than variables changed since the running version. */
   restart?: VariableRestart | null
+  /** What its project shares with it. */
+  shared?: SharedName[]
   /** What the server calls it, which stays when the app moves. */
   container?: string
   revisions: { id: string; created: string }[]
@@ -132,6 +142,7 @@ export function AppPage({
     revisions: history?.revisions,
     can: !!service.can_deploy,
     restart: history?.runs.some(working) ? undefined : history?.restart,
+    shared: history?.shared,
     confirm,
     onSaved: refresh,
   })
@@ -545,6 +556,12 @@ export function AppPage({
             }
             onReveal={draft.reveal}
           />
+          <FromProject
+            project={project}
+            home={home}
+            shared={history?.shared ?? []}
+            own={config.runtime.environment}
+          />
         </DraftForm>
       )}
       {tab === 'storage' && config && (
@@ -811,5 +828,60 @@ function DeleteApp({
         </DialogContent>
       </Dialog>
     </Row>
+  )
+}
+
+/** The variables that reach this app without being in its own list. */
+function FromProject({
+  project,
+  home,
+  shared,
+  own,
+}: {
+  project: string
+  home?: ProjectRow
+  shared: SharedName[]
+  own: Record<string, string>
+}) {
+  if (!shared.length) return null
+  return (
+    <Section
+      title={`From the project ${home?.name ?? project}`}
+      description="This app gets these too, from its next deployment or restart with new variables on. Add one with the same name above to use another value here."
+      action={
+        home?.can_manage && (
+          <Button asChild>
+            <Link
+              to="/projects/$projectSlug"
+              params={{ projectSlug: project }}
+              search={{ tab: 'variables' }}
+            >
+              Open them
+            </Link>
+          </Button>
+        )
+      }
+    >
+      <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+        {shared.map(({ name }) => {
+          const replaced = Object.hasOwn(own, name)
+          return (
+            <li key={name} className="max-w-full">
+              <Badge
+                variant="outline"
+                className={
+                  replaced
+                    ? 'max-w-full border-warning-border bg-warning-surface text-status-warning'
+                    : 'max-w-full text-muted-foreground'
+                }
+              >
+                <span className="truncate font-mono">{name}</span>
+                {replaced && 'uses its own'}
+              </Badge>
+            </li>
+          )
+        })}
+      </ul>
+    </Section>
   )
 }

@@ -33,6 +33,7 @@ import { isAllowedOrigin } from './security.js'
 import { registerContracts } from './contracts.js'
 import { deploymentHooks, deployments } from './deployments.js'
 import { platform, platformWorker } from './platform.js'
+import { projectVariables } from './project-variables.js'
 import { pm2 } from './pm2.js'
 import { databaseFiles, partBytes } from './database-files.js'
 import { moves } from './moves.js'
@@ -170,6 +171,7 @@ app.route('/', attention)
 app.route('/', deployments)
 app.route('/', sites)
 app.route('/', platform)
+app.route('/', projectVariables)
 app.route('/', forwarding)
 app.route('/', mesh)
 app.route('/', tunnels)

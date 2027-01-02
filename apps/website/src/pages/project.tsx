@@ -31,6 +31,7 @@ import {
   type ProjectRow,
 } from '../workspace'
 import { AppTable } from './apps'
+import { ProjectVariables } from './project-variables'
 
 export function ProjectPage({
   slug,
@@ -59,6 +60,7 @@ export function ProjectPage({
   )
   const tabs = [
     { id: 'apps', label: 'Apps' },
+    ...(manage ? [{ id: 'variables', label: 'Variables' }] : []),
     { id: 'containers', label: 'Containers' },
     ...(pm2?.length ? [{ id: 'pm2', label: 'PM2' }] : []),
     ...(manage ? [{ id: 'access', label: 'Who can use it' }] : []),
@@ -154,6 +156,9 @@ export function ProjectPage({
             )}
           </Nothing>
         ))}
+      {tab === 'variables' && (
+        <ProjectVariables project={slug} name={project?.name ?? slug} />
+      )}
       {tab === 'containers' && (
         <Compute user={user} projects={projects ?? []} project={slug} />
       )}

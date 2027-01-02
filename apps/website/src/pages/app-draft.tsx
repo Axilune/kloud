@@ -4,6 +4,7 @@ import {
   buildVariables,
   platformConfigSchema,
   type PlatformConfig,
+  type VariableType,
 } from '@kloud/protocol/platform'
 import { api } from '../api'
 import { ErrorMessage } from '../components'
@@ -25,6 +26,35 @@ export interface VariableRestart {
   /** Names that the build asks for. Null if that is not known. */
   fixed: string[] | null
 }
+/** One that the app gets from its project. */
+export interface SharedName {
+  name: string
+  /** Null is automatic. */
+  type: VariableType | null
+}
+/** Those of the project that the build uses, unless the app sets its own. */
+const sharedBuild = (
+  config: PlatformConfig,
+  shared: SharedName[],
+  fixed: string[] | null,
+) => {
+  const reach = shared.filter(
+    ({ name }) => !Object.hasOwn(config.runtime.environment, name),
+  )
+  return buildVariables(
+    {
+      source: config.source,
+      runtime: {
+        ...config.runtime,
+        environment: Object.fromEntries(reach.map(({ name }) => [name, ''])),
+      },
+      variable_types: Object.fromEntries(
+        reach.flatMap(({ name, type }) => (type ? [[name, type]] : [])),
+      ),
+    },
+    fixed,
+  )
+}
 const form = 'app-draft'
 
 /**
@@ -36,6 +66,7 @@ export function useDraft({
   revisions,
   can,
   restart,
+  shared = [],
   confirm,
   onSaved,
 }: {
@@ -45,6 +76,8 @@ export function useDraft({
   can: boolean
   /** For variables, which can be used without a new build. */
   restart?: VariableRestart | null
+  /** What the project shares with this app. */
+  shared?: SharedName[]
   confirm: ReturnType<typeof useConfirmation>['confirm']
   onSaved: () => void
 }) {
@@ -97,6 +130,7 @@ export function useDraft({
           ...new Set([
             ...restart.used,
             ...buildVariables(config, restart.fixed),
+            ...sharedBuild(config, shared, restart.fixed),
           ]),
         ]
       : undefined

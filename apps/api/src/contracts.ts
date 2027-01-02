@@ -27,6 +27,7 @@ import { pm2AssignmentSchema } from './pm2.js'
 import { dnsProviderBody, dnsProviderUpdate, dnsDelegationBody } from './dns.js'
 import { serviceBody, serviceUpdateBody } from './services.js'
 import { deleteProjectBody } from './project-deletion.js'
+import { addVariablesBody, changeVariableBody } from './project-variables.js'
 import {
   platformConfigSchema,
   runtimeRequestSchema,
@@ -957,6 +958,41 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
     dnsRecordSchema,
   )
   route('delete', `${recordsPath}/{record}`, 'Delete authorized DNS record', ok)
+  const variablesPath = '/projects/{project}/variables'
+  route(
+    'get',
+    variablesPath,
+    'List variables that the project shares with its apps, without secret values',
+    flexible,
+  )
+  route(
+    'post',
+    variablesPath,
+    'Share new variables with chosen apps, and replace values that exist',
+    flexible,
+    addVariablesBody,
+    true,
+    201,
+  )
+  route(
+    'get',
+    `${variablesPath}/{name}/value`,
+    'Show the value of a shared variable',
+    z.object({ value: z.string() }),
+  )
+  route(
+    'put',
+    `${variablesPath}/{name}`,
+    'Change a shared variable and the apps that get it',
+    flexible,
+    changeVariableBody,
+  )
+  route(
+    'delete',
+    `${variablesPath}/{name}`,
+    'Stop sharing a variable and delete it',
+    flexible,
+  )
   const platformPath = '/projects/{project}/services/{service}'
   route(
     'get',

@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test'
-import { app, cloud, database, space, workspace } from './fixtures/workspace'
+import {
+  app,
+  cloud,
+  database,
+  revision,
+  space,
+  workspace,
+} from './fixtures/workspace'
 
 const friendly = '20000000-0000-4000-8000-0000000000aa'
 const member = '10000000-0000-4000-8000-0000000000aa'
@@ -411,4 +418,188 @@ test('a project can be made on the way, without sending the new app', async ({
     'Insights',
   )
   expect(calls.map((call) => call.path)).toEqual(['/admin/projects'])
+})
+
+const variables = {
+  'GET /projects/shop/variables': {
+    apps: [
+      { slug: 'web', name: 'Web', usable: true },
+      { slug: 'worker', name: 'Worker', usable: true },
+      { slug: 'site', name: 'Site', usable: false },
+    ],
+    variables: [
+      {
+        name: 'API_KEY',
+        value: null,
+        secret: true,
+        type: 'runtime',
+        apps: [{ slug: 'web', name: 'Web', own: false }],
+      },
+      {
+        name: 'LOG_LEVEL',
+        value: 'info',
+        secret: false,
+        type: null,
+        apps: [
+          { slug: 'web', name: 'Web', own: false },
+          { slug: 'worker', name: 'Worker', own: true },
+        ],
+      },
+    ],
+  },
+  'GET /projects/shop/variables/API_KEY/value': { value: 'very-private' },
+}
+
+test('a project shares variables with the apps someone chooses', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, { answers: variables })
+  await page.goto('/projects/shop?tab=variables')
+  const key = page.getByRole('row', { name: /API_KEY/ })
+  await expect(key.getByLabel('Hidden value')).toBeVisible()
+  const level = page.getByRole('row', { name: /LOG_LEVEL/ })
+  await expect(level).toContainText('info')
+  await expect(level).toContainText('Worker, uses its own')
+
+  // Only who gets it changes, so the value is not sent.
+  await page.getByRole('button', { name: 'Change API_KEY' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Site')).toHaveCount(0)
+  await dialog.getByLabel('Worker').click()
+  await dialog.getByRole('button', { name: 'Show' }).click()
+  await expect(dialog.getByLabel('Value', { exact: true })).toHaveValue(
+    'very-private',
+  )
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls).toEqual([
+    {
+      method: 'PUT',
+      path: '/projects/shop/variables/API_KEY',
+      body: { secret: true, type: 'runtime', apps: ['web', 'worker'] },
+    },
+  ])
+
+  await page.getByRole('button', { name: 'Add variable' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('LOG_LEVEL')
+  await expect(dialog.getByText(/shared already/)).toBeVisible()
+  await dialog.getByLabel('Name', { exact: true }).fill('REGION')
+  await dialog.getByLabel('Value', { exact: true }).fill('eu')
+  await dialog.getByLabel('Web').click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls[1]).toEqual({
+    method: 'POST',
+    path: '/projects/shop/variables',
+    body: {
+      variables: [{ name: 'REGION', value: 'eu' }],
+      secret: true,
+      type: null,
+      apps: ['web'],
+    },
+  })
+
+  await page.getByRole('button', { name: 'Change API_KEY' }).click()
+  await dialog.getByRole('button', { name: 'Delete' }).click()
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: 'Delete' })
+    .click()
+  await expect
+    .poll(() => calls[2])
+    .toMatchObject({
+      method: 'DELETE',
+      path: '/projects/shop/variables/API_KEY',
+    })
+})
+
+test('a pasted .env file says which shared values it replaces', async ({
+  page,
+}) => {
+  const { calls } = await workspace(page, { answers: variables })
+  await page.goto('/projects/shop?tab=variables')
+  await page.getByRole('button', { name: 'Paste a .env file' }).click()
+  const dialog = page.getByRole('dialog')
+  const file = dialog.getByLabel('Contents of the file')
+  await file.fill('not a variable')
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await file.fill('# Shared\nAPI_KEY=new\nREGION="eu west"')
+  await expect(dialog.getByRole('status')).toContainText(
+    '1 new. API_KEY gets the new value and keeps its apps.',
+  )
+  await dialog.getByLabel('Worker').click()
+  await dialog.getByRole('button', { name: 'Save 2 variables' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(calls[0]?.body).toEqual({
+    variables: [
+      { name: 'API_KEY', value: 'new' },
+      { name: 'REGION', value: 'eu west' },
+    ],
+    replace: ['API_KEY'],
+    secret: true,
+    type: null,
+    apps: ['worker'],
+  })
+})
+
+test('an app restarts with new variables only if the build uses none that are shared', async ({
+  page,
+}) => {
+  const service = '/projects/shop/services/web'
+  const answers = (type: string | null, own: object = {}) => ({
+    [`GET ${service}/configuration`]: {
+      compose_targets: {},
+      revisions: [{ id: revision, created: now }],
+      runs: [],
+      can_reveal: true,
+      needs_deployment: false,
+      restart: { possible: true, used: [], fixed: [] },
+      shared: [{ name: 'PUBLIC_URL', type }],
+    },
+    [`GET ${service}/configuration/${revision}`]: {
+      connector_id: cloud,
+      source: {
+        type: 'github',
+        config: {
+          connector_id: cloud,
+          container_name: 'web',
+          repository: 'team/web',
+          branch: 'main',
+          kind: 'dockerfile',
+          build_file: 'Dockerfile',
+          context: '.',
+        },
+      },
+      runtime: {
+        environment: { KEY: 'old', ...own },
+        ports: [],
+        volumes: [],
+        networks: [],
+        restart: 'unless-stopped',
+      },
+    },
+  })
+  const edit = async (given: Record<string, unknown>) => {
+    await page.unrouteAll()
+    await workspace(page, { answers: given })
+    await page.goto('/projects/shop/applications/web?tab=variables')
+    await page
+      .getByLabel(/^Value/)
+      .first()
+      .fill('new')
+    await expect(
+      page.getByRole('button', { name: 'Save and deploy' }),
+    ).toBeVisible()
+  }
+  const restart = page.getByRole('button', { name: 'Save and restart' })
+  await edit(answers('runtime'))
+  await expect(page.getByText('From the project Shop')).toBeVisible()
+  await expect(restart).toBeVisible()
+  await edit(answers('build'))
+  await expect(page.getByText(/PUBLIC_URL is used while/)).toBeVisible()
+  await expect(restart).toHaveCount(0)
+  // Its own value wins, and the build does not use that one.
+  await edit(answers('build', { PUBLIC_URL: 'mine' }))
+  await expect(page.getByText('uses its own')).toBeVisible()
+  await expect(restart).toBeVisible()
 })

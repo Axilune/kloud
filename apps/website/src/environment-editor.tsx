@@ -21,7 +21,7 @@ import { Switch } from './components/ui/switch'
 import { cn } from '@/lib/utils'
 
 export type VariableTypes = Record<string, VariableType>
-const typeNames: Record<AnyVariableType, string> = {
+export const typeNames: Record<AnyVariableType, string> = {
   auto: 'Automatic',
   runtime: 'Running',
   build: 'Build',

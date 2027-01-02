@@ -60,6 +60,12 @@ import {
   pruneTypes,
   restartOf,
 } from './variable-types.js'
+import {
+  sharedChanged,
+  sharedNow,
+  sharedOfRun,
+  withShared,
+} from './shared-variables.js'
 import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
 import { rolloutControls } from './rollout-controls.js'
@@ -184,7 +190,7 @@ platform.get(`${base}/configuration`, async (c) => {
     await pool.query(
       // Skipped pushes are counted apart, so many of them never hide the versions to go back to.
       `SELECT * FROM (
-         SELECT r.id,r.revision,${runStatus('r')} AS status,${runCancelling('r', 'c')},r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,r.receipt_order,v.encrypted_config,
+         SELECT r.id,r.revision,${runStatus('r')} AS status,${runCancelling('r', 'c')},r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,r.receipt_order,r.encrypted_shared,v.encrypted_config,
            row_number() OVER (PARTITION BY r.status='skipped' ORDER BY r.receipt_order DESC) AS place
          FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id WHERE v.project=$1 AND v.service=$2
        ) run WHERE place<=30 ORDER BY receipt_order DESC`,
@@ -198,6 +204,13 @@ platform.get(`${base}/configuration`, async (c) => {
     )
   ).rows[0]
   const access = await serviceAccess(c.get('user'), c.req.param('project'))
+  const can = access.allows('deploy', c.req.param('service'))
+  const shared = await sharedNow(
+    pool,
+    c.req.param('project'),
+    c.req.param('service'),
+  )
+  const live = runs.find((run) => run.status === 'succeeded')
   const release = (
     await pool.query(
       "SELECT compose_state->'targets' AS targets FROM service_release_state WHERE project=$1 AND service=$2",
@@ -215,22 +228,43 @@ platform.get(`${base}/configuration`, async (c) => {
       c.req.param('service'),
     ),
     revisions: rows,
-    runs: runs.map(({ encrypted_config, place, receipt_order, ...run }) => ({
-      ...run,
-      ...describeRun(run, unseal(encrypted_config).source),
-      reason: runReason(run),
-    })),
+    runs: runs.map(
+      ({
+        encrypted_config,
+        encrypted_shared,
+        place,
+        receipt_order,
+        ...run
+      }) => ({
+        ...run,
+        ...describeRun(run, unseal(encrypted_config).source),
+        reason: runReason(run),
+      }),
+    ),
     can_reveal: access.allows('reveal', c.req.param('service')),
     // Whether saved variables only need a restart.
-    restart: access.allows('deploy', c.req.param('service'))
+    restart: can
       ? ((await restartOf(pool, c.req.param('project'), c.req.param('service')))
           ?.restart ?? null)
       : null,
+    // What its project shares with it, without the values.
+    shared: can
+      ? Object.keys(shared.environment).map((name) => ({
+          name,
+          type: Object.hasOwn(shared.types, name) ? shared.types[name] : null,
+        }))
+      : [],
     needs_deployment:
       !!rows[0] &&
-      !runs.some(
+      (!runs.some(
         (run) => run.revision === rows[0].id && run.status === 'succeeded',
-      ),
+      ) ||
+        (!!live &&
+          sharedChanged(
+            unseal(live.encrypted_config),
+            sharedOfRun(live.encrypted_shared),
+            shared,
+          ))),
   })
 })
 platform.get(`${base}/configuration/:revision`, async (c) => {
@@ -782,7 +816,11 @@ platform.post(`${base}/deploy`, async (c) => {
           'Update the connector on this host before deploying this source.',
       })
     demandCommand(config, activeHost.capabilities)
-    demandVariableTypes(config, activeHost.capabilities)
+    let shared = await sharedNow(
+      db,
+      c.req.param('project'),
+      c.req.param('service'),
+    )
     if (config.source.type === 'static' && !body.rollback && !body.restart)
       await requireSiteRelease(
         db,
@@ -793,7 +831,7 @@ platform.post(`${base}/deploy`, async (c) => {
     if (body.rollback) {
       const old = (
         await db.query(
-          "SELECT r.artifacts,r.revision FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE r.id=$1 AND v.project=$2 AND v.service=$3 AND r.status='succeeded'",
+          "SELECT r.artifacts,r.revision,r.encrypted_shared FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE r.id=$1 AND v.project=$2 AND v.service=$3 AND r.status='succeeded'",
           [body.rollback, c.req.param('project'), c.req.param('service')],
         )
       ).rows[0]
@@ -802,7 +840,10 @@ platform.post(`${base}/deploy`, async (c) => {
           message:
             'Choose the revision of a successful deployment for rollback',
         })
+      // That version comes back with what it got then.
+      shared = sharedOfRun(old.encrypted_shared)
     }
+    demandVariableTypes(withShared(config, shared), activeHost.capabilities)
     const existing = (
       await db.query(
         'SELECT r.id FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE r.request_key=$1 AND v.project=$2 AND v.service=$3',
@@ -835,6 +876,7 @@ platform.post(`${base}/deploy`, async (c) => {
             'This needs a deployment, because more than variables of the running app changed or the build uses them',
         })
     }
+    if (live) shared = live.shared
     if (config.source.type === 'github') {
       await ensureWebhook(
         db,
@@ -901,7 +943,7 @@ platform.post(`${base}/deploy`, async (c) => {
         ).rows[0].artifacts
       : (live?.artifacts ?? null)
     await db.query(
-      'INSERT INTO service_runs(id,revision,connector_id,request_key,artifacts,commit,requested_by,manual) VALUES($1,$2,$3,$4,$5,$6,$7,true)',
+      'INSERT INTO service_runs(id,revision,connector_id,request_key,artifacts,commit,requested_by,encrypted_shared,manual) VALUES($1,$2,$3,$4,$5,$6,$7,$8,true)',
       [
         run,
         row.id,
@@ -910,6 +952,7 @@ platform.post(`${base}/deploy`, async (c) => {
         artifacts,
         commit,
         actor.id,
+        seal(shared),
       ],
     )
     return run
@@ -1518,12 +1561,23 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
         'UPDATE service_runs SET applying=COALESCE(applying,now()) WHERE id=$1',
         [interrupted.id],
       )
-      const { encrypted_config, candidate, previous, stage, details, ...rest } =
-        interrupted
+      const {
+        encrypted_config,
+        encrypted_shared,
+        candidate,
+        previous,
+        stage,
+        details,
+        ...rest
+      } = interrupted
       return {
         ...rest,
         ...(await jobNames(db, interrupted.project, interrupted.service)),
-        config: forServer(applyVariableTypes(unseal(encrypted_config))),
+        config: forServer(
+          applyVariableTypes(
+            withShared(unseal(encrypted_config), sharedOfRun(encrypted_shared)),
+          ),
+        ),
         reconcile: { candidate, previous, stage, details },
         serving: previous,
       }
@@ -1556,12 +1610,21 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       )
     ).rows[0]
     if (!row) return null
+    const {
+      encrypted_config,
+      encrypted_dispatch_secrets,
+      encrypted_shared,
+      ...rest
+    } = row
+    // A push has not said yet what the app gets from its project.
+    const shared = encrypted_shared
+      ? sharedOfRun(encrypted_shared)
+      : await sharedNow(db, row.project, row.service)
     await db.query(
-      "UPDATE service_runs SET status='running',started=now() WHERE id=$1",
-      [row.id],
+      "UPDATE service_runs SET status='running',started=now(),encrypted_shared=$2 WHERE id=$1",
+      [row.id, encrypted_shared ?? seal(shared)],
     )
-    const { encrypted_config, encrypted_dispatch_secrets, ...rest } = row
-    const saved: PlatformConfig = unseal(encrypted_config)
+    const saved = withShared(unseal(encrypted_config), shared)
     const automatic_arguments = automaticArguments(saved)
     const desired = applyVariableTypes(saved)
     let source_auth

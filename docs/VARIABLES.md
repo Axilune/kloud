@@ -66,7 +66,27 @@ It is offered if all of this is true:
 - In a pasted Compose file, no variable is part of an `image:` line.
 - No deployment of the app is waiting or running.
 
+Variables that the project shares with the app count for all of this too.
+
 The plain **Restart** of an app keeps the variables that it was started with.
+
+## Variables shared by a project
+
+The **Variables** tab of a project holds values that several of its apps need. Only
+administrators of the project see and change it, and they choose for each variable which
+apps get it.
+
+- An app gets them with its next deployment or restart with new variables. Changing one
+  deploys nothing. Each app that gets it shows that it has changes which are not live.
+- If an app has a variable with the same name, its own value wins.
+- They have the same types as the variables of an app, and a Compose file has to pass them
+  on in the same way.
+- Every deployment keeps the values it got, encrypted. Going back to an earlier version
+  brings those back, and not the ones of now.
+- Values are stored encrypted. The list hides them, unless **Hide the value in this list**
+  is off. Whoever can deploy an app can always read what that app gets.
+- An app that moves to another project takes a copy along as variables of its own.
+- Sites made of uploaded files read no variables, so they cannot be chosen.
 
 ## Editing
 
