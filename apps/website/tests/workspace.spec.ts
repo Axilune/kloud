@@ -133,7 +133,8 @@ test('tags group the apps of a project', async ({ page }) => {
   await page.goto('/projects/shop')
   await expect(page.getByRole('heading', { name: 'Websites' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'No tag' })).toBeVisible()
-  await page.getByRole('button', { name: /tag.*Worker/i }).click()
+  await page.getByRole('button', { name: 'Actions for Worker' }).click()
+  await page.getByRole('menuitem', { name: 'Add a tag' }).click()
   await page
     .getByRole('dialog')
     .getByLabel('Tag', { exact: true })

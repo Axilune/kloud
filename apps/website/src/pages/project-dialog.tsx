@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { api } from '../api'
 import { ErrorMessage } from '../components'
 import { Button, Input } from '../components/ui/controls'
@@ -18,7 +18,15 @@ import { useAction } from '../use-action'
 import { ownSpace, useWorkspace } from '../workspace'
 
 /** Groups apps that belong together. A single app does not need one. */
-export function NewProjectButton() {
+export function NewProjectButton({
+  onMade,
+  children,
+}: {
+  /** What to do with the new project instead of opening it. */
+  onMade?: (slug: string) => void
+  /** Another button that opens the dialog. */
+  children?: ReactNode
+}) {
   const { space, list, refresh } = useWorkspace()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
@@ -26,6 +34,8 @@ export function NewProjectButton() {
   if (space === ownSpace && !list?.can_create_project) return null
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    // The button can be inside another form, which must not be sent.
+    event.stopPropagation()
     const name = String(new FormData(event.currentTarget).get('name')).trim()
     const body = { slug: slugOf(name) || 'project', name }
     await run('create', async () => {
@@ -34,17 +44,20 @@ export function NewProjectButton() {
         'POST',
         body,
       )
+      const slug = made.project ?? body.slug
       setOpen(false)
-      await navigate({
-        to: '/projects/$projectSlug',
-        params: { projectSlug: made.project ?? body.slug },
-      })
+      if (onMade) onMade(slug)
+      else
+        await navigate({
+          to: '/projects/$projectSlug',
+          params: { projectSlug: slug },
+        })
     })
   }
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline">New project</Button>
+        {children ?? <Button variant="outline">New project</Button>}
       </DialogTrigger>
       <DialogContent>
         <DialogTitle>New project</DialogTitle>

@@ -160,7 +160,7 @@ export function Section({
   children,
   className,
 }: {
-  title?: string
+  title?: ReactNode
   description?: ReactNode
   action?: ReactNode
   /** A switch for the whole section, right next to its title. */

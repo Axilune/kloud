@@ -1,23 +1,36 @@
 import { ProjectSwitcher } from '../app-switcher'
 import { Link } from '@tanstack/react-router'
-import { Plus, Tag } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 import { api, type Project } from '../api'
 import { ErrorMessage, useLive } from '../components'
-import { StateMark } from '../components/state-mark'
 import { Button, Input } from '../components/ui/controls'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from '../components/ui/dialog'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { Compute } from '../compute'
 import { DatabaseAccess } from '../database-access'
 import type { List } from './database-backups'
 import { ProjectMenu, useDeleteProject } from './delete-project'
-import { activeTab, Nothing, Page, Row, RowList, Section } from '../page'
+import { activeTab, Nothing, Page, Section } from '../page'
 import { Pm2Page } from '../pm2'
 import { ProjectAccessPage } from '../project-access'
+import { ProjectMap } from '../project-map'
 import { useAction } from '../use-action'
 import { TagDialog } from '../tag-dialog'
-import { ago, appHref, useWorkspace, type AppRow } from '../workspace'
+import {
+  ownSpace,
+  useWorkspace,
+  type AppRow,
+  type ProjectRow,
+} from '../workspace'
+import { AppTable } from './apps'
 
 export function ProjectPage({
   slug,
@@ -26,7 +39,7 @@ export function ProjectPage({
   slug: string
   tab?: string
 }) {
-  const { user, list, refresh } = useWorkspace()
+  const { user, list, spaces, refresh } = useWorkspace()
   const remove = useDeleteProject()
   const action = useAction(refresh)
   const { data: projects } = useLive<Project[]>('/projects')
@@ -34,7 +47,9 @@ export function ProjectPage({
   const project = list?.projects.find((item) => item.slug === slug)
   const apps = list?.apps.filter((item) => item.project === slug) ?? []
   const manage = !!project?.can_manage
-  const [tagging, setTagging] = useState<AppRow>()
+  const space = spaces.find((item) => item.id === (project?.space ?? ownSpace))
+  const [tagging, setTagging] = useState<AppRow>(),
+    [renaming, setRenaming] = useState(false)
   const tagsUsed = [
     ...new Set(apps.flatMap((item) => (item.tag ? [item.tag] : []))),
   ].sort((a, b) => a.localeCompare(b))
@@ -58,13 +73,6 @@ export function ProjectPage({
       </Link>
     </Button>
   )
-  function rename(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const name = new FormData(event.currentTarget).get('name')
-    void action.run('rename', () =>
-      api(`/admin/projects/${slug}`, 'PUT', { name }),
-    )
-  }
   if (list && !project)
     return (
       <Page title="Project" crumbs={[{ label: 'Apps', to: '/apps' }]}>
@@ -81,14 +89,32 @@ export function ProjectPage({
       actions={
         project && (
           <>
+            {project.owned && (
+              <Button variant="ghost" onClick={() => setRenaming(true)}>
+                Rename
+              </Button>
+            )}
             {add}
             <ProjectMenu project={project} />
           </>
         )
       }
+      lead={
+        project &&
+        `${apps.length} ${apps.length === 1 ? 'app or database' : 'apps and databases'}${
+          space ? ` in ${space.name}` : ''
+        }.`
+      }
       tabs={tabs}
       tab={tab}
     >
+      {renaming && project && (
+        <RenameProject
+          project={project}
+          onClose={() => setRenaming(false)}
+          onSaved={refresh}
+        />
+      )}
       {tagging && (
         <TagDialog
           app={tagging}
@@ -101,48 +127,22 @@ export function ProjectPage({
       {tab === 'apps' &&
         list &&
         (apps.length ? (
-          groups.map((group) => (
-            <Section
-              key={group}
-              title={tagsUsed.length ? group || 'No tag' : undefined}
-            >
-              <RowList>
-                {apps
-                  .filter((app) => (app.tag ?? '') === group)
-                  .map((app) => (
-                    <Row
-                      key={`${app.type}/${app.slug}`}
-                      title={
-                        <Link to={appHref(app)} className="hover:underline">
-                          {app.name}
-                        </Link>
-                      }
-                      detail={[
-                        app.addresses.map((item) => item.label).join(', ') ||
-                          'Private',
-                        app.kind,
-                        app.servers.join(', '),
-                        app.deployed && `deployed ${ago(app.deployed)}`,
-                      ]
-                        .filter(Boolean)
-                        .join(', ')}
-                    >
-                      <StateMark state={app.state} />
-                      {(app.can_deploy || manage) && (
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`Tag ${app.name}`}
-                          onClick={() => setTagging(app)}
-                        >
-                          <Tag aria-hidden="true" />
-                        </Button>
-                      )}
-                    </Row>
-                  ))}
-              </RowList>
-            </Section>
-          ))
+          <>
+            <ProjectMap project={slug} apps={apps} />
+            {groups.map((group) => (
+              <Section
+                key={group}
+                title={tagsUsed.length ? group || 'No tag' : 'All of them'}
+              >
+                <AppTable
+                  apps={apps.filter((app) => (app.tag ?? '') === group)}
+                  action={action}
+                  mayTag={(app) => app.can_deploy || manage}
+                  onTag={setTagging}
+                />
+              </Section>
+            ))}
+          </>
         ) : (
           <Nothing title="No apps in this project yet">
             {project?.can_create && (
@@ -162,11 +162,7 @@ export function ProjectPage({
       )}
       {tab === 'access' && (
         <>
-          <ProjectAccessPage
-            user={user}
-            projects={projects ?? []}
-            project={slug}
-          />
+          <ProjectAccessPage user={user} project={slug} />
           {databases?.can_manage_access && !!databases.resources.length && (
             <DatabaseAccess project={slug} resources={databases.resources} />
           )}
@@ -174,24 +170,13 @@ export function ProjectPage({
       )}
       {tab === 'settings' && project?.owned && (
         <>
-          <Form
-            key={project.name}
-            onSubmit={rename}
-            className="flex-row flex-wrap items-end gap-2"
+          <Section
+            title="Name"
+            description={`It is called ${project.name}. Its address stays the same when you rename it.`}
+            action={<Button onClick={() => setRenaming(true)}>Rename</Button>}
           >
-            <Field className="max-w-sm">
-              <FieldLabel>Name</FieldLabel>
-              <Input
-                name="name"
-                required
-                maxLength={100}
-                defaultValue={project.name}
-              />
-            </Field>
-            <Button className="flex-none" disabled={!!action.busy}>
-              Rename
-            </Button>
-          </Form>
+            {null}
+          </Section>
           <Section
             title="Delete this project"
             description="Stops and deletes everything in it. You see the list first, and volumes stay unless you choose otherwise."
@@ -206,5 +191,58 @@ export function ProjectPage({
         </>
       )}
     </Page>
+  )
+}
+
+function RenameProject({
+  project,
+  onClose,
+  onSaved,
+}: {
+  project: ProjectRow
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { busy, error, run } = useAction(onSaved)
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const name = String(new FormData(event.currentTarget).get('name')).trim()
+    if (
+      await run('rename', () =>
+        api(`/admin/projects/${project.slug}`, 'PUT', { name }),
+      )
+    )
+      onClose()
+  }
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogTitle>Rename {project.name}</DialogTitle>
+        <DialogDescription>
+          Only the name changes. Its apps keep running and keep their addresses.
+        </DialogDescription>
+        <Form onSubmit={(event) => void submit(event)}>
+          <Field>
+            <FieldLabel>Name</FieldLabel>
+            <Input
+              name="name"
+              required
+              maxLength={100}
+              defaultValue={project.name}
+              autoFocus
+            />
+          </Field>
+          <ErrorMessage message={error} />
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="primary" disabled={!!busy}>
+              {busy ? 'Saving…' : 'Rename'}
+            </Button>
+          </DialogFooter>
+        </Form>
+      </DialogContent>
+    </Dialog>
   )
 }

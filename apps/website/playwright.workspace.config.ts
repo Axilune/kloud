@@ -4,6 +4,7 @@ export default defineConfig({
   testDir: './tests',
   testMatch: [
     'app.spec.ts',
+    'apps-projects.spec.ts',
     'databases-backups.spec.ts',
     'deploy-network.spec.ts',
     'enroll-login.spec.ts',

@@ -1,5 +1,6 @@
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { cn } from '@/lib/utils'
 import { Button } from './ui/controls'
 
 /** One of a few large options, such as what to add. Put them in `Choices`. */
@@ -46,16 +47,22 @@ export function Choice({
 }
 export function Choices({
   label,
+  className,
   children,
 }: {
   label: string
+  /** Layout only, such as a fixed number of columns. */
+  className?: string
   children: ReactNode
 }) {
   return (
     <div
       role="group"
       aria-label={label}
-      className="grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-2.5"
+      className={cn(
+        'grid grid-cols-[repeat(auto-fit,minmax(min(220px,100%),1fr))] gap-2.5',
+        className,
+      )}
     >
       {children}
     </div>
