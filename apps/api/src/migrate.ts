@@ -25,6 +25,7 @@ import { migrateMesh, migrateMeshDevices, migrateMeshVisitors } from './mesh.js'
 import { migrateCloudflareTunnels } from './cloudflare-tunnels.js'
 import { migrateTunnels } from './tunnels.js'
 import { migrateBuildArguments } from './variable-types.js'
+import { migrateWatchPaths } from './watch-paths.js'
 import { migrateMoves } from './moves.js'
 import { migrateMetrics } from './metrics.js'
 import { migrateKloudBackup, migrateOpenBackups } from './kloud-backup.js'
@@ -390,9 +391,10 @@ export async function migrateDatabase(db: PoolClient) {
   await migrateDisplayNames(db)
   await migrateMeshVisitors(db)
   await migrateBuildArguments(db)
+  await migrateWatchPaths(db)
 }
 /** The newest change in `migrateDatabase`. A restore refuses newer backups. */
-export const latestMigration = 68
+export const latestMigration = 69
 export async function migrate() {
   await transaction(migrateDatabase)
 }

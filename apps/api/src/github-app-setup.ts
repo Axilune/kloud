@@ -18,6 +18,7 @@ import {
   publicOrigin,
   token,
 } from './security.js'
+import { unreachableFromGithub } from './github-reach.js'
 import { seal, unseal } from './platform-secrets.js'
 import {
   appJwt,
@@ -47,7 +48,7 @@ function setupRequest<T>(schema: z.ZodType<T>, value: unknown) {
 }
 for (const path of paths) githubAppSetup.use(`${path}/*`, requireUser)
 
-export function appManifest(name: string) {
+export function appManifest(name: string, hook: string | null = null) {
   return {
     name,
     url: publicOrigin,
@@ -56,6 +57,16 @@ export function appManifest(name: string) {
     // This integration authenticates installations with the App ID and private
     // key. It does not request user OAuth or register an unused OAuth callback.
     public: false,
+    // GitHub refuses an address that it cannot reach.
+    ...(hook
+      ? {
+          hook_attributes: {
+            url: scopedApiUrl(publicOrigin, `/hooks/github/${hook}`),
+            active: true,
+          },
+          default_events: ['push'],
+        }
+      : {}),
     request_oauth_on_install: false,
     default_permissions: {
       contents: 'read',
@@ -214,6 +225,7 @@ for (const path of paths) {
       await c.req.json(),
     )
     const state = token()
+    const hook = unreachableFromGithub(publicOrigin) ? null : randomUUID()
     await permissionTransaction(c.get('user'), async (db, actor) => {
       await demandGitCreation(db, actor, projectOf(c), body.service)
       demandGitSharing(actor, body.scope, body.project_access)
@@ -230,7 +242,7 @@ for (const path of paths) {
       seal({})
       await db.query('DELETE FROM github_app_setups WHERE expires<=now()')
       await db.query(
-        "INSERT INTO github_app_setups(state,actor,project,service,name,scope,phase,project_access,all_projects,available_projects,opener_origin) VALUES($1,$2,$3,$4,$5,$6,'manifest',$7,$8,$9,$10)",
+        "INSERT INTO github_app_setups(state,actor,project,service,name,scope,phase,project_access,all_projects,available_projects,opener_origin,hook_id) VALUES($1,$2,$3,$4,$5,$6,'manifest',$7,$8,$9,$10,$11)",
         [
           digest(state),
           actor.id,
@@ -242,13 +254,14 @@ for (const path of paths) {
           availability.all_projects,
           availability.available_projects,
           browserOrigin(c),
+          hook,
         ],
       )
     })
     return c.json({
       state,
       action: `https://github.com/${body.organization ? `organizations/${encodeURIComponent(body.organization)}/` : ''}settings/apps/new?state=${state}`,
-      manifest: appManifest(body.name),
+      manifest: appManifest(body.name, hook),
     })
   })
 
@@ -311,8 +324,8 @@ for (const path of paths) {
               slug: z.string().regex(/^[A-Za-z0-9_-]+$/),
               pem: z.string().min(1),
               // JWT installation authentication requires the App ID and PEM.
-              // OAuth and app-level webhooks are not used by this flow; service
-              // webhooks have their own independently generated signing secrets.
+              // OAuth is not used by this flow. The webhook secret signs the
+              // pushes of every repository that the app is installed on.
               client_id: z.string().nullish(),
               client_secret: z.string().nullish(),
               webhook_secret: z.string().nullish(),
@@ -375,8 +388,9 @@ for (const path of paths) {
           encrypted_credentials: seal(credentials),
         }
         await accessToken(row, credentials)
+        const hook = credentials.webhook_secret ? setup.hook_id : null
         await db.query(
-          'INSERT INTO git_connections(id,project,name,provider,origin,owner,encrypted_credentials,identity,project_access) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+          'INSERT INTO git_connections(id,project,name,provider,origin,owner,encrypted_credentials,identity,project_access,hook_id,hook_ready) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
           [
             row.id,
             setup.project,
@@ -393,6 +407,8 @@ for (const path of paths) {
               slug: setup.slug,
             },
             setup.project_access,
+            hook,
+            !!hook,
           ],
         )
         await saveGitAvailability(db, row.id, availability)

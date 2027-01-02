@@ -292,10 +292,12 @@ Omitting `managed` preserves existing-container deployment behavior.
 
 Machine endpoints bypass browser origin/session checks and authenticate separately:
 
-- `POST /hooks/github/:id`: original GitHub JSON payload and
+- `POST /hooks/github/:id`: the id of a deployment or of a GitHub App. Original
+  GitHub JSON payload and
   `X-Hub-Signature-256`; push events require `X-GitHub-Delivery`. Returns 202 with
-  `{queued}` for verified pushes (including duplicate deliveries), 200 for other
-  verified events, or 401 for invalid signatures. Maximum payload: 2 MiB.
+  `{queued}` for verified pushes (including duplicate deliveries; false when the
+  branch or `watch_paths` do not match), 200 for other
+  verified events, or 401 for invalid signatures. Maximum payload: 25 MiB.
 - `POST /connectors/deployments/claim`: connector Bearer token. Returns `{job}`
   or `{job:null}`. Job contains `id,deployment_id,project,application,commit,config`.
   Claims serialize per connector; queued builds survive API restarts.

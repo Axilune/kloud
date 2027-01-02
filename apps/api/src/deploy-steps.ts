@@ -76,6 +76,18 @@ export function describeSteps(
 export const cancelledLog = 'Cancelled explicitly before execution'
 export const wasCancelled = (log: string | null) => log === cancelledLog
 
+/** Why a deployment failed, or why a push did not become one. */
+export const runReason = (run: {
+  status: string
+  started: Date | string | null
+  log: string
+}) =>
+  run.status === 'failed'
+    ? failureReason(run.log)
+    : run.status === 'skipped' && !run.started
+      ? run.log.split('\n')[0] || null
+      : null
+
 /** The line of a log that says why a deployment failed. */
 export function failureReason(log: string) {
   const lines = log

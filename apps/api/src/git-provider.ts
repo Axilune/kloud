@@ -27,6 +27,7 @@ export interface Credentials {
   token?: string
   app_id?: string
   private_key?: string
+  webhook_secret?: string | null
   known_hosts?: string
   installation_id?: number
 }
@@ -37,6 +38,10 @@ export interface GitConnection {
   origin: string
   encrypted_credentials: string
   owner: string | null
+  identity?: Record<string, unknown>
+  /** The address that the GitHub App calls, and whether pushes arrive there. */
+  hook_id?: string | null
+  hook_ready?: boolean
 }
 export interface Repository {
   id: string

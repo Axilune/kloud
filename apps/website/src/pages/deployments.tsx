@@ -388,8 +388,14 @@ export function DeploymentPage({ id }: { id: string }) {
       {confirmationDialog}
       <ErrorMessage message={action.error} />
       {run.reason && (
-        <section className="flex flex-col gap-1 rounded-xl border border-status-danger/40 bg-attention/50 px-5 py-4">
-          <h2>Why it failed</h2>
+        <section
+          className={
+            run.status === 'failed'
+              ? 'flex flex-col gap-1 rounded-xl border border-status-danger/40 bg-attention/50 px-5 py-4'
+              : 'flex flex-col gap-1 rounded-xl border border-border bg-card px-5 py-4'
+          }
+        >
+          <h2>{run.status === 'failed' ? 'Why it failed' : 'Skipped'}</h2>
           <p className="break-words text-muted-foreground">{run.reason}</p>
         </section>
       )}

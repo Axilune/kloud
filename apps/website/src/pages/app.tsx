@@ -176,7 +176,8 @@ export function AppPage({
   const runs = history?.runs ?? []
   const current = runs.find((run) => ['queued', 'running'].includes(run.status))
   const live = runs.find((run) => run.status === 'succeeded')
-  const failed = !current && runs[0]?.status === 'failed' ? runs[0] : undefined
+  const newest = runs.find((run) => run.status !== 'skipped')
+  const failed = !current && newest?.status === 'failed' ? newest : undefined
   const latest = history?.revisions[0]?.id
   const { data: routes } = useLive<{ config: Domain }[]>(
     tab === 'settings' && service.type ? `${base}/domains` : null,
@@ -921,11 +922,7 @@ function RunTable({
                     )}
                     <Button asChild variant="ghost">
                       <RunLink id={run.id}>
-                        {working
-                          ? 'Watch'
-                          : run.status === 'failed'
-                            ? 'Why'
-                            : 'View'}
+                        {working ? 'Watch' : run.reason ? 'Why' : 'View'}
                       </RunLink>
                     </Button>
                   </div>

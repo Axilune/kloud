@@ -43,6 +43,22 @@ export const branchSchema = z
       !s.endsWith('/') &&
       !s.endsWith('.lock'),
   )
+/** Files of a repository, such as `apps/api/**`. One after `!` does not count. */
+export const watchPathSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .refine((value) => {
+    const path = value.replace(/^!/, '')
+    return (
+      !/[\u0000-\u001f\u007f\\{}]/.test(path) &&
+      path
+        .replace(/\/$/, '')
+        .split('/')
+        .every((part) => part && part !== '.' && part !== '..')
+    )
+  }, 'Write watch paths from the top of the repository, such as apps/api/**, without a leading slash, "..", backslashes or braces')
 export const deploymentSchema = z
   .object({
     connector_id: z.string().uuid(),
@@ -85,6 +101,8 @@ export const deploymentSchema = z
       .max(100)
       .default('app'),
     enabled: z.boolean().default(true),
+    // Empty or missing: every push to the branch deploys.
+    watch_paths: z.array(watchPathSchema).max(100).optional(),
     managed: z.boolean().optional(),
   })
   .strict()

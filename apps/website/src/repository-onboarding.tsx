@@ -758,55 +758,10 @@ export function RepositoryOnboarding({
                 >
                   {inspection ? 'Check repository again' : 'Check repository'}
                 </Button>
-                {selected?.provider === 'git' ? (
+                {selected?.provider === 'git' && (
                   <p className="text-sm text-muted-foreground">
                     This repository is deployed manually. Connect it through a
                     GitHub App or a Forgejo token to deploy on every push.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {(['automatic', 'manual', 'unavailable'] as const).map(
-                      (mode) => (
-                        <Button
-                          key={mode}
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () => {
-                              const status = await api<{
-                                mode: string
-                                url: string
-                                message: string | null
-                                instructions: string
-                              }>(
-                                `${base}/${value.connection_id}/webhook`,
-                                'POST',
-                                {
-                                  service,
-                                  repository: value.repository,
-                                  mode,
-                                },
-                              )
-                              setHook(status)
-                              if (status.mode === 'unavailable')
-                                onChange({ ...value, enabled: false })
-                            })
-                          }
-                        >
-                          {mode === 'automatic'
-                            ? 'Set up automatic webhook'
-                            : mode === 'manual'
-                              ? 'Manual webhook instructions'
-                              : 'Use manual deployments only'}
-                        </Button>
-                      ),
-                    )}
-                  </div>
-                )}
-                {hook && (
-                  <p className="text-xs text-muted-foreground">
-                    Webhook: {hook.mode}. {hook.message} {hook.instructions}{' '}
-                    Callback: {hook.url}
                   </p>
                 )}
                 {inspection && value.kind === 'dockerfile' && (

@@ -1534,3 +1534,164 @@ test('a server says how it connects before it joins the private network', async 
       },
     ])
 })
+
+test('an app from Git has one switch for pushes, and a list of files that count', async ({
+  page,
+}) => {
+  const shop = '/projects/shop/services/web'
+  const commit = 'c'.repeat(40)
+  const reason =
+    'This push changed nothing that matches the watch paths of this app, so it was not deployed.'
+  const deployment = {
+    webhook_url: 'https://kloud.example.test/api/hooks/github/1',
+    webhook_mode: 'app',
+    webhook_error: null,
+    webhook_checked: '2027-01-01T00:00:00Z',
+    webhook_seen: '2027-01-01T00:01:00Z',
+    auto_deploy: null,
+    app_hook: 'https://kloud.example.test/api/hooks/github/2',
+    app_ready: true,
+    app_settings: null,
+    config: { enabled: true, branch: 'main' },
+  }
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /projects/shop/applications/web/deployment': deployment,
+      [`PUT ${shop}/automatic-deployment`]: { enabled: false },
+      [`GET ${shop}/configuration`]: {
+        compose_targets: {},
+        revisions: [{ id: revision, created: '2027-01-01T00:00:00Z' }],
+        runs: [
+          {
+            id: '70000000-0000-4000-8000-000000000001',
+            revision,
+            status: 'skipped',
+            commit,
+            commit_url: null,
+            created: '2027-01-01T00:00:00Z',
+            started: null,
+            finished: '2027-01-01T00:00:00Z',
+            log: reason,
+            artifacts: null,
+            steps: [],
+            reason,
+          },
+        ],
+        can_reveal: true,
+        needs_deployment: false,
+      },
+      [`GET ${shop}/configuration/${revision}`]: {
+        connector_id: cloud,
+        source: {
+          type: 'github',
+          config: {
+            connector_id: cloud,
+            container_name: 'kloud-shop-web',
+            connection_id: home,
+            repository_id: '1',
+            provider_url: 'https://github.com',
+            repository: 'team/mono',
+            branch: 'main',
+            kind: 'dockerfile',
+            build_file: 'Dockerfile',
+            context: '.',
+            service: 'app',
+            enabled: true,
+          },
+        },
+        runtime: {
+          environment: {},
+          ports: [],
+          volumes: [],
+          networks: [],
+          restart: 'unless-stopped',
+        },
+      },
+      'GET /projects/shop/git-connections': [],
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=settings')
+  const pushes = page.getByRole('switch', {
+    name: 'Deploy when something is pushed',
+  })
+  await expect(pushes).toBeChecked()
+  await expect(page.locator('main')).toContainText(
+    'Pushes to main deploy on their own.',
+  )
+  await expect(page.getByText('Add the webhook yourself')).toHaveCount(0)
+  await pushes.click()
+  await expect.poll(() => calls.length).toBe(1)
+  expect(calls[0]).toMatchObject({
+    method: 'PUT',
+    path: `${shop}/automatic-deployment`,
+    body: { enabled: false },
+  })
+
+  const files = page.getByLabel('Only deploy a push when these files change')
+  await files.click()
+  await page.keyboard.type('apps/web/**')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('!**/*.md')
+  await expect(files).toHaveValue('apps/web/**\n!**/*.md')
+  await page.getByRole('button', { name: 'Only save' }).click()
+  await expect.poll(() => calls.length).toBe(2)
+  expect(calls[1]!.body.config.source.config.watch_paths).toEqual([
+    'apps/web/**',
+    '!**/*.md',
+  ])
+})
+
+test('a push that never arrives is explained, and an older GitHub App can be changed', async ({
+  page,
+}) => {
+  const shop = '/projects/shop/services/web'
+  await workspace(page, {
+    answers: {
+      'GET /projects/shop/applications/web/deployment': {
+        webhook_url: 'http://localhost:5173/api/hooks/github/1',
+        webhook_mode: 'unconfigured',
+        webhook_error: 'GitHub cannot reach Kloud at http://localhost:5173.',
+        webhook_checked: null,
+        webhook_seen: null,
+        auto_deploy: true,
+        app_hook: 'https://kloud.example.test/api/hooks/github/2',
+        app_ready: false,
+        app_settings: 'https://github.com/settings/apps/kloud',
+        config: { enabled: false, branch: 'main' },
+      },
+      [`GET ${shop}/configuration/${revision}`]: {
+        connector_id: cloud,
+        source: {
+          type: 'github',
+          config: {
+            connector_id: cloud,
+            container_name: 'kloud-shop-web',
+            connection_id: home,
+            repository_id: '1',
+            repository: 'team/mono',
+            branch: 'main',
+            kind: 'dockerfile',
+            build_file: 'Dockerfile',
+            context: '.',
+            service: 'app',
+            enabled: true,
+          },
+        },
+        runtime: {
+          environment: {},
+          ports: [],
+          volumes: [],
+          networks: [],
+          restart: 'unless-stopped',
+        },
+      },
+      'GET /projects/shop/git-connections': [],
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=settings')
+  await expect(page.locator('main')).toContainText('Pushes do not arrive')
+  await expect(page.locator('main')).toContainText('GitHub cannot reach Kloud')
+  await expect(
+    page.getByRole('link', { name: 'Open the app on GitHub' }),
+  ).toHaveAttribute('href', 'https://github.com/settings/apps/kloud')
+})

@@ -67,7 +67,7 @@ async function listAttention(user: User): Promise<Attention[]> {
         `SELECT DISTINCT ON (v.project,v.service) v.project,v.service,r.id,r.revision,r.commit,r.log,r.status,r.finished,
           (SELECT n.id FROM service_revisions n WHERE n.project=v.project AND n.service=v.service ORDER BY n.revision_number DESC LIMIT 1) AS latest
          FROM service_runs r JOIN service_revisions v ON v.id=r.revision
-         WHERE v.project=ANY($1) ORDER BY v.project,v.service,r.receipt_order DESC`,
+         WHERE v.project=ANY($1) AND r.status<>'skipped' ORDER BY v.project,v.service,r.receipt_order DESC`,
         [slugs],
       ),
       rows(

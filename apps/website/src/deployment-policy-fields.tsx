@@ -3,7 +3,8 @@ import type { DeploymentPolicy } from '@kloud/protocol/platform'
 import { deploymentPolicySchema } from '@kloud/protocol/platform'
 import { Card } from './components/ui/card'
 import { CollapsibleSection } from './components/ui/collapsible'
-import { Checkbox, Input, Textarea } from './components/ui/controls'
+import { LinesInput } from './components/lines-input'
+import { Checkbox, Input } from './components/ui/controls'
 import {
   Field,
   FieldDescription,
@@ -26,11 +27,6 @@ export function newServicePolicy(): DeploymentPolicy {
   }
 }
 type Service = NonNullable<DeploymentPolicy['compose']>['services'][string]
-const lines = (text: string) =>
-  text
-    .split('\n')
-    .map((value) => value.trim())
-    .filter(Boolean)
 const signals = {
   '': 'What the image asks for, usually SIGTERM',
   SIGTERM: 'SIGTERM',
@@ -369,22 +365,18 @@ export function DeploymentPolicyFields({
               >
                 <Field>
                   <FieldLabel>{name}: files that count</FieldLabel>
-                  <Textarea
+                  <LinesInput
                     rows={3}
-                    value={rule.include.join('\n')}
-                    onChange={(event) =>
-                      service(name, { include: lines(event.target.value) })
-                    }
+                    value={rule.include}
+                    onChange={(include) => service(name, { include })}
                   />
                 </Field>
                 <Field>
                   <FieldLabel>{name}: files to ignore</FieldLabel>
-                  <Textarea
+                  <LinesInput
                     rows={3}
-                    value={rule.exclude.join('\n')}
-                    onChange={(event) =>
-                      service(name, { exclude: lines(event.target.value) })
-                    }
+                    value={rule.exclude}
+                    onChange={(exclude) => service(name, { exclude })}
                   />
                 </Field>
               </FieldGroup>

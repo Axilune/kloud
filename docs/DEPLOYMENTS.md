@@ -118,7 +118,9 @@ does not need a Docker socket. The normal inventory WebSocket remains unchanged.
 
 ## Configure GitHub
 
-Save the deployment from the application page. In GitHub repository Settings →
+Apps with a GitHub App or token get their webhook by themselves, see
+[push webhooks](REPOSITORIES.md#push-webhooks). To add one yourself, save the
+deployment from the application page. In GitHub repository Settings →
 Webhooks → Add webhook:
 
 - Payload URL: the generated URL (`https://your-dashboard/api/hooks/github/<id>`).
@@ -134,7 +136,7 @@ Webhooks → Add webhook:
 The API verifies SHA-256 HMAC over the original request bytes, then checks the
 repository and exact branch. Pings and unrelated events are ignored, as are
 branch deletions. Retries of the same GitHub delivery enqueue only once.
-Payloads up to 2 MiB are accepted. Push a commit to start a build; saving a
+Payloads up to 25 MiB are accepted. Push a commit to start a build; saving a
 configuration does not deploy existing source automatically.
 To deploy without a push, enter a full 40-character commit SHA and choose **Deploy
 commit**. The commit is fetched from the configured repository; deployments must be

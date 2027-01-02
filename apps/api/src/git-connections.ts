@@ -23,7 +23,7 @@ import {
 } from './permissions.js'
 import { demandGitCreation, demandGitSharing } from './git-permissions.js'
 import { demandService } from './service-permissions.js'
-import { publicOrigin } from './security.js'
+import { publicOrigin, token as newSecret } from './security.js'
 import {
   parseRemote,
   remoteBranches,
@@ -50,6 +50,7 @@ import {
   type Credentials,
   type Repository,
 } from './git-provider.js'
+import { unreachableFromGithub } from './github-reach.js'
 import { suggestDockerfile } from './repository-suggestions.js'
 import { detectDeployments } from './repository-detection.js'
 import {
@@ -241,25 +242,305 @@ export async function validateGitSource(
       [access.row.id, project, service, repository.id, repository.name],
     )
 }
+type HookMode = 'app' | 'automatic' | 'manual' | 'unavailable' | 'unconfigured'
+/** With these, a signed push can start a deployment. */
+export const hookModes = ['app', 'automatic', 'manual', 'manual-verified']
+
+/** Adds the webhook of one app to its repository, or corrects the one it has. */
+async function provideHook(
+  connection: GitConnection,
+  token: string,
+  repository: string,
+  url: string,
+  secret: string,
+): Promise<{ mode: HookMode; message: string | null }> {
+  const github = connection.provider.startsWith('github')
+  const unreachable = github && unreachableFromGithub(publicOrigin)
+  if (unreachable) return { mode: 'unconfigured', message: unreachable }
+  const hooks = `/repos/${repositoryName.parse(repository)}/hooks`
+  try {
+    // Reuse only this exact app callback; never create duplicates or alter unrelated hooks.
+    let hook: { id: number } | undefined
+    for (let page = 1; page <= 10; page++) {
+      const found = await providerRequest(
+        connection,
+        token,
+        `${hooks}?${github ? 'per_page' : 'limit'}=100&page=${page}`,
+      )
+      if (!Array.isArray(found))
+        throw new HTTPException(502, {
+          message: 'Unexpected webhook listing response.',
+        })
+      hook = found.find((item: any) => item.config?.url === url)
+      if (hook || found.length < 100) break
+      if (page === 10)
+        throw new HTTPException(409, {
+          message:
+            'Review repository hooks manually before provisioning another callback.',
+        })
+    }
+    await providerRequest(
+      connection,
+      token,
+      `${hooks}${hook ? `/${hook.id}` : ''}`,
+      {
+        method: hook ? 'PATCH' : 'POST',
+        body: {
+          type: github ? undefined : 'gitea',
+          name: github ? 'web' : undefined,
+          active: true,
+          events: ['push'],
+          config: {
+            url,
+            content_type: 'json',
+            secret,
+            ...(github ? { insecure_ssl: '0' } : {}),
+          },
+        },
+      },
+    )
+    // GitHub only says hello to a new webhook. Its answer shows that it gets through.
+    if (github && hook)
+      await providerRequest(connection, token, `${hooks}/${hook.id}/pings`, {
+        method: 'POST',
+      }).catch(() => {})
+    return { mode: 'automatic', message: null }
+  } catch (error) {
+    if (
+      !(error instanceof HTTPException) ||
+      ![401, 403, 404, 422].includes(error.status)
+    )
+      throw error
+    return {
+      mode: 'manual',
+      message: `The Git server did not let Kloud add the webhook (${error.status}). ${
+        connection.provider === 'github_app'
+          ? 'On GitHub, give the app read and write access to webhooks, accept the new permission where it is installed, and deploy again.'
+          : 'Give the token write access to webhooks and deploy again.'
+      } You can also add a signed push webhook yourself. Deploying by hand still works.`,
+    }
+  }
+}
+
+/** Takes the webhook of one app out of its repository again, if it can. */
+async function removeHook(
+  connection: GitConnection,
+  token: string,
+  repository: string,
+  url: string,
+) {
+  const hooks = `/repos/${repositoryName.parse(repository)}/hooks`
+  try {
+    const found = await providerRequest(
+      connection,
+      token,
+      `${hooks}?per_page=100`,
+    )
+    const hook =
+      Array.isArray(found) &&
+      found.find((item: any) => item.config?.url === url)
+    if (hook)
+      await providerRequest(connection, token, `${hooks}/${hook.id}`, {
+        method: 'DELETE',
+      })
+    return true
+  } catch (error) {
+    // It does no harm: a push that arrives twice is deployed once.
+    if (!(error instanceof HTTPException)) throw error
+    return false
+  }
+}
+
+/**
+ * Whether the GitHub App itself sends its pushes to Kloud. An app that Kloud
+ * made does from the start. An older one gets the address here, but only its
+ * owner can subscribe it to pushes, on GitHub.
+ */
+async function appSendsPushes(row: GitConnection, credentials: Credentials) {
+  if (row.hook_ready) return true
+  if (unreachableFromGithub(publicOrigin)) return false
+  const sibling = (
+    await pool.query<{
+      hook_id: string
+      hook_ready: boolean
+      encrypted_credentials: string
+    }>(
+      "SELECT hook_id,hook_ready,encrypted_credentials FROM git_connections WHERE provider='github_app' AND hook_id IS NOT NULL AND identity->>'app_id'=$1 ORDER BY hook_ready DESC,created LIMIT 1",
+      [credentials.app_id],
+    )
+  ).rows[0]
+  const hook = sibling?.hook_id ?? randomUUID()
+  const secret =
+    (sibling
+      ? (unseal(sibling.encrypted_credentials) as Credentials).webhook_secret
+      : credentials.webhook_secret) ?? newSecret()
+  let settings: string | null = null
+  if (!sibling?.hook_ready)
+    try {
+      const jwt = appJwt(credentials)
+      const app = z
+        .object({
+          slug: z.string().regex(/^[A-Za-z0-9_-]+$/),
+          owner: z.object({
+            login: z.string().regex(/^[A-Za-z0-9_-]+$/),
+            type: z.string().optional(),
+          }),
+        })
+        .safeParse(await providerRequest(row, jwt, '/app'))
+      if (app.success)
+        settings = `https://github.com/${app.data.owner.type === 'Organization' ? `organizations/${app.data.owner.login}/` : ''}settings/apps/${app.data.slug}`
+      const url = scopedApiUrl(publicOrigin, `/hooks/github/${hook}`)
+      const now = await providerRequest(row, jwt, '/app/hook/config').catch(
+        (error) => {
+          if (error instanceof HTTPException && error.status === 404) return {}
+          throw error
+        },
+      )
+      // Somebody else listens to this app, so its address stays.
+      if (now?.url && now.url !== url) return false
+      await providerRequest(row, jwt, '/app/hook/config', {
+        method: 'PATCH',
+        body: { url, content_type: 'json', secret, insecure_ssl: '0' },
+      })
+    } catch (error) {
+      if (!(error instanceof HTTPException)) throw error
+      // The address can still be entered on GitHub.
+    }
+  // Not part of the deployment: GitHub keeps the address even if that fails, and
+  // results about this connection are saved next to it.
+  await pool.query(
+    'UPDATE git_connections SET hook_id=$2,hook_ready=$3,hook_settings=COALESCE($4,hook_settings),encrypted_credentials=$5 WHERE id=$1',
+    [
+      row.id,
+      hook,
+      !!sibling?.hook_ready,
+      settings,
+      seal({ ...credentials, webhook_secret: secret }),
+    ],
+  )
+  return !!sibling?.hook_ready
+}
+
+/** The switch of the app counts, and until it is used the saved source. */
+export const wantsPushes = (
+  deployment: { auto_deploy: boolean | null } | undefined,
+  config: DeploymentConfig,
+) => deployment?.auto_deploy ?? config.enabled
+
+/**
+ * Makes pushes reach an app that deploys on its own, without anyone asking for
+ * it. Whatever goes wrong is shown with the app and never stops a deployment.
+ */
+export async function ensureWebhook(
+  db: Database,
+  project: string,
+  service: string,
+  config: DeploymentConfig,
+): Promise<string | null> {
+  const deployment = (
+    await db.query(
+      'SELECT id,config,auto_deploy,webhook_mode,webhook_error,webhook_secret,webhook_repository FROM deployments WHERE project=$1 AND application=$2 FOR UPDATE',
+      [project, service],
+    )
+  ).rows[0]
+  if (!deployment) return null
+  const before = deployment.config as DeploymentConfig
+  const same =
+    before.connection_id === config.connection_id &&
+    before.repository_id === config.repository_id
+  let inRepository: boolean = deployment.webhook_repository && same
+  const save = (mode: HookMode, message: string | null) =>
+    db.query(
+      'UPDATE deployments SET webhook_mode=$2,webhook_error=$3,webhook_repository=$4,webhook_checked=now(),webhook_seen=CASE WHEN $5 THEN webhook_seen END,config=config||$6::jsonb WHERE id=$1',
+      [
+        deployment.id,
+        mode,
+        message,
+        inRepository,
+        same,
+        JSON.stringify({
+          connection_id: config.connection_id,
+          repository_id: config.repository_id,
+          repository: config.repository,
+          provider_url: config.provider_url,
+        }),
+      ],
+    )
+  if (
+    !config.connection_id ||
+    !config.repository_id ||
+    !wantsPushes(deployment, config)
+  ) {
+    // What was set up for another repository says nothing about this one.
+    if (!same || deployment.webhook_error) await save('unconfigured', null)
+    return null
+  }
+  const url = scopedApiUrl(publicOrigin, `/hooks/github/${deployment.id}`)
+  try {
+    const row = await connection(db, project, config.connection_id, service)
+    if (row.provider === 'git') return null
+    const works =
+      same &&
+      !deployment.webhook_error &&
+      hookModes.includes(deployment.webhook_mode)
+    if (
+      works &&
+      (row.provider !== 'github_app' ||
+        (deployment.webhook_mode === 'app' && !inRepository))
+    )
+      return null
+    const credentials = unseal(row.encrypted_credentials) as Credentials
+    const app =
+      row.provider === 'github_app' && (await appSendsPushes(row, credentials))
+    if (works && !app) return null
+    const token = await accessToken(row, credentials)
+    if (
+      deployment.webhook_repository &&
+      before.connection_id === row.id &&
+      (app || !same) &&
+      (await removeHook(row, token, before.repository, url))
+    )
+      inRepository = false
+    if (app) {
+      await save('app', null)
+      return null
+    }
+    const { mode, message } = await provideHook(
+      row,
+      token,
+      config.repository,
+      url,
+      deployment.webhook_secret,
+    )
+    inRepository ||= mode === 'automatic'
+    await save(mode, message)
+    return message
+  } catch (error) {
+    if (!(error instanceof HTTPException)) throw error
+    const message = `Kloud could not add the webhook. ${error.message} It tries again at the next deployment.`
+    await save('unconfigured', message)
+    return message
+  }
+}
 export async function autoDeployAvailable(
   db: Database,
   project: string,
   service: string,
   config: DeploymentConfig,
 ) {
-  if (!config.enabled) return false
-  if (!config.connection_id) return !isPublicSource(config)
   const row = (
     await db.query(
-      'SELECT webhook_mode,config FROM deployments WHERE project=$1 AND application=$2',
+      'SELECT webhook_mode,auto_deploy,config FROM deployments WHERE project=$1 AND application=$2',
       [project, service],
     )
   ).rows[0]
+  if (!wantsPushes(row, config)) return false
+  if (!config.connection_id) return !isPublicSource(config)
   return (
     !!row &&
     row.config.connection_id === config.connection_id &&
     row.config.repository_id === config.repository_id &&
-    ['automatic', 'manual', 'manual-verified'].includes(row.webhook_mode)
+    hookModes.includes(row.webhook_mode)
   )
 }
 export async function resolveGitSource(
@@ -998,7 +1279,7 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
       allowed(access, repository)
       const deployment = (
         await db.query(
-          'SELECT id,config,webhook_secret,service_revision FROM deployments WHERE project=$1 AND application=$2 FOR UPDATE',
+          'SELECT id,config,webhook_secret,service_revision,auto_deploy FROM deployments WHERE project=$1 AND application=$2 FOR UPDATE',
           [c.req.param('project'), body.service],
         )
       ).rows[0]
@@ -1012,63 +1293,18 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
             'Save this repository as the app source before configuring its webhook.',
         })
       const url = scopedApiUrl(publicOrigin, `/hooks/github/${deployment.id}`)
-      let mode: 'automatic' | 'manual' | 'unavailable' = body.mode
+      let mode: HookMode = body.mode
       let message: string | null = null
-      if (mode === 'automatic') {
-        try {
-          const github = access.row.provider.startsWith('github')
-          // Reuse only this exact app callback; never create duplicates or alter unrelated hooks.
-          let hook: { id: number } | undefined
-          for (let page = 1; page <= 10; page++) {
-            const hooks = await providerRequest(
-              access.row,
-              token,
-              `/repos/${repository.name}/hooks?${github ? 'per_page' : 'limit'}=100&page=${page}`,
-            )
-            if (!Array.isArray(hooks))
-              throw new HTTPException(502, {
-                message: 'Unexpected webhook listing response.',
-              })
-            hook = hooks.find((item: any) => item.config?.url === url)
-            if (hook || hooks.length < 100) break
-            if (page === 10)
-              throw new HTTPException(409, {
-                message:
-                  'Review repository hooks manually before provisioning another callback.',
-              })
-          }
-          await providerRequest(
-            access.row,
-            token,
-            `/repos/${repository.name}/hooks${hook ? `/${hook.id}` : ''}`,
-            {
-              method: hook ? 'PATCH' : 'POST',
-              body: {
-                type: github ? undefined : 'gitea',
-                name: github ? 'web' : undefined,
-                active: true,
-                events: ['push'],
-                config: {
-                  url,
-                  content_type: 'json',
-                  secret: deployment.webhook_secret,
-                  ...(github ? { insecure_ssl: '0' } : {}),
-                },
-              },
-            },
-          )
-        } catch (error) {
-          if (
-            !(error instanceof HTTPException) ||
-            ![401, 403, 404, 422].includes(error.status)
-          )
-            throw error
-          mode = 'manual'
-          message = `Webhook provisioning was not permitted (${error.status}). Configure a signed push webhook manually if you have repository administration access. Manual deployments remain available.`
-        }
-      }
+      if (mode === 'automatic')
+        ({ mode, message } = await provideHook(
+          access.row,
+          token,
+          repository.name,
+          url,
+          deployment.webhook_secret,
+        ))
       let requested = false
-      if (deployment.service_revision && mode !== 'unavailable') {
+      if (deployment.service_revision && hookModes.includes(mode)) {
         const revision = (
           await db.query(
             'SELECT encrypted_config FROM service_revisions WHERE id=$1',
@@ -1080,11 +1316,17 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
           desired?.source?.type === 'github' &&
           desired.source.config.connection_id === access.row.id &&
           desired.source.config.repository_id === repository.id &&
-          desired.source.config.enabled
+          wantsPushes(deployment, desired.source.config)
       }
       await db.query(
-        "UPDATE deployments SET webhook_mode=$1,webhook_error=$2,config=jsonb_set(config,'{enabled}',$4::jsonb) WHERE id=$3",
-        [mode, message, deployment.id, JSON.stringify(Boolean(requested))],
+        "UPDATE deployments SET webhook_mode=$1,webhook_error=$2,webhook_repository=webhook_repository OR $1='automatic',webhook_checked=now(),auto_deploy=CASE WHEN $5 THEN false ELSE auto_deploy END,config=jsonb_set(config,'{enabled}',$4::jsonb) WHERE id=$3",
+        [
+          mode,
+          message,
+          deployment.id,
+          JSON.stringify(Boolean(requested)),
+          body.mode === 'unavailable',
+        ],
       )
       return {
         mode,
@@ -1093,7 +1335,7 @@ gitConnections.post(`${path}/:id/webhook`, async (c) => {
         instructions:
           mode === 'manual'
             ? 'In the repository webhook settings, add this URL, JSON content type, push events, and a signing secret generated in the app webhook panel. Keep TLS verification enabled. If neither you nor the token can configure hooks, select manual deployments only.'
-            : mode === 'unavailable'
+            : mode !== 'automatic'
               ? 'Automatic deployment is unavailable; use manual deployment. Kloud does not poll the repository.'
               : 'The provider webhook was created. Signed pushes to the configured branch can deploy after deployment setup is completed.',
       }

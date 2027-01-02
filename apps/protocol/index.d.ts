@@ -19,6 +19,7 @@ export interface DeploymentConfig {
   context: string
   service: string
   enabled: boolean
+  watch_paths?: string[]
   managed?: boolean
 }
 export interface SiteFile {
@@ -27,6 +28,7 @@ export interface SiteFile {
   size: number
 }
 export const repositorySchema: z.ZodType<string>
+export const watchPathSchema: z.ZodType<string>
 export const branchSchema: z.ZodType<string>
 export const sitePathSchema: z.ZodType<string>
 export const siteManifestSchema: z.ZodType<SiteFile[]>

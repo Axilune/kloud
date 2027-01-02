@@ -1,11 +1,16 @@
-import { describeSteps, failureReason } from './deploy-steps.js'
+import { describeSteps, runReason } from './deploy-steps.js'
 import { sourceCommitUrl } from './commit-link.js'
 import { safeRunLog } from './run-log.js'
 import type { PoolClient } from 'pg'
 import { dispatchSecrets } from './build-inputs.js'
 import { validateRegistryInputs } from './registry-connections.js'
 import { maskBuildInputs, preserveBuildInputs } from './build-inputs.js'
-import { validateGitSource, autoDeployAvailable } from './git-connections.js'
+import {
+  validateGitSource,
+  autoDeployAvailable,
+  ensureWebhook,
+} from './git-connections.js'
+import { withoutWatchPaths } from './watch-paths.js'
 import { ensureDomainDns } from './dns.js'
 import { isPublicIPv4, isPublicIPv6 } from '@kloud/protocol/addresses'
 import {
@@ -114,6 +119,16 @@ async function requireSingleQueuedHost(
     })
 }
 
+const forServer = (config: PlatformConfig): PlatformConfig =>
+  config.source.type === 'github'
+    ? {
+        ...config,
+        source: {
+          ...config.source,
+          config: withoutWatchPaths(config.source.config),
+        },
+      }
+    : config
 const describeRun = (run: any, source: any) => ({
   steps: describeSteps(run, ['github', 'static'].includes(source.type)),
   commit_url: sourceCommitUrl(source, run.commit),
@@ -161,7 +176,12 @@ platform.get(`${base}/configuration`, async (c) => {
   ).rows
   const runs = (
     await pool.query(
-      `SELECT r.id,r.revision,r.status,r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 ORDER BY r.receipt_order DESC LIMIT 30`,
+      // Skipped pushes are counted apart, so many of them never hide the versions to go back to.
+      `SELECT * FROM (
+         SELECT r.id,r.revision,r.status,r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,r.receipt_order,v.encrypted_config,
+           row_number() OVER (PARTITION BY r.status='skipped' ORDER BY r.receipt_order DESC) AS place
+         FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2
+       ) run WHERE place<=30 ORDER BY receipt_order DESC`,
       [c.req.param('project'), c.req.param('service')],
     )
   ).rows
@@ -189,10 +209,10 @@ platform.get(`${base}/configuration`, async (c) => {
       c.req.param('service'),
     ),
     revisions: rows,
-    runs: runs.map(({ encrypted_config, ...run }) => ({
+    runs: runs.map(({ encrypted_config, place, receipt_order, ...run }) => ({
       ...run,
       ...describeRun(run, unseal(encrypted_config).source),
-      reason: run.status === 'failed' ? failureReason(run.log) : null,
+      reason: runReason(run),
     })),
     can_reveal: access.allows('reveal', c.req.param('service')),
     needs_deployment:
@@ -613,6 +633,11 @@ platform.put(`${base}/automatic-deployment`, async (c) => {
       throw new HTTPException(404, {
         message: 'Save the source and complete deployment setup first.',
       })
+    // Only pushes listen to this. Deployments from a person or the API do not.
+    await db.query(
+      'UPDATE deployments SET auto_deploy=$3 WHERE project=$1 AND application=$2',
+      [c.req.param('project'), c.req.param('service'), body.enabled],
+    )
     if (body.enabled) {
       if (!row.service_revision)
         throw new HTTPException(409, {
@@ -626,6 +651,12 @@ platform.put(`${base}/automatic-deployment`, async (c) => {
         c.req.param('service'),
         row.config,
       )
+      const problem = await ensureWebhook(
+        db,
+        c.req.param('project'),
+        c.req.param('service'),
+        { ...row.config, enabled: true },
+      )
       if (
         !(await autoDeployAvailable(
           db,
@@ -636,6 +667,7 @@ platform.put(`${base}/automatic-deployment`, async (c) => {
       )
         throw new HTTPException(409, {
           message:
+            problem ??
             'Configure a signed webhook first. Manual deployments remain available.',
         })
     }
@@ -762,6 +794,12 @@ platform.post(`${base}/deploy`, async (c) => {
     ).rows[0]
     if (existing) return existing.id
     if (config.source.type === 'github') {
+      await ensureWebhook(
+        db,
+        c.req.param('project'),
+        c.req.param('service'),
+        config.source.config,
+      )
       const git = {
         ...config.source.config,
         enabled: await autoDeployAvailable(
@@ -1438,7 +1476,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       return {
         ...rest,
         ...(await jobNames(db, interrupted.project, interrupted.service)),
-        config: applyVariableTypes(unseal(encrypted_config)),
+        config: forServer(applyVariableTypes(unseal(encrypted_config))),
         reconcile: { candidate, previous, stage, details },
         serving: previous,
       }
@@ -1561,7 +1599,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
     return {
       ...rest,
       ...(await jobNames(db, row.project, row.service)),
-      config: desired,
+      config: forServer(desired),
       automatic_arguments,
       source_auth,
       site,

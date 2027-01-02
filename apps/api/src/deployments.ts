@@ -1,7 +1,7 @@
 import type { PoolClient } from 'pg'
 import { spaceOf } from './space-limits.js'
 import { scopedApiUrl } from './organization-context.js'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import {
   createHmac,
@@ -16,7 +16,19 @@ import { requireUser, type Env } from './auth.js'
 import { permissionTransaction, projectAccess } from './permissions.js'
 import { token, digest, publicOrigin } from './security.js'
 import { seal, unseal } from './platform-secrets.js'
-import { resolveGitSource, validateGitSource } from './git-connections.js'
+import {
+  hookModes,
+  resolveGitSource,
+  validateGitSource,
+  wantsPushes,
+} from './git-connections.js'
+import {
+  pushChanges,
+  pushedPaths,
+  skippedLog,
+  watchesPush,
+  withoutWatchPaths,
+} from './watch-paths.js'
 import { firstLine } from './deploy-history.js'
 import { demandService } from './service-permissions.js'
 import { containerName, startedNames } from './runtime-names.js'
@@ -45,113 +57,232 @@ async function demandNoSpace(db: Pick<PoolClient, 'query'>, project: string) {
     throw new HTTPException(409, { message: 'Deploy this app from its page' })
 }
 export const deploymentHooks = new Hono()
-deploymentHooks.post('/hooks/github/:id', async (c) => {
-  const id = z.string().uuid().parse(c.req.param('id'))
-  const deployment = (
-    await pool.query('SELECT * FROM deployments WHERE id=$1', [id])
-  ).rows[0]
-  const raw = new Uint8Array(await c.req.arrayBuffer())
-  const selfHosted =
-    !!deployment?.config?.provider_url &&
-    deployment.config.provider_url !== 'https://github.com'
-  const signature = selfHosted
-    ? `sha256=${c.req.header('x-forgejo-signature') ?? c.req.header('x-gitea-signature') ?? ''}`
-    : c.req.header('x-hub-signature-256')
-  if (
-    !deployment ||
-    !verifySignature(raw, deployment.webhook_secret, signature)
-  )
-    return c.json({ error: 'Invalid webhook signature' }, 401)
-  const event = selfHosted
-    ? (c.req.header('x-forgejo-event') ?? c.req.header('x-gitea-event'))
-    : c.req.header('x-github-event')
-  if (event !== 'push') return c.json({ ignored: true })
-  const payload = z
-    .object({
-      ref: z.string(),
-      after: z.string().regex(/^[a-f0-9]{40}$/),
-      deleted: z.boolean().optional(),
-      // Only for reading, so a strange one never stops a deployment.
-      head_commit: z
-        .object({ message: z.string().optional() })
-        .nullish()
-        .catch(null),
-      repository: z.object({
-        full_name: z.string(),
-        id: z.union([z.string(), z.number()]).optional(),
-      }),
-    })
-    .parse(JSON.parse(new TextDecoder().decode(raw)))
-  const delivery = z
-    .string()
-    .min(1)
-    .max(100)
-    .regex(/^[a-zA-Z0-9-]+$/)
-    .parse(
-      selfHosted
-        ? (c.req.header('x-forgejo-delivery') ??
-            c.req.header('x-gitea-delivery'))
-        : c.req.header('x-github-delivery'),
-    )
-  const queued = await transaction(async (db) => {
+const pushSchema = z.object({
+  ref: z.string(),
+  after: z.string().regex(/^[a-f0-9]{40}$/),
+  deleted: z.boolean().optional(),
+  ...pushChanges,
+  // Only for reading, so a strange one never stops a deployment.
+  head_commit: z
+    .object({ message: z.string().optional() })
+    .nullish()
+    .catch(null),
+  repository: z.object({
+    full_name: z.string(),
+    id: z.union([z.string(), z.number()]).optional(),
+  }),
+})
+const deliverySchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[a-zA-Z0-9-]+$/)
+const json = (raw: Uint8Array) => JSON.parse(new TextDecoder().decode(raw))
+
+/** One push for one app. `secret` must still be the one that signed it. */
+async function receivePush(
+  id: string,
+  payload: z.infer<typeof pushSchema>,
+  delivery: string,
+  via: { app: true } | { app: false; secret: string },
+) {
+  return transaction(async (db) => {
     // Serialize webhook delivery with configuration changes and job claims.
     const current = (
       await db.query('SELECT * FROM deployments WHERE id=$1 FOR UPDATE', [id])
     ).rows[0]
-    if (!current || current.webhook_secret !== deployment.webhook_secret)
+    if (!current || (!via.app && current.webhook_secret !== via.secret))
       return false
     const config = deploymentSchema.parse(current.config)
     if (
-      !config.enabled ||
-      (config.connection_id &&
-        !['automatic', 'manual', 'manual-verified'].includes(
-          current.webhook_mode,
-        )) ||
       (config.repository_id !== undefined &&
         String(payload.repository.id) !== String(config.repository_id)) ||
       payload.deleted ||
       payload.after === '0'.repeat(40) ||
-      payload.ref !== `refs/heads/${config.branch}` ||
-      payload.repository.full_name.toLowerCase() !==
-        config.repository.toLowerCase()
+      payload.ref !== `refs/heads/${config.branch}`
     )
       return false
-    if (current.webhook_mode === 'manual')
-      await db.query(
-        "UPDATE deployments SET webhook_mode='manual-verified',webhook_error=NULL WHERE id=$1",
-        [id],
+    if (via.app) {
+      if (current.auto_deploy === false || !current.service_revision)
+        return false
+      if (!config.enabled) {
+        // Nothing could announce pushes when it was deployed, and now it can.
+        const revision = (
+          await db.query(
+            'SELECT encrypted_config FROM service_revisions WHERE id=$1',
+            [current.service_revision],
+          )
+        ).rows[0]
+        const source = revision && unseal(revision.encrypted_config).source
+        if (source?.type !== 'github' || !wantsPushes(current, source.config))
+          return false
+      }
+      if (!config.enabled || current.webhook_mode !== 'app')
+        await db.query(
+          "UPDATE deployments SET webhook_mode='app',webhook_error=NULL,config=jsonb_set(config,'{enabled}','true') WHERE id=$1",
+          [id],
+        )
+    } else {
+      if (
+        !config.enabled ||
+        (config.connection_id && !hookModes.includes(current.webhook_mode)) ||
+        payload.repository.full_name.toLowerCase() !==
+          config.repository.toLowerCase()
       )
-    if (current.service_revision) {
-      await db.query(
-        `INSERT INTO service_runs(id,revision,connector_id,request_key,commit,requested_by,message) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(request_key) DO NOTHING`,
-        [
-          randomUUID(),
-          current.service_revision,
-          current.connector_id,
-          deliveryKey(id, delivery),
-          payload.after,
-          current.configured_by,
-          firstLine(payload.head_commit?.message),
-        ],
-      )
-      return true
+        return false
+      if (current.webhook_mode === 'manual')
+        await db.query(
+          "UPDATE deployments SET webhook_mode='manual-verified',webhook_error=NULL WHERE id=$1",
+          [id],
+        )
     }
+    // A repository may still have its own webhook next to that of the app.
+    const push = `${payload.before ?? ''}:${payload.after}`
+    const channel = via.app ? 'app' : 'repository'
     await db.query(
-      `INSERT INTO deployment_builds(id,deployment_id,delivery,commit,config,requested_by)
-      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(deployment_id,delivery) DO NOTHING`,
-      [
-        randomUUID(),
-        id,
-        delivery,
-        payload.after,
-        config,
-        current.configured_by,
-      ],
+      "DELETE FROM push_receipts WHERE deployment=$1 AND at<now()-interval '1 hour'",
+      [id],
     )
-    return true
+    if (
+      (
+        await db.query(
+          'DELETE FROM push_receipts WHERE deployment=$1 AND push=$2 AND via<>$3',
+          [id, push, channel],
+        )
+      ).rowCount
+    )
+      return false
+    const paths = pushedPaths(payload)
+    const skipped = watchesPush(config, paths) ? null : skippedLog(paths!)
+    const status = skipped ? 'skipped' : 'queued'
+    const added = current.service_revision
+      ? await db.query(
+          `INSERT INTO service_runs(id,revision,connector_id,request_key,commit,requested_by,message,status,log,finished)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $8='skipped' THEN now() END) ON CONFLICT(request_key) DO NOTHING`,
+          [
+            randomUUID(),
+            current.service_revision,
+            current.connector_id,
+            deliveryKey(id, delivery),
+            payload.after,
+            current.configured_by,
+            firstLine(payload.head_commit?.message),
+            status,
+            skipped ?? '',
+          ],
+        )
+      : await db.query(
+          `INSERT INTO deployment_builds(id,deployment_id,delivery,commit,config,requested_by,status,log,finished)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7='skipped' THEN now() END) ON CONFLICT(deployment_id,delivery) DO NOTHING`,
+          [
+            randomUUID(),
+            id,
+            delivery,
+            payload.after,
+            config,
+            current.configured_by,
+            status,
+            skipped ?? '',
+          ],
+        )
+    if (added.rowCount)
+      await db.query(
+        'INSERT INTO push_receipts(deployment,push,via) VALUES($1,$2,$3)',
+        [id, push, channel],
+      )
+    return !skipped
+  })
+}
+
+// The id belongs to one app, or to a GitHub App that speaks for all of them.
+deploymentHooks.post('/hooks/github/:id', async (c) => {
+  const id = z.string().uuid().parse(c.req.param('id'))
+  const refused = () => c.json({ error: 'Invalid webhook signature' }, 401)
+  const deployment = (
+    await pool.query('SELECT * FROM deployments WHERE id=$1', [id])
+  ).rows[0]
+  if (!deployment) return receiveApp(c, id, refused)
+  const raw = new Uint8Array(await c.req.arrayBuffer())
+  const selfHosted =
+    !!deployment.config?.provider_url &&
+    deployment.config.provider_url !== 'https://github.com'
+  const signature = selfHosted
+    ? `sha256=${c.req.header('x-forgejo-signature') ?? c.req.header('x-gitea-signature') ?? ''}`
+    : c.req.header('x-hub-signature-256')
+  if (!verifySignature(raw, deployment.webhook_secret, signature))
+    return refused()
+  // Only the real Git server can sign this, so it reaches Kloud.
+  await pool.query('UPDATE deployments SET webhook_seen=now() WHERE id=$1', [
+    id,
+  ])
+  const event = selfHosted
+    ? (c.req.header('x-forgejo-event') ?? c.req.header('x-gitea-event'))
+    : c.req.header('x-github-event')
+  if (event !== 'push') return c.json({ ignored: true })
+  const payload = pushSchema.parse(json(raw))
+  const delivery = deliverySchema.parse(
+    selfHosted
+      ? (c.req.header('x-forgejo-delivery') ?? c.req.header('x-gitea-delivery'))
+      : c.req.header('x-github-delivery'),
+  )
+  const queued = await receivePush(id, payload, delivery, {
+    app: false,
+    secret: deployment.webhook_secret,
   })
   return c.json({ queued }, 202)
 })
+async function receiveApp(c: Context, hook: string, refused: () => Response) {
+  const connections = (
+    await pool.query(
+      "SELECT identity->>'app_id' AS app,encrypted_credentials FROM git_connections WHERE hook_id=$1",
+      [hook],
+    )
+  ).rows
+  if (!connections.length) return refused()
+  const raw = new Uint8Array(await c.req.arrayBuffer())
+  const signer = connections.find((row) => {
+    const secret = unseal(row.encrypted_credentials).webhook_secret
+    return (
+      !!secret &&
+      verifySignature(raw, secret, c.req.header('x-hub-signature-256'))
+    )
+  })
+  if (!signer) return refused()
+  const isPush = c.req.header('x-github-event') === 'push'
+  // Only a push proves that the app is subscribed to them.
+  await pool.query(
+    'UPDATE git_connections SET hook_seen=now(),hook_ready=hook_ready OR $2 WHERE hook_id=$1',
+    [hook, isPush],
+  )
+  if (!isPush) return c.json({ ignored: true })
+  const payload = pushSchema
+    .extend({ installation: z.object({ id: z.number().int().positive() }) })
+    .parse(json(raw))
+  const delivery = deliverySchema.parse(c.req.header('x-github-delivery'))
+  const apps = (
+    await pool.query(
+      `SELECT d.id FROM deployments d JOIN git_connections g ON g.id::text=d.config->>'connection_id'
+       WHERE g.provider='github_app' AND NOT g.revoked AND g.identity->>'app_id'=$1 AND g.identity->>'installation_id'=$2
+         AND d.config->>'repository_id'=$3 ORDER BY d.id`,
+      [
+        signer.app,
+        String(payload.installation.id),
+        String(payload.repository.id),
+      ],
+    )
+  ).rows
+  let queued = 0
+  let failure: unknown
+  for (const { id } of apps)
+    try {
+      if (await receivePush(id, payload, delivery, { app: true })) queued++
+    } catch (error) {
+      // The other apps of this repository still get their push.
+      failure = error
+    }
+  if (failure) throw failure
+  return c.json({ queued: queued > 0, apps: queued }, 202)
+}
 
 // These endpoints authenticate exclusively with connector credentials, never cookies.
 deploymentHooks.use('/connectors/deployments/*', async (c, next) => {
@@ -272,7 +403,13 @@ deploymentHooks.post('/connectors/deployments/claim', async (c) => {
           row.project,
           row.application,
         )
-        return { ...row, project, application: service, source_auth }
+        return {
+          ...row,
+          config: withoutWatchPaths(row.config),
+          project,
+          application: service,
+          source_auth,
+        }
       } catch {
         await db.query(
           "UPDATE deployment_builds SET status='failed',finished=now(),log='Source connection authorization is no longer available; select an authorized connection before deploying again' WHERE id=$1",
@@ -339,7 +476,11 @@ deployments.use(base, async (c, next) => {
 deployments.get(base, async (c) => {
   const row = (
     await pool.query(
-      'SELECT id,config,webhook_mode,webhook_error FROM deployments WHERE project=$1 AND application=$2',
+      `SELECT d.id,d.config,d.auto_deploy,d.webhook_mode,d.webhook_error,d.webhook_checked,
+        CASE WHEN d.webhook_mode='app' THEN g.hook_seen ELSE d.webhook_seen END AS webhook_seen,
+        g.hook_id AS app_hook,g.hook_ready AS app_ready,g.hook_settings AS app_settings
+       FROM deployments d LEFT JOIN git_connections g ON g.id::text=d.config->>'connection_id' AND g.provider='github_app'
+       WHERE d.project=$1 AND d.application=$2`,
       [c.req.param('project'), c.req.param('application')],
     )
   ).rows[0]
@@ -347,6 +488,9 @@ deployments.get(base, async (c) => {
     row
       ? {
           ...row,
+          app_hook: row.app_hook
+            ? scopedApiUrl(publicOrigin, `/hooks/github/${row.app_hook}`)
+            : null,
           webhook_url: scopedApiUrl(publicOrigin, `/hooks/github/${row.id}`),
           builds: (
             await pool.query(

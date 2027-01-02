@@ -22,6 +22,7 @@ import {
   Textarea,
 } from './components/ui/controls'
 import { Card, CardHeader, CardTitle, CardContent } from './components/ui/card'
+import { LinesInput } from './components/lines-input'
 import { CollapsibleSection } from './components/ui/collapsible'
 
 export interface Host extends ServerAddresses {
@@ -317,20 +318,35 @@ export function SourceFields({
             </Field>
           )}
           {source.config.connection_id && provider !== 'git' && (
-            <Field orientation="horizontal" className="flex items-center gap-2">
-              <Checkbox
-                checked={source.config.enabled}
-                onCheckedChange={(v) =>
+            <Field>
+              <FieldLabel>
+                Only deploy a push when these files change
+              </FieldLabel>
+              <LinesInput
+                rows={3}
+                className="font-mono text-xs"
+                data-config-path="source.config.watch_paths"
+                placeholder={'apps/api/**\npackages/shared/**'}
+                value={source.config.watch_paths ?? []}
+                onChange={(paths) =>
                   onChange({
                     ...config,
                     source: {
                       ...source,
-                      config: { ...source.config, enabled: v === true },
+                      config: {
+                        ...source.config,
+                        watch_paths: paths.length ? paths : undefined,
+                      },
                     },
                   })
                 }
               />
-              <FieldLabel>Deploy every push to this branch</FieldLabel>
+              <FieldDescription>
+                One folder, file or pattern per line, from the top of the
+                repository. Start a line with ! to leave files out. Empty means
+                every push. Changes to {source.config.build_file} always count,
+                and skipped pushes stay in the history.
+              </FieldDescription>
             </Field>
           )}
           <CreationSettings

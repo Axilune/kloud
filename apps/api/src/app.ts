@@ -74,7 +74,8 @@ app.use('*', (c, next) =>
               : /\/(?:configuration|variables)$/.test(c.req.path)
                 ? 1024 * 1024
                 : c.req.path.startsWith('/hooks/github/')
-                  ? 2 * 1024 * 1024
+                  ? // The most GitHub sends. Only a known address is read.
+                    25 * 1024 * 1024
                   : /^\/connectors\/(?:deployments|ended)\//.test(c.req.path)
                     ? 350000
                     : 65536,

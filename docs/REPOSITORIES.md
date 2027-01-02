@@ -100,11 +100,43 @@ Output redaction covers supplied plaintext credentials and their HTTP Basic repr
 
 ## Push webhooks
 
-After saving the source, choose automatic webhook setup. Kloud creates or updates only the hook whose callback exactly matches this app; unrelated provider hooks remain unchanged. It requests JSON push events, a signing secret, and TLS verification. Insufficient provider permission produces manual instructions instead of silently enabling polling.
+Pushes deploy on their own, without adding anything to a repository by hand.
 
-For manual setup, add the displayed callback to the provider with JSON content type, push events, and the signing secret from the app webhook panel. Rotate the signing secret explicitly when needed and update the provider to match. If neither the user nor the token can manage hooks, choose **Use manual deployments only**. Manual deployment remains available; polling is not added. A saved draft alone does not deploy or activate a hook. Automatic dispatch requires completed app deployment setup and the app's automatic-deployment toggle.
+- **GitHub App:** the app itself sends Kloud the pushes of every repository it is installed on. Kloud sets this up when it makes the app. No repository gets a webhook.
+- **Token, or a GitHub App that cannot send pushes yet:** Kloud adds a signed webhook to the repository at the next deployment of the app. A webhook that cannot be added never stops the deployment. The reason is shown with the app and under what needs attention, and Kloud tries again at the next deployment.
+
+**Settings / Push deployments** has a switch for each app, **Deploy when something is pushed**. It changes at once. While it is off, Kloud ignores the pushes for that app. Deploying by hand or through the API works either way. The card also shows whether the Git server has reached Kloud.
+
+GitHub must be able to open `PUBLIC_ORIGIN` from the internet. For an address that only works on a private network, such as `localhost` or `192.168.1.5`, Kloud says so. A GitHub App made while that was the case has no webhook.
+
+### GitHub Apps connected before v0.1.2
+
+GitHub has no API to subscribe an existing app to pushes, so its owner does this once. Until then, Kloud uses a webhook in each repository.
+
+1. Deploy one app that uses the GitHub App, or turn its push switch off and on. Kloud then enters its address and secret in the GitHub App, unless the app already calls another address.
+2. Open the app on GitHub with the button in **Settings / Push deployments**. Under **Webhook**, turn on **Active** and check that the URL is the one Kloud shows. Save.
+3. Under **Permissions & events**, choose **Push** in the list of events. Save. The app needs read access to **Contents**, which apps made by Kloud have.
+
+If you had to enter the URL yourself, repeat the first step so that Kloud sets the secret. From the first push that arrives this way, all repositories of the app use it. A push that arrives from the app and from a repository is deployed once, and Kloud removes its own webhook from a repository at the next deployment. Deleting an app that used a repository webhook leaves that webhook behind; remove it in the settings of the repository.
+
+Kloud creates or updates only the hook whose callback exactly matches this app; unrelated provider hooks remain unchanged. It requests JSON push events, a signing secret, and TLS verification. Insufficient provider permission produces manual instructions instead of silently enabling polling.
+
+For manual setup, add the displayed callback to the provider with JSON content type, push events, and the signing secret from the app webhook panel. Rotate the signing secret explicitly when needed and update the provider to match. If neither the user nor the token can manage hooks, turn off the push switch. Manual deployment remains available; polling is not added. A saved draft alone does not deploy or activate a hook. Pushes only deploy an app that was deployed before, while its switch is on.
 
 Webhooks require a valid signature, matching canonical repository and configured branch. Delivery IDs are deduplicated and queued commits retain their exact configuration revision. GitHub and Forgejo/Gitea signature/event/delivery header variants are recognized for their configured provider. A network or organization-access failure is shown separately from webhook management availability.
+
+### Watch paths
+
+By default every push to the branch deploys. Under **Settings**, **Only when these files change** limits that to the files an app is made of, which helps when one repository holds several apps. Write one folder, file or pattern per line, from the top of the repository:
+
+- `apps/api` or `apps/api/**` is everything below that folder.
+- `*` and `?` stay within one folder name, so `*.md` is only the top folder and `**/*.md` is every folder.
+- A line that starts with `!` leaves files out, such as `!**/*.md`, and wins over the others. With only such lines, everything else counts.
+- Upper and lower case differ. Braces such as `{a,b}` are not supported; write two lines.
+
+The Dockerfile or Compose file of the app always counts. The new paths apply from the next deployment on. Pushes that change nothing on the list are kept in the history as **Skipped**, with the files they changed. Deploying by hand ignores watch paths.
+
+Kloud deploys when the push does not tell for sure what changed: for a new branch, a force push, a push with 1,000 or more commits, one with more commits than the message lists (Forgejo and Gitea list only a few), or one without any changed file. Forgejo and Gitea do not mark force pushes, so those go by the commits they bring. Compose apps can also set files for each service under **Only deploy a service when its files change**. That is checked afterwards, for pushes that pass the watch paths.
 
 ## Verification limits
 

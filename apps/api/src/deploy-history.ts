@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { requireUser, type Env, type User } from './auth.js'
 import { commitUrl, sourceCommitUrl } from './commit-link.js'
 import { pool } from './db.js'
-import { cancelledLog, describeSteps, failureReason } from './deploy-steps.js'
+import { cancelledLog, describeSteps, runReason } from './deploy-steps.js'
 import { hasServer } from './permissions.js'
 import { unseal } from './platform-secrets.js'
 
@@ -190,7 +190,7 @@ deployHistory.get('/deployments/now', async (c) => {
       `SELECT *,${mayDeploy},extract(epoch FROM now()-finished)::int AS ended FROM (
          SELECT DISTINCT ON (project,service,status IN ('queued','running'),CASE WHEN status IN ('queued','running') THEN id END) *
          FROM (${visible()}) item
-         WHERE created>now()-interval '2 days' OR status IN ('queued','running')
+         WHERE (created>now()-interval '2 days' AND status<>'skipped') OR status IN ('queued','running')
          ORDER BY project,service,status IN ('queued','running'),CASE WHEN status IN ('queued','running') THEN id END,created DESC
        ) deployment
        WHERE status IN ('queued','running')
@@ -242,6 +242,6 @@ deployHistory.get('/deployments/:id', async (c) => {
     commit_url: (await commitUrls([row])).get(id) ?? null,
     log: more?.log ?? '',
     steps: more?.steps ?? [],
-    reason: row.status === 'failed' ? failureReason(more?.log ?? '') : null,
+    reason: runReason({ ...row, log: more?.log ?? '' }),
   })
 })

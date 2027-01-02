@@ -117,9 +117,9 @@ export async function listApps(user: User) {
          LEFT JOIN LATERAL (SELECT v.encrypted_config,c.name AS server FROM service_revisions v JOIN connectors c ON c.id=v.connector_id
            WHERE v.project=s.project_slug AND v.service=s.slug ORDER BY v.revision_number DESC LIMIT 1) revision ON true
          LEFT JOIN LATERAL (SELECT r.status,r.created FROM service_runs r JOIN service_revisions v ON v.id=r.revision
-           WHERE v.project=s.project_slug AND v.service=s.slug ORDER BY r.receipt_order DESC LIMIT 1) run ON true
+           WHERE v.project=s.project_slug AND v.service=s.slug AND r.status<>'skipped' ORDER BY r.receipt_order DESC LIMIT 1) run ON true
          LEFT JOIN LATERAL (SELECT b.status,b.created FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id
-           WHERE d.project=s.project_slug AND d.application=s.slug ORDER BY b.receipt_order DESC LIMIT 1) build ON true
+           WHERE d.project=s.project_slug AND d.application=s.slug AND b.status<>'skipped' ORDER BY b.receipt_order DESC LIMIT 1) build ON true
          WHERE s.project_slug=ANY($1) ORDER BY s.name,s.slug`,
       [slugs],
     ),
