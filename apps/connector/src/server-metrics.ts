@@ -2,7 +2,7 @@
 import { readFile, statfs } from 'node:fs/promises'
 import { dockerGet } from './docker.js'
 import type { MeasuredVolume, ServerMetrics } from '@kloud/protocol'
-import { ownVolumes, usesVolume } from './volumes.js'
+import { ownVolumes, swarmVolumes, usesVolume } from './volumes.js'
 
 /** Busy and total time of all processor cores since the server started. */
 export function readCpu(stat: string) {
@@ -78,6 +78,9 @@ export function volumeSizes(socket: string, get = dockerGet) {
         '/containers/json?all=true',
         AbortSignal.timeout(10000),
       )
+      const swarm = await swarmVolumes((path) =>
+        get(socket, path, AbortSignal.timeout(10000)),
+      )
       const kloud = ownVolumes(answer.Volumes ?? [], containers)
       sizes = new Map(
         (answer.Volumes ?? []).flatMap((volume: any) =>
@@ -90,7 +93,9 @@ export function volumeSizes(socket: string, get = dockerGet) {
                     size: volume.UsageData.Size,
                     used:
                       volume.UsageData.RefCount !== 0 ||
-                      usesVolume(containers, volume.Name),
+                      usesVolume(containers, volume.Name) ||
+                      !swarm ||
+                      swarm.has(volume.Name),
                     ...(kloud.has(volume.Name) ? { kloud: true } : {}),
                   },
                 ] as const,

@@ -999,3 +999,261 @@ test('a key of S3 storage is limited to buckets and shown once', async ({
     .poll(() => calls.at(-1))
     .toMatchObject({ method: 'DELETE', path: `${path}/s3/buckets/music` })
 })
+
+test('a container of Docker Swarm is not stopped from Kloud', async ({
+  page,
+}) => {
+  const id = 'c'.repeat(64)
+  const task = `shop-web.1.${'x7'.repeat(12)}a`
+  await workspace(page, {
+    answers: {
+      [`GET /connectors/${cloud}`]: {
+        id: cloud,
+        name: 'Cloud',
+        host: 'docker-host',
+        seen: new Date().toISOString(),
+        stale: false,
+        discovery: true,
+        revoked: false,
+        capabilities: ['runtime'],
+      },
+      [`GET /connectors/${cloud}/containers`]: [id, 'd'.repeat(64)].map(
+        (container_id, index) => ({
+          connector_id: cloud,
+          connector_name: 'Cloud',
+          host: 'docker-host',
+          seen: new Date().toISOString(),
+          stale: false,
+          container_id,
+          project: null,
+          application: null,
+          assignment: null,
+          data: {
+            name: index ? 'plain' : task,
+            state: 'running',
+            cpu: 0,
+            memory: 1,
+            memoryLimit: null,
+          },
+        }),
+      ),
+      ...Object.fromEntries(
+        [id, 'd'.repeat(64)].map((item) => [
+          `GET /connectors/${cloud}/containers/${item}/permissions`,
+          {
+            available: true,
+            logs: true,
+            lifecycle: true,
+            terminal: true,
+            configuration: true,
+          },
+        ]),
+      ),
+    },
+  })
+  await page.goto(`/servers/${cloud}?tab=containers`)
+  await page.getByRole('button', { name: `Manage ${task}` }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('It belongs to the service shop-web.')
+  await expect(dialog.getByRole('button', { name: 'stop' })).toHaveCount(0)
+  await expect(
+    dialog.getByRole('button', { name: 'Configuration' }),
+  ).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Close container details' }).click()
+  await page.getByRole('button', { name: 'Manage plain' }).click()
+  await expect(dialog.getByRole('button', { name: 'stop' })).toBeEnabled()
+})
+
+test('adding a server explains Dokploy and a connector left behind', async ({
+  page,
+}) => {
+  const setup = '70000000-0000-4000-8000-000000000001'
+  await workspace(page, {
+    answers: {
+      [`GET /server-setups/${setup}`]: {
+        id: setup,
+        host: '203.0.113.9',
+        port: 22,
+        fingerprint: 'SHA256:made-up',
+        key_kind: 'ED25519',
+        post_quantum: true,
+        username: 'root',
+        has_password: true,
+        logged_in: true,
+        root: 'none',
+        look: {
+          os: 'Ubuntu 24.04',
+          id: 'ubuntu',
+          name: 'old-server',
+          kernel: 'Linux',
+          arch: 'x86_64',
+          cpus: 4,
+          memory: 8e9,
+          disk: { total: 1e11, free: 5e10 },
+          user: 'root',
+          is_root: true,
+          sudo: true,
+          sudo_free: false,
+          su: true,
+          folder_filled: true,
+          ports: { '80': 'docker-proxy', '443': 'docker-proxy' },
+          docker: {
+            installed: true,
+            version: '28.5.0',
+            error: null,
+            compose: '2.39.4',
+            compose_ok: true,
+            podman: false,
+            can_install: true,
+          },
+          connector: '/data/kloud',
+          coolify: false,
+          dokploy: true,
+          reaches: true,
+        },
+        folder: '/data/kloud',
+        address: 'https://kloud.example',
+        addresses: ['https://kloud.example'],
+        connector: null,
+        kept: null,
+        job: null,
+        commands: { docker: '', install: '' },
+      },
+    },
+  })
+  await page.goto(`/servers/add?setup=${setup}`)
+  await expect(page.getByText('Dokploy runs here')).toBeVisible()
+  await expect(
+    page.getByText(
+      "cd '/data/kloud' && docker compose -f compose.connector.yaml down && rm .env compose.connector.yaml",
+    ),
+  ).toBeVisible()
+})
+
+test('a server that never connected can be removed', async ({ page }) => {
+  const waiting = '20000000-0000-4000-8000-000000000003'
+  const server = (id: string, name: string, seen: string | null) => ({
+    id,
+    name,
+    host: null,
+    seen,
+    stale: !seen,
+    discovery: false,
+    revoked: false,
+    capabilities: [],
+  })
+  const { calls } = await workspace(page, {
+    answers: {
+      'GET /connectors': [
+        server(cloud, 'Cloud', new Date().toISOString()),
+        server(waiting, 'Typo', null),
+      ],
+    },
+  })
+  await page.goto('/servers')
+  const remove = page.getByRole('button', { name: 'Remove server' })
+  // Only the one that waits has it here.
+  await expect(remove).toHaveCount(1)
+  await remove.click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('Remove Typo?')
+  await question.getByRole('button', { name: 'Remove server' }).click()
+  await expect
+    .poll(() => calls)
+    .toEqual([
+      {
+        method: 'PUT',
+        path: `/admin/connectors/${waiting}`,
+        body: { discovery: false, revoked: true },
+      },
+    ])
+})
+
+test('a failed update says why and shows how to do it by hand', async ({
+  page,
+}) => {
+  const reason = 'The update did not start: denied'
+  await workspace(page, {
+    answers: {
+      'GET /kloud-version': {
+        version: '0.1.0',
+        release: false,
+        revision: 'abc1234',
+      },
+      [`GET /connectors/${cloud}`]: {
+        id: cloud,
+        name: 'Cloud',
+        host: 'docker-host',
+        seen: new Date().toISOString(),
+        stale: false,
+        discovery: true,
+        revoked: false,
+        capabilities: [],
+        agent_status: {
+          type: 'connector-status',
+          version: 'main',
+          revision: 'def5678',
+          started_at: new Date().toISOString(),
+          updater: {
+            configured: true,
+            enabled: true,
+            state: 'failed',
+            checked_at: new Date().toISOString(),
+            completed_at: null,
+            error: reason,
+          },
+        },
+      },
+    },
+  })
+  await page.goto(`/servers/${cloud}?tab=settings`)
+  const section = page.getByRole('region', {
+    name: 'Connector version and updates',
+  })
+  await expect(section).toContainText(reason)
+  await expect(section).toContainText('KLOUD_VERSION=edge')
+  await expect(section).toContainText('/install/compose.connector.yaml')
+})
+
+test('the last step looks again which encryption the server can do', async ({
+  page,
+}) => {
+  const setup = '70000000-0000-4000-8000-000000000002'
+  const state = (post_quantum: boolean) => ({
+    id: setup,
+    host: '203.0.113.9',
+    port: 22,
+    fingerprint: 'SHA256:made-up',
+    key_kind: 'ED25519',
+    post_quantum,
+    username: 'root',
+    has_password: true,
+    logged_in: true,
+    root: 'none',
+    look: null,
+    folder: '/data/kloud',
+    address: 'https://kloud.example',
+    addresses: ['https://kloud.example'],
+    connector: { id: cloud, name: 'Cloud', connected: true, existing: false },
+    kept: null,
+    job: { kind: 'key', state: 'failed', log: '', error: null },
+    commands: { docker: '', install: '' },
+  })
+  const { calls } = await workspace(page, {
+    answers: {
+      [`GET /server-setups/${setup}`]: state(false),
+      [`POST /server-setups/${setup}/look`]: state(true),
+    },
+  })
+  await page.goto(`/servers/add?setup=${setup}`)
+  await page.getByRole('button', { name: 'Check again' }).click()
+  await expect(page.getByText('also safe against future')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Check again' })).toHaveCount(0)
+  expect(calls).toEqual([
+    {
+      method: 'POST',
+      path: `/server-setups/${setup}/look`,
+      body: { reconnect: true },
+    },
+  ])
+})

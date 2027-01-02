@@ -21,6 +21,27 @@ export const usesVolume = (containers: any[], name: string) =>
       (mount: any) => mount.Type === 'volume' && mount.Name === name,
     ),
   )
+/**
+ * Volumes of Docker Swarm services. One that is scaled to zero has no container,
+ * which is how Dokploy stops an app, but it still needs its storage.
+ */
+export async function swarmVolumes(get: (path: string) => Promise<any>) {
+  const info = await get('/info')
+  if (info?.Swarm?.LocalNodeState !== 'active') return new Set<string>()
+  // Only a manager knows the services.
+  if (!info.Swarm.ControlAvailable) return null
+  const services = await get('/services')
+  return new Set<string>(
+    (services ?? []).flatMap((service: any) =>
+      (service.Spec?.TaskTemplate?.ContainerSpec?.Mounts ?? []).flatMap(
+        (mount: any) =>
+          (mount.Type ?? 'volume') === 'volume' && mount.Source
+            ? [mount.Source as string]
+            : [],
+      ),
+    ),
+  )
+}
 /** Volumes of Kloud, also while it is stopped or its containers are gone. */
 export function ownVolumes(volumes: any[], containers: any[]) {
   const own = new Set<string>()
@@ -60,15 +81,22 @@ export async function removeVolume(config: ConnectorConfig, name: unknown) {
     throw new Error('Invalid volume')
   const call = (method: string, path: string) =>
     engine(config.dockerSocket, method, path)
-  const [{ Volumes: volumes }, containers] = await Promise.all([
+  const [{ Volumes: volumes }, containers, swarm] = await Promise.all([
     call('GET', '/volumes'),
     call('GET', '/containers/json?all=true'),
+    swarmVolumes((path) => call('GET', path)),
   ])
   if (!(volumes ?? []).some((item: any) => item.Name === name))
     return { gone: true }
   if (ownVolumes(volumes, containers).has(name))
     return { problem: 'It belongs to Kloud itself' }
   if (usesVolume(containers, name)) return { problem: 'A container uses it' }
+  if (!swarm)
+    return { problem: 'Only a manager of its Docker Swarm knows who uses it' }
+  if (swarm.has(name))
+    return {
+      problem: 'A Docker Swarm service uses it, such as an app of Dokploy',
+    }
   try {
     await call('DELETE', `/volumes/${encodeURIComponent(name)}`)
   } catch (error) {

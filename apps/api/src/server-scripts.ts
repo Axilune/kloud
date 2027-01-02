@@ -69,6 +69,7 @@ if command -v docker >/dev/null 2>&1; then
   docker info --format '{{.OperatingSystem}} {{.OSType}}' 2>/dev/null | grep -qi 'podman' && say podman yes
   say connector "$(docker ps -a --filter label=com.docker.compose.service=connector --filter label=kloud.internal=true --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | head -n 1)"
   docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^coolify' && say coolify yes
+  docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^dokploy' && say dokploy yes
 fi
 if command -v curl >/dev/null 2>&1; then say reach "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$api/health")"
 elif command -v wget >/dev/null 2>&1; then wget -q -T 10 -t 1 -O /dev/null "$api/health" && say reach 200 || say reach 000
@@ -123,6 +124,7 @@ export function parseLook(out: string) {
     },
     connector: found.connector || null,
     coolify: !!found.coolify,
+    dokploy: !!found.dokploy,
     // Null where the server has neither curl nor wget.
     reaches: found.reach === undefined ? null : found.reach === '200',
   }
@@ -155,7 +157,7 @@ export interface Install {
   folder: string
   api: string
   token: string
-  /** The release of this dashboard, or null for the newest images. */
+  /** The images of this dashboard, such as 0.1.0 or edge. Null for the newest release. */
   release: string | null
   compose: string
   origin: string

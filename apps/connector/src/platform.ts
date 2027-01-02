@@ -22,6 +22,7 @@ import type { ConnectorConfig } from './config.js'
 import { formatComposeEnvironment } from './compose-environment.js'
 import {
   engine,
+  ensureImage,
   runCommand,
   runComposeConfig,
   dockerHost,
@@ -139,19 +140,8 @@ export async function executeServiceRun(
     Object.values(desired.deployment.compose?.services ?? {}).some(
       (value) => value.http,
     )
-  ) {
-    try {
-      await engine(
-        config.dockerSocket,
-        'GET',
-        `/images/${encodeURIComponent(config.buildHelperImage)}/json`,
-      )
-    } catch {
-      throw new Error(
-        `HTTP readiness requires the configured helper image ${config.buildHelperImage}. Install it on this host before deployment.`,
-      )
-    }
-  }
+  )
+    await ensureImage(config.dockerSocket, config.buildHelperImage, signal, log)
   const rollout = rolloutContext(job, desired.deployment, config, signal)
   if (job.reconcile)
     return reconcileServiceRun(job, config, rollout, signal, log)

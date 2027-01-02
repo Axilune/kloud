@@ -12,6 +12,7 @@ import {
   type Project,
 } from '../api'
 import { ErrorMessage, useLive } from '../components'
+import { imageTag } from '@kloud/protocol/version'
 import { connectorSetup, ConnectorToken } from '../components/connector-token'
 import { ConnectorControls } from '../components/connector-controls'
 import { CopyButton } from '../components/copy-button'
@@ -24,6 +25,7 @@ import {
   DialogDescription,
   DialogTitle,
 } from '../components/ui/dialog'
+import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Field, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { Compute } from '../compute'
@@ -45,6 +47,48 @@ function ServerState({ server }: { server: Connector }) {
         !server.seen ? 'Waiting for it' : server.stale ? 'Offline' : 'Online'
       }
     />
+  )
+}
+/** For a server that was added but never connected, or not with its new token. */
+function RemoveWaiting({
+  server,
+  onRemoved,
+}: {
+  server: Connector
+  onRemoved: () => void
+}) {
+  const { confirm, confirmationDialog } = useConfirmation()
+  const { busy, error, run } = useAction(onRemoved)
+  return (
+    <div className="flex flex-col items-start gap-2">
+      {confirmationDialog}
+      <p className="text-[13px] text-muted-foreground">
+        Its connector has not connected to Kloud yet.
+      </p>
+      <ErrorMessage message={error} />
+      <Button
+        disabled={!!busy}
+        onClick={async () => {
+          if (
+            await confirm({
+              title: `Remove ${server.name}?`,
+              description:
+                'Its secret stops working, so a connector that has it cannot connect any more. Nothing on the server itself is changed.',
+              actionLabel: 'Remove server',
+              variant: 'destructive',
+            })
+          )
+            void run('remove', () =>
+              api(`/admin/connectors/${server.id}`, 'PUT', {
+                discovery: server.discovery,
+                revoked: true,
+              }),
+            )
+        }}
+      >
+        Remove server
+      </Button>
+    </div>
   )
 }
 export function ServersPage({
@@ -115,6 +159,12 @@ export function ServersPage({
                     !!server.seen && ['Last seen', ago(server.seen)],
                 ]}
               />
+              {!server.seen && manage && (
+                <RemoveWaiting
+                  server={server}
+                  onRemoved={() => setTurn((n) => n + 1)}
+                />
+              )}
             </Card>
           )
         })}
@@ -165,7 +215,7 @@ function ConnectServer({
           organization.api_url ?? `${location.origin}/api`,
           made.token,
           location.origin,
-          now?.release ? now.version : undefined,
+          now ? imageTag(now) : null,
           folder,
         )
       : ''

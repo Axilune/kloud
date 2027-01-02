@@ -85,6 +85,45 @@ export function engine(
   })
 }
 
+/**
+ * A new server does not have the images that Kloud works with, and a cleanup of
+ * Docker can remove them at any time.
+ */
+export async function ensureImage(
+  socketPath: string,
+  image: string,
+  signal: AbortSignal,
+  log: (text: string) => void = () => {},
+  run = runCommand,
+  call = engine,
+) {
+  try {
+    await call(socketPath, 'GET', `/images/${encodeURIComponent(image)}/json`)
+    return
+  } catch (error) {
+    if (
+      !(error instanceof Error) ||
+      !error.message.startsWith('Docker GET failed (404):')
+    )
+      throw error
+  }
+  log(`Downloading ${image}\n`)
+  try {
+    await run(
+      'docker',
+      ['--host', dockerHost(socketPath), 'pull', '--quiet', '--', image],
+      process.cwd(),
+      signal,
+      log,
+    )
+  } catch (error) {
+    if (signal.aborted) throw error
+    throw new Error(
+      `The image ${image} is missing on this server and could not be downloaded`,
+    )
+  }
+}
+
 // No shell interpolation. Repository contents never become command-line options.
 export function runCommand(
   command: string,

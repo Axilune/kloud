@@ -1,3 +1,4 @@
+import { imageTag } from '@kloud/protocol/version'
 import { copyText } from '../copy-text'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Check, Copy, KeyRound, X } from 'lucide-react'
@@ -13,8 +14,8 @@ export function connectorSetup(
   apiUrl: string,
   token: string,
   origin: string,
-  /** The release of the dashboard, so that the server starts with the same. */
-  release?: string,
+  /** The images of the dashboard, so that the server starts with the same. */
+  release: string | null,
   folder = '/data/kloud',
 ) {
   const reachable = (value: string) => {
@@ -32,6 +33,23 @@ export function connectorSetup(
   ].join('\n')
 }
 
+/**
+ * Brings any connector to the images of the dashboard, also one from a time
+ * when the images had another name. The token and the data stay.
+ */
+export const connectorUpdate = (
+  origin: string,
+  release: string,
+  folder = '/data/kloud',
+) =>
+  [
+    `cd ${folder}`,
+    'cp compose.connector.yaml compose.connector.yaml.old',
+    `curl -fsSL ${origin}/install/compose.connector.yaml -o compose.connector.yaml`,
+    `sed -i -E '/^(CONNECTOR_IMAGE|DEPLOYMENTS_HELPER_IMAGE|KLOUD_VERSION)=/d' .env && printf '\\nKLOUD_VERSION=${release}\\n' >> .env`,
+    'docker compose -f compose.connector.yaml pull && docker compose -f compose.connector.yaml up -d',
+  ].join('\n')
+
 export function ConnectorToken({
   token,
   onDismiss,
@@ -47,7 +65,7 @@ export function ConnectorToken({
   const descriptionId = useId()
   const input = useRef<HTMLInputElement>(null)
   const { now } = useKloudVersion()
-  const release = now?.release ? now.version : undefined
+  const release = now ? imageTag(now) : null
   const [status, setStatus] = useState('')
   const [copied, setCopied] = useState(false)
   useEffect(() => {

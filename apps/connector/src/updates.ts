@@ -43,6 +43,23 @@ export function runningVersion(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 
+/** Something that a person can read, without anything secret in it. */
+class Reason extends Error {}
+/** Why the script that comes with the connector stopped, in its own words. */
+export function updateReason(
+  error: { code?: unknown },
+  stderr: string,
+  ours: boolean,
+) {
+  if (error.code === 'ENOENT')
+    return 'This connector has no update script. Update it by hand once.'
+  // Another command may print anything, also secrets.
+  const line = ours ? stderr.trim().split('\n').at(-1)!.trim() : ''
+  return line
+    ? `The update did not start: ${line}`.slice(0, 200)
+    : 'The update command failed. Its log on the server says why.'
+}
+
 function run(
   command: string,
   signal: AbortSignal,
@@ -56,18 +73,16 @@ function run(
       command,
       args,
       { signal, timeout: 10 * 60000, maxBuffer: 65536 },
-      (error, output) => {
+      (error, output, stderr) => {
         if (error)
-          reject(
-            new Error(
-              'Update command failed; inspect the connector host update log.',
-            ),
-          )
+          reject(new Reason(updateReason(error, stderr, isOurs(command))))
         else resolve(output.trim())
       },
     )
   })
 }
+
+const isOurs = (command: string) => basename(command) === 'kloud-update.sh'
 
 export function connectorUpdater(
   signal: AbortSignal,
@@ -91,8 +106,7 @@ export function connectorUpdater(
   let active: Promise<void> | undefined
   let target: string | undefined
   // The script that comes with the connector can say how an update went.
-  const reports =
-    !!config.command && basename(config.command) === 'kloud-update.sh'
+  const reports = !!config.command && isOurs(config.command)
   let refused: string | undefined
   /** Reads how the last update went, which another container carried out. */
   async function outcome() {
@@ -119,7 +133,7 @@ export function connectorUpdater(
     )
       return
     if (!(await holdWork(signal)))
-      throw new Error('The server was busy for too long')
+      throw new Reason('The server was busy for too long')
     try {
       await execute(config.command!, signal, [
         'start',
@@ -147,10 +161,12 @@ export function connectorUpdater(
         status.updater.state = 'idle'
         status.updater.completed_at = new Date().toISOString()
       })
-      .catch(() => {
+      .catch((error) => {
         status.updater.state = 'failed'
         status.updater.error =
-          'Update command failed; inspect the connector host update log.'
+          error instanceof Reason
+            ? error.message
+            : 'The update command failed. Its log on the server says why.'
       })
       .finally(() => {
         active = undefined

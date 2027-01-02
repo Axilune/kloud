@@ -9,6 +9,7 @@ import {
   Settings2,
   X,
   AlertTriangle,
+  Info,
 } from 'lucide-react'
 import {
   api,
@@ -29,6 +30,10 @@ import {
 import { ContainerTerminal } from './components/container-terminal'
 import { ContainerConfiguration } from './components/container-configuration'
 
+/** Docker Swarm names a container after its service, a number and a task. */
+export const swarmService = (name: string) =>
+  /^(.+)\.(?:\d+|[a-z0-9]{25})\.[a-z0-9]{25}$/.exec(name)?.[1]
+
 export function ContainerOperations({
   scope,
   container,
@@ -48,6 +53,7 @@ export function ContainerOperations({
     [output, setOutput] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
+  const service = swarmService(container.data.name)
   const open = controlledOpen ?? internalOpen
   const setOpen = onOpenChange ?? setInternalOpen
   const base =
@@ -177,7 +183,7 @@ export function ContainerOperations({
               Details
             </Button>
             <Button
-              disabled={!permissions?.configuration}
+              disabled={!permissions?.configuration || !!service}
               onClick={() => setMode('configuration')}
             >
               <Settings2 data-icon="inline-start" />
@@ -190,23 +196,36 @@ export function ContainerOperations({
               <Terminal data-icon="inline-start" />
               Shell
             </Button>
-            {(['start', 'stop', 'restart'] as const).map((action) => (
-              <Button
-                key={action}
-                disabled={busy || !permissions?.lifecycle}
-                onClick={() => void lifecycle(action)}
-              >
-                {action === 'start' ? (
-                  <Play data-icon="inline-start" />
-                ) : action === 'stop' ? (
-                  <Square data-icon="inline-start" />
-                ) : (
-                  <RotateCw data-icon="inline-start" />
-                )}{' '}
-                {action}
-              </Button>
-            ))}
+            {(service ? [] : (['start', 'stop', 'restart'] as const)).map(
+              (action) => (
+                <Button
+                  key={action}
+                  disabled={busy || !permissions?.lifecycle}
+                  onClick={() => void lifecycle(action)}
+                >
+                  {action === 'start' ? (
+                    <Play data-icon="inline-start" />
+                  ) : action === 'stop' ? (
+                    <Square data-icon="inline-start" />
+                  ) : (
+                    <RotateCw data-icon="inline-start" />
+                  )}{' '}
+                  {action}
+                </Button>
+              ),
+            )}
           </div>
+          {service && (
+            <Alert>
+              <Info aria-hidden="true" />
+              <AlertTitle>Docker Swarm runs this</AlertTitle>
+              <AlertDescription>
+                It belongs to the service {service}. Swarm replaces it as soon
+                as it stops, and changes here are lost then. Stop or change it
+                where the service was made, such as in Dokploy.
+              </AlertDescription>
+            </Alert>
+          )}
           {permissions?.available === false && (
             <Alert variant="destructive">
               <AlertTriangle aria-hidden="true" />

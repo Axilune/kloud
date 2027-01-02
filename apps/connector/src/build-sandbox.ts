@@ -9,7 +9,12 @@ import {
 } from '@kloud/protocol'
 import type { BuildInputs } from '@kloud/protocol/platform'
 import type { ConnectorConfig } from './config.js'
-import { engine, runCommand, dockerHost } from './deployment-process.js'
+import {
+  engine,
+  ensureImage,
+  runCommand,
+  dockerHost,
+} from './deployment-process.js'
 import { guard, guestNetwork } from './guest.js'
 
 /** Builder has no host socket, mounts or connector credentials. */
@@ -155,26 +160,8 @@ export async function sandboxBuild(
       )
   }
   try {
-    for (const image of [config.buildHelperImage, config.buildkitImage]) {
-      try {
-        await engine(
-          config.dockerSocket,
-          'GET',
-          `/images/${encodeURIComponent(image)}/json`,
-        )
-      } catch (error) {
-        if (
-          !(error instanceof Error) ||
-          !error.message.startsWith('Docker GET failed (404):')
-        )
-          throw error
-        if (image === config.buildHelperImage)
-          throw new Error(
-            `Build helper image is missing: ${image}. Build the build-helper Dockerfile target first.`,
-          )
-        await docker(['pull', '--', image])
-      }
-    }
+    for (const image of [config.buildHelperImage, config.buildkitImage])
+      await ensureImage(config.dockerSocket, image, signal, log)
     log('Creating a temporary rootless builder and isolated build helper.\n')
     // Commands in a Dockerfile run here, with the same limits as the app.
     if (guest) await guestNetwork(config, signal, network, job.project, labels)

@@ -6,6 +6,8 @@ Under **Servers > Connect a server** there are two ways. Both end with the same 
 
 Kloud shows a few commands with a secret for that server. Run them as root. Kloud never sees a login.
 
+A server that has not connected yet has **Remove server** on its card. Its secret then stops working.
+
 ## Log in over SSH
 
 Kloud logs in to the server and asks before every step. Only administrators of Kloud itself can do this.
@@ -18,6 +20,8 @@ Kloud logs in to the server and asks before every step. Only administrators of K
 6. **Docker:** only when it is missing or stopped. Kloud can run the installer of Docker on Debian, Ubuntu, Fedora, CentOS and RHEL. On other systems, install it yourself and press **Look again**.
 7. **Install:** Kloud shows the commands and asks one last time.
 8. **Way in:** whether Kloud may log in again later.
+
+If a connector was left behind by an earlier try, step 5 shows the command that removes it. Next to Dokploy, read [this page](DOKPLOY.md) first.
 
 Every step has **Cancel** and **I'll install it myself**. Cancelling forgets the login, removes the new connector with its files and secret, and lists what stays. Docker stays. A step that is not used for 15 minutes is cancelled too.
 
@@ -43,3 +47,10 @@ The connection uses `mlkem768x25519-sha256` with OpenSSH 9.9 and newer, and the 
 ## Settings
 
 `KLOUD_CONNECTOR_IMAGE` and `KLOUD_BUILD_HELPER_IMAGE` in the `.env` of the dashboard make servers that are added over SSH use images from another registry.
+
+## When updates of a connector fail
+
+Its settings say why, and show commands that bring it to the images of the dashboard. They also
+repair a connector from before the images were renamed from `ashmwtech` to `axilune`. They replace
+`compose.connector.yaml`, keep the old one as `compose.connector.yaml.old`, and leave the token and
+all data alone.

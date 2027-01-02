@@ -8,6 +8,10 @@ import { useState } from 'react'
 import { api, hasConnector, type Connector, type User } from './api'
 import { Button, Checkbox } from './components/ui/controls'
 import { ErrorMessage } from './components'
+import { connectorUpdate } from './components/connector-token'
+import { useKloudVersion } from './kloud-version'
+import { Commands } from './pages/add-server'
+import { imageTag } from '@kloud/protocol/version'
 
 export function ConnectorUpdateControls({
   connector,
@@ -21,6 +25,8 @@ export function ConnectorUpdateControls({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const { now } = useKloudVersion()
+  const release = now ? imageTag(now) : null
   const status = connector.agent_status
   const updater = status?.updater
   const editable = hasConnector(user, 'connectors.manage', connector.id)
@@ -123,6 +129,21 @@ export function ConnectorUpdateControls({
         </p>
       )}
       <ErrorMessage message={error || updater?.error || ''} />
+      {editable &&
+        release &&
+        status &&
+        (!updater?.configured || !!updater.error) && (
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-sm text-muted-foreground">
+              To update it by hand, run this on the server as root. Use the
+              folder of the connector if it is another one.
+            </p>
+            <Commands
+              label="Update the connector"
+              text={connectorUpdate(location.origin, release)}
+            />
+          </div>
+        )}
       {message && <p role="status">{message}</p>}
     </section>
   )

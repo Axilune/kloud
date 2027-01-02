@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { connectorUpdater, runningVersion, updateConfig } from './updates.js'
+import {
+  connectorUpdater,
+  runningVersion,
+  updateConfig,
+  updateReason,
+} from './updates.js'
 import {
   connectorStatusSchema,
   connectorUpdateSchema,
@@ -113,6 +118,19 @@ test('update checks serialize, preserve actual running version, and mask executa
   } finally {
     abort.abort()
   }
+})
+
+test('a failed update says why, and only in the words of our own script', () => {
+  const docker = 'Unable to find image\nError response from daemon: denied\n'
+  assert.equal(
+    updateReason({ code: 125 }, docker, true),
+    'The update did not start: Error response from daemon: denied',
+  )
+  assert.ok(
+    !updateReason({ code: 1 }, 'secret-token', false).includes('secret'),
+  )
+  assert.match(updateReason({ code: 'ENOENT' }, '', true), /no update script/)
+  assert.ok(updateReason({ code: 1 }, 'x'.repeat(999), true).length <= 200)
 })
 
 test('automatic policy schedules checks and can be disabled without stopping reporting', async () => {

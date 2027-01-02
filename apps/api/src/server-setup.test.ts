@@ -12,7 +12,9 @@ import {
   parseLook,
   removeKeyScript,
   repairScript,
+  settings,
 } from './server-scripts.js'
+import { imageTag } from '@kloud/protocol/version'
 import { logIn, readHostKey, runScript, SshProblem } from './ssh.js'
 
 test('only takes folders that Kloud can have for itself', () => {
@@ -39,13 +41,14 @@ test('reads what a server says about itself', () => {
   assert.ok(composeWorks('2.23.1') && composeWorks('v5.0.0'))
   assert.ok(!composeWorks('2.23.0') && !composeWorks('1.29.2'))
   const look = parseLook(
-    'motd says hi\nos=Ubuntu 24.04\nid=ubuntu\nlike=debian\nuid=1000\nmemory=1024\ndisk=2048 1024\nport80=nginx used\nreach=000\n',
+    'motd says hi\nos=Ubuntu 24.04\nid=ubuntu\nlike=debian\nuid=1000\nmemory=1024\ndisk=2048 1024\nport80=nginx used\nreach=000\ndokploy=yes\n',
   )
   assert.equal(look.memory, 1048576)
   assert.equal(look.disk.free, 1048576)
   assert.deepEqual(look.ports, { '80': 'nginx', '443': null })
   assert.equal(look.reaches, false)
   assert.equal(look.is_root, false)
+  assert.ok(look.dokploy && !look.coolify)
   assert.ok(look.docker.can_install && !look.docker.installed)
 })
 
@@ -145,4 +148,24 @@ test('sends a password only to the server that was confirmed', async (t) => {
     code('host-key'),
   )
   assert.deepEqual(passwords, [])
+})
+
+test('a new server gets the images that the dashboard has', () => {
+  const build = { version: '0.1.0', release: false, revision: null }
+  assert.equal(
+    imageTag({ ...build, release: true, revision: 'abc1234' }),
+    '0.1.0',
+  )
+  // `latest` would be an older release, or none at all.
+  assert.equal(imageTag({ ...build, revision: 'abc1234' }), 'edge')
+  assert.equal(imageTag(build), null)
+  assert.match(
+    settings({
+      folder: '/data/kloud',
+      api: 'https://kloud.example/api',
+      token: 'x',
+      release: 'edge',
+    }),
+    /^KLOUD_VERSION=edge$/m,
+  )
 })

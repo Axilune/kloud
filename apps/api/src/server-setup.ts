@@ -45,6 +45,7 @@ import {
   type Root,
 } from './ssh.js'
 import { running } from './version.js'
+import { imageTag } from '@kloud/protocol/version'
 
 type Database = Pick<PoolClient, 'query'>
 export async function migrateServerAccess(db: Database) {
@@ -122,7 +123,7 @@ const addresses = () =>
   )
 const view = (session: Session) => {
   const { look, connector, job } = session
-  const release = running.release ? running.version : null
+  const release = imageTag(running)
   return {
     id: session.id,
     host: session.host,
@@ -183,6 +184,17 @@ function asRoot(session: Session) {
   if (!session.connection || !session.root || !session.look)
     throw refuse('Log in first')
   return { connection: session.connection, root: session.root }
+}
+function attach(session: Session, connection: Connection) {
+  const before = session.connection
+  session.connection = connection
+  session.postQuantum = connection.postQuantum
+  before?.client.end()
+  connection.client.on('close', () => {
+    if (session.connection === connection) session.connection = undefined
+  })
+  // A lost connection is reported by whatever uses it next.
+  connection.client.on('error', () => {})
 }
 async function look(session: Session) {
   const { connection, root } = session
@@ -458,14 +470,8 @@ serverSetup.post('/server-setups/:id/login', async (c) => {
   }
   try {
     const connection = await logIn(session, login, session.hostKey)
-    session.connection?.client.end()
-    Object.assign(session, { connection, login, root: undefined })
-    session.postQuantum = connection.postQuantum
-    connection.client.on('close', () => {
-      if (session.connection === connection) session.connection = undefined
-    })
-    // A lost connection is reported by whatever uses it next.
-    connection.client.on('error', () => {})
+    Object.assign(session, { login, root: undefined })
+    attach(session, connection)
     await look(session)
     if (session.look!.is_root) session.root = { via: 'none' }
     else if (session.look!.sudo_free) {
@@ -518,6 +524,8 @@ serverSetup.post('/server-setups/:id/look', async (c) => {
         .max(300)
         .refine((value) => addresses().includes(value))
         .optional(),
+      // A newer OpenSSH only shows in a new connection.
+      reconnect: z.boolean().optional(),
     })
     .strict()
     .parse(await c.req.json())
@@ -526,6 +534,10 @@ serverSetup.post('/server-setups/:id/look', async (c) => {
   if (body.folder) session.folder = body.folder
   if (body.address) session.api = `${body.address}/api`
   try {
+    if (body.reconnect) {
+      if (!session.login) throw refuse('Log in first')
+      attach(session, await logIn(session, session.login, session.hostKey))
+    }
     await look(session)
     return c.json(view(session))
   } catch (error) {
@@ -619,7 +631,7 @@ serverSetup.post('/server-setups/:id/install', async (c) => {
         folder: session.folder,
         api: session.api,
         token: connector.token!,
-        release: running.release ? running.version : null,
+        release: imageTag(running),
         compose,
         origin: '',
       }),

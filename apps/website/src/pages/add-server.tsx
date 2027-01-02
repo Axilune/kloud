@@ -56,6 +56,7 @@ export interface Setup {
     }
     connector: string | null
     coolify: boolean
+    dokploy?: boolean
     reaches: boolean | null
   } | null
   folder: string
@@ -110,6 +111,9 @@ export function Commands({ text, label }: { text: string; label: string }) {
     </div>
   )
 }
+/** Takes a connector away that was left behind. Its folder is from Docker. */
+const removal = (folder: string) =>
+  `cd '${folder.replaceAll("'", "'\\''")}' && docker compose -f compose.connector.yaml down && rm .env compose.connector.yaml`
 /** The last lines of something that runs on the server. */
 export function JobLog({ job }: { job: Setup['job'] }) {
   const box = useRef<HTMLPreElement>(null)
@@ -483,6 +487,7 @@ export function AddServerPage({
             busy={!!busy || working}
             error={error}
             onKeep={(how) => void send('/keep', { how })}
+            onCheck={() => void send('/look', { reconnect: true })}
             onDone={() =>
               void run('cancel', async () => {
                 await end()
@@ -858,14 +863,30 @@ function LookStep({
             good={existing}
             title={`A connector of Kloud runs in ${look.connector}`}
           >
-            {!existing &&
-              'This server belongs to a Kloud already. Remove that connector first.'}
+            {!existing && (
+              <>
+                If this server is in your list of servers, it is connected and
+                there is nothing to add. Otherwise remove the old connector as
+                root, then look again. Apps, builds and backups stay.
+                <Commands
+                  label="Remove the old connector"
+                  text={removal(look.connector)}
+                />
+              </>
+            )}
           </Finding>
         )}
         {look.coolify && (
           <Finding good={false} title="Coolify runs here">
             Both can run side by side, but only one of them can use ports 80 and
             443 for websites.
+          </Finding>
+        )}
+        {look.dokploy && (
+          <Finding good={false} title="Dokploy runs here">
+            Both can run side by side. Turn off Daily Docker Cleanup in Dokploy
+            first: every night it deletes stopped apps and databases of Kloud
+            too. Domains work once Dokploy no longer uses ports 80 and 443.
           </Finding>
         )}
         {!existing &&
@@ -1149,9 +1170,11 @@ function KeepStep({
   busy,
   error,
   onKeep,
+  onCheck,
   onDone,
 }: Omit<StepProps, 'footer'> & {
   onKeep: (how: 'key' | 'login') => void
+  onCheck: () => void
   onDone: () => void
 }) {
   const existing = !!setup.connector?.existing
@@ -1223,12 +1246,25 @@ function KeepStep({
           </ToggleGroup>
           {how === 'key' && (
             <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-              It is an Ed25519 key. Keys that are safe against quantum computers
-              need OpenSSH 10.6, which hardly any server has yet. If root may
-              not log in over SSH, Kloud adds a user named kloud that can become
-              root without a password.
+              It is an Ed25519 key, whichever OpenSSH the server has. Kloud
+              cannot make keys that are safe against quantum computers yet. If
+              root may not log in over SSH, Kloud adds a user named kloud that
+              can become root without a password.
             </p>
           )}
+          <div className="flex flex-col items-start gap-2">
+            <PostQuantum setup={setup} />
+            {!setup.post_quantum && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={onCheck}
+              >
+                Check again
+              </Button>
+            )}
+          </div>
         </>
       )}
       <JobLog job={job} />

@@ -31,6 +31,7 @@ See [implementation status and remaining release gates](docs/FEATURE_IMPLEMENTAT
 
 - [Organizations, isolated accounts and server/project scope](docs/ORGANIZATIONS.md)
 - [Add a server, by command or over SSH](docs/ADD_SERVER.md)
+- [Run Kloud next to Dokploy, and remove Dokploy later](docs/DOKPLOY.md)
 - [Connector versions and automatic updates](docs/CONNECTOR_UPDATES.md)
 - [Repository connections, PAT/App onboarding, Dockerfile suggestions and private credentials](docs/REPOSITORIES.md)
 - [Readiness-gated rollouts, FIFO queues and selective Compose deployment](docs/ROLLOUTS.md)
