@@ -1,5 +1,6 @@
 import type { PlatformConfig } from '@kloud/protocol/platform'
 import { HTTPException } from 'hono/http-exception'
+import type { PoolClient } from 'pg'
 
 const argument = (type?: string) => type === 'build' || type === 'both'
 
@@ -64,6 +65,14 @@ export function runningVariables(config: PlatformConfig) {
   )
 }
 
+/** The names that only reach the build if the Dockerfile asks for them. */
+export function automaticArguments(config: PlatformConfig) {
+  if (config.source.type !== 'github') return undefined
+  return Object.keys(config.runtime.environment).filter(
+    (key) => !Object.hasOwn(config.variable_types ?? {}, key),
+  )
+}
+
 /** Puts every variable where a server looks for it, which knows no types. */
 export function applyVariableTypes(config: PlatformConfig): PlatformConfig {
   const types = Object.entries(config.variable_types ?? {})
@@ -77,7 +86,7 @@ export function applyVariableTypes(config: PlatformConfig): PlatformConfig {
           ...source.build_arguments,
           [key]: values[key]!,
         }
-      } else {
+      } else if (type !== 'runtime') {
         config.build_inputs ??= { secrets: {}, registries: [] }
         config.build_inputs.secrets[key] = values[key]!
       }
@@ -102,4 +111,12 @@ export function demandVariableTypes(
       message:
         'Update the connector on this server first. This one cannot use variables while building a Compose app.',
     })
+}
+
+/** What the Dockerfile of a deployment asked for, to show it to people. */
+export async function migrateBuildArguments(db: PoolClient) {
+  if ((await db.query('SELECT 1 FROM migrations WHERE version=68')).rowCount)
+    return
+  await db.query('ALTER TABLE service_runs ADD COLUMN build_arguments text[]')
+  await db.query('INSERT INTO migrations(version) VALUES(68)')
 }

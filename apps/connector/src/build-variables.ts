@@ -1,3 +1,5 @@
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
+
 /** Names the tools of the builder read themselves. */
 const reserved =
   /^(PATH|HOME|TMPDIR|LD_.*|NODE_.*|GIT_.*|SSL_.*|DOCKER_.*|BUILDX_.*|BUILDKIT_.*|BAKE_.*|COMPOSE_.*)$/i
@@ -30,6 +32,28 @@ export function composeArguments(
   return result
 }
 
+/**
+ * The names that a service of a Compose file wants while it is built: those its
+ * Dockerfile asks for, unless the file sets a value, and ${NAME} in a value.
+ */
+export function composeAsks(
+  declared: Record<string, unknown> | string[] | undefined,
+  dockerfile: string,
+) {
+  const args = composeArguments(declared, {})
+  const used = Object.values(args).flatMap((value) =>
+    [
+      ...String(value ?? '')
+        .replaceAll('$$', '')
+        .matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g),
+    ].map((match) => match[1]!),
+  )
+  return [
+    ...dockerfileArguments(dockerfile).filter((name) => args[name] == null),
+    ...used,
+  ]
+}
+
 /** Build variables that no Dockerfile asks for, so they do nothing. */
 export function ignoredVariables(
   dockerfiles: string[],
@@ -37,10 +61,7 @@ export function ignoredVariables(
   secrets: string[],
 ) {
   const text = dockerfiles.join('\n')
-  const declared = new Set<string>()
-  for (const [, names] of text.matchAll(/^[ \t]*ARG[ \t]+(.+)$/gim))
-    for (const name of names!.trim().split(/\s+/))
-      declared.add(name.split('=')[0]!)
+  const declared = new Set(dockerfiles.flatMap(dockerfileArguments))
   return {
     args: args.filter((name) => !declared.has(name)),
     secrets: secrets.filter(

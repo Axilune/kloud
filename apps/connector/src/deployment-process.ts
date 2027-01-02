@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { request } from 'node:http'
-import { realpath, access } from 'node:fs/promises'
+import { realpath, access, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { resolve, relative, isAbsolute, delimiter, join } from 'node:path'
 
@@ -48,6 +48,23 @@ export async function repositoryPath(root: string, path: string) {
   return target
 }
 
+/** A file of the repository, or null if there is none. Links out are refused. */
+export async function repositoryFile(root: string, path: string) {
+  try {
+    const file = await repositoryPath(root, path)
+    if ((await stat(file)).isFile()) return file
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
+  }
+  return null
+}
+
+const timedOut = 'Docker request timed out'
+/** Docker goes on removing something large when nobody waits for it. */
+export const stillRemoving = (error: unknown) =>
+  error instanceof Error && error.message === timedOut
+
 export function engine(
   socketPath: string,
   method: string,
@@ -79,7 +96,7 @@ export function engine(
         })
       },
     )
-    req.on('timeout', () => req.destroy(new Error('Docker request timed out')))
+    req.on('timeout', () => req.destroy(new Error(timedOut)))
     req.on('error', reject)
     req.end(body === undefined ? undefined : JSON.stringify(body))
   })

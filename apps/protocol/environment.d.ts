@@ -1,6 +1,6 @@
 import type { VariableType } from './platform.js'
 
-export type AnyVariableType = VariableType | 'runtime'
+export type AnyVariableType = VariableType | 'auto'
 export const typeComments: Record<AnyVariableType, string>
 export class EnvironmentSyntaxError extends Error {
   line: number

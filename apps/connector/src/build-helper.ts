@@ -1,7 +1,7 @@
 /** Executed only by the disposable build-helper image, never by the connector. */
 import { secretOutput } from './secret-output.js'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { buildInputsSchema } from '@kloud/protocol/platform'
@@ -10,13 +10,19 @@ import {
   type DeploymentJob,
   type SourceAuth,
 } from '@kloud/protocol'
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 import {
   composeArguments,
+  composeAsks,
   composeVariables,
   ignoredMessage,
   ignoredVariables,
 } from './build-variables.js'
-import { repositoryPath, runCommand } from './deployment-process.js'
+import {
+  repositoryFile,
+  repositoryPath,
+  runCommand,
+} from './deployment-process.js'
 import { staticDockerfile, staticIgnore } from './static-site.js'
 
 export function imageTag(job: DeploymentJob, index?: number) {
@@ -69,6 +75,84 @@ export function changedPaths(diff: string): string[] | null {
     }
   }
   return [...paths]
+}
+
+/** What a deployment wants to know about this commit before it is built. */
+async function inspect(
+  job: DeploymentJob,
+  root: string,
+  project: string,
+  run: (args: string[], cwd?: string, quiet?: boolean) => Promise<string>,
+) {
+  const { config } = job
+  const read = async (path: string) =>
+    readFile(await repositoryPath(root, path), 'utf8')
+  const names: string[] = []
+  let compose: any
+  const files: Record<string, boolean> = {}
+  if (config.kind === 'dockerfile')
+    names.push(
+      ...dockerfileArguments(
+        config.dockerfile ?? (await read(config.build_file)),
+      ),
+    )
+  else if (config.kind === 'compose') {
+    const context = await repositoryPath(root, config.context)
+    const model = JSON.parse(
+      await run(
+        [
+          'compose',
+          '--project-name',
+          project,
+          '--project-directory',
+          context,
+          '--file',
+          await repositoryPath(root, config.build_file),
+          'config',
+          '--no-interpolate',
+          '--no-env-resolution',
+          '--format',
+          'json',
+        ],
+        root,
+        true,
+      ),
+    )
+    compose = runtimeCompose(model, job, {})
+    for (const [name, service] of Object.entries(model.services ?? {}) as [
+      string,
+      any,
+    ][]) {
+      if (service.build) compose.services[name].image ??= 'built'
+      for (const item of [service.env_file ?? []].flat()) {
+        const path = relative(root, resolve(root, item.path ?? item))
+        files[path] = await repositoryFile(root, path).then(
+          (file) => !!file,
+          () => false,
+        )
+      }
+      const build = service.build
+      if (!build || (!config.managed && name !== config.service)) continue
+      // One from elsewhere cannot be read here. The others still count.
+      const text: string =
+        build.dockerfile_inline ??
+        (await read(
+          resolve(
+            context,
+            build.context ?? '.',
+            build.dockerfile ?? 'Dockerfile',
+          ),
+        ).catch(() => ''))
+      names.push(...composeAsks(build.args, text))
+    }
+  }
+  return {
+    names: [...new Set(names)]
+      .filter((name) => name.length <= 200)
+      .slice(0, 200),
+    compose,
+    files,
+  }
 }
 
 export async function buildHelper() {
@@ -241,6 +325,14 @@ export async function buildHelper() {
     await writeFile(join(output, 'changes.json'), JSON.stringify(changes))
     outputLog.flush()
     console.log('Source checkout completed.')
+    return
+  }
+  if (phase === 'inspect') {
+    // No value is here yet. Those wait until a Dockerfile asks for one.
+    await writeFile(
+      join(output, 'inspected.json'),
+      JSON.stringify(await inspect(job, root, project, run)),
+    )
     return
   }
   const appRoot = await repositoryPath(root, job.config.app_root ?? '.')

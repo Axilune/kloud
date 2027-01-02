@@ -1,5 +1,5 @@
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises'
-import { resolve, join } from 'node:path'
+import { resolve, join, posix } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   deploymentJobSchema,
@@ -9,14 +9,20 @@ import {
 import type { ConnectorConfig } from './config.js'
 import { mayWork, resting } from './activity.js'
 import { formatComposeEnvironment } from './compose-environment.js'
+import { environmentFiles } from './environment-files.js'
 import {
   engine,
+  repositoryFile,
   runCommand,
   runComposeConfig,
   dockerHost,
 } from './deployment-process.js'
 export { repositoryPath, runCommand } from './deployment-process.js'
-import { sandboxBuild, cleanupExpiredBuilds } from './build-sandbox.js'
+import {
+  sandboxBuild,
+  cleanupExpiredBuilds,
+  type AutomaticArguments,
+} from './build-sandbox.js'
 import { applyRuntime } from './platform.js'
 import {
   demandGuestImage,
@@ -433,6 +439,7 @@ export async function executeDeployment(
   sourceAuth?: SourceAuth,
   buildInputs?: any,
   checkout?: string,
+  automatic?: AutomaticArguments,
 ) {
   if (!rollout)
     throw new Error(
@@ -449,6 +456,21 @@ export async function executeDeployment(
     sourceAuth ?? job.source_auth,
     buildInputs,
     !!guestOf(rollout.job),
+    automatic,
+    job.config.kind === 'compose'
+      ? (compose, files, directory) =>
+          checkCompose(
+            compose,
+            files,
+            job,
+            config,
+            directory,
+            project,
+            signal,
+            runtime,
+            rollout,
+          )
+      : undefined,
   )
   await deployArtifact(
     job,
@@ -544,6 +566,88 @@ async function composeProject(job: DeploymentJob, config: ConnectorConfig) {
   return labels['com.docker.compose.project'] as string
 }
 
+/** Resolving the model on this server must not read anything else of it. */
+async function readableCompose(
+  compose: unknown,
+  job: DeploymentJob,
+  own: string,
+  find: (path: string) => Promise<string | null>,
+  guest: boolean,
+) {
+  const model = await environmentFiles(compose, {
+    root: '/workspace/repository',
+    folders: [job.config.context, posix.dirname(job.config.build_file)],
+    own,
+    find,
+    guest,
+  })
+  return guest ? demandSelfContained(model, true) : model
+}
+
+/** Tries the rules of a deployment on a Compose file that is not built yet. */
+export async function checkCompose(
+  compose: unknown,
+  files: Record<string, boolean>,
+  job: DeploymentJob,
+  config: ConnectorConfig,
+  directory: string,
+  project: string,
+  signal: AbortSignal,
+  runtime?: RuntimeConfig,
+  rollout?: RolloutContext,
+) {
+  const guest = guestOf(rollout?.job)
+  const envFile = join(directory, 'check.env')
+  const model = await readableCompose(
+    compose,
+    job,
+    envFile,
+    // The files themselves come after the build.
+    async (path) => (files[path] ? '' : null),
+    !!guest,
+  )
+  if (!guest) return
+  const file = join(directory, 'check-compose.json')
+  try {
+    await writeFile(file, JSON.stringify(model), { mode: 0o600 })
+    await writeFile(
+      envFile,
+      formatComposeEnvironment(runtime?.environment ?? {}),
+      { mode: 0o600 },
+    )
+    guestCompose(
+      JSON.parse(
+        await runComposeConfig(
+          [
+            'compose',
+            '--env-file',
+            envFile,
+            '--project-name',
+            project,
+            '--file',
+            file,
+            'config',
+            '--format',
+            'json',
+          ],
+          directory,
+          signal,
+        ),
+      ),
+      guest,
+      {
+        project: job.project,
+        network: networkOf(rollout!.job),
+        service: job.application,
+        compose: project,
+      },
+    )
+  } finally {
+    await rm(file, { force: true })
+    await rm(envFile, { force: true })
+  }
+}
+
 export async function deployArtifact(
   job: DeploymentJob,
   config: ConnectorConfig,
@@ -582,11 +686,17 @@ export async function deployArtifact(
     throw new Error(
       'This Compose stack requires a selective-service compatibility plan; explicitly allow downtime until candidate isolation is verified',
     )
-  const manifest = JSON.parse(
-    await readFile(join(directory, 'output', 'compose.json'), 'utf8'),
+  const envFile = join(directory, 'runtime.env')
+  const repository = join(directory, 'repository')
+  const manifest = await readableCompose(
+    JSON.parse(
+      await readFile(join(directory, 'output', 'compose.json'), 'utf8'),
+    ),
+    job,
+    envFile,
+    (path) => repositoryFile(repository, path),
+    !!guest,
   )
-  // Resolving the model below would read these from this server.
-  if (guest) demandSelfContained(manifest)
   // Rebase source paths for retained runtime bind mounts. Compose's canonical
   // output already preserves escaped dollars and must not be escaped a second time.
   const rebase = (value: any): any => {
@@ -609,7 +719,6 @@ export async function deployArtifact(
   const file = join(directory, 'runtime-compose.json')
   let resolved = rebase(manifest)
   await writeFile(file, JSON.stringify(resolved), { mode: 0o600 })
-  const envFile = join(directory, 'runtime.env')
   await writeFile(
     envFile,
     formatComposeEnvironment(runtime?.environment ?? {}),

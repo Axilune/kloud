@@ -22,6 +22,7 @@ import { Switch } from './components/ui/switch'
 
 export type VariableTypes = Record<string, VariableType>
 const typeNames: Record<AnyVariableType, string> = {
+  auto: 'Automatic',
   runtime: 'Runtime',
   build: 'Build',
   both: 'Build and runtime',
@@ -38,19 +39,20 @@ function savedComments() {
 }
 type Row = [key: string, value: string, type: AnyVariableType]
 const typed = (types: VariableTypes | undefined, key: string) =>
-  types && Object.hasOwn(types, key) ? types[key]! : 'runtime'
+  types && Object.hasOwn(types, key) ? types[key]! : 'auto'
 const toRows = (values: Record<string, string>, types?: VariableTypes): Row[] =>
   Object.entries(values).map(([key, value]) => [key, value, typed(types, key)])
-/** Only what differs from a variable for the running app is kept. */
+/** Only what a person chose is kept. */
 const toTypes = (entries: [string, AnyVariableType][]) =>
   Object.fromEntries(
-    entries.filter(([key, type]) => key && type !== 'runtime'),
+    entries.filter(([key, type]) => key && type !== 'auto'),
   ) as VariableTypes
 
 export function EnvironmentEditor({
   value,
   types,
   builds,
+  asked,
   onChange,
   revealUrl,
   onReveal,
@@ -60,6 +62,8 @@ export function EnvironmentEditor({
   types?: VariableTypes
   /** What Kloud builds. Without it there is no choice of when one is used. */
   builds?: 'dockerfile' | 'compose' | 'static'
+  /** What the Dockerfile asks for with ARG, if Kloud has read it. */
+  asked?: string[]
   onChange: (value: Record<string, string>, types: VariableTypes) => void
   revealUrl?: string
   onReveal?: (original: Record<string, string>) => void
@@ -231,8 +235,8 @@ export function EnvironmentEditor({
                 <FieldLabel>Type comments</FieldLabel>
                 <FieldDescription>
                   {comments
-                    ? 'A comment such as "# kloud: build, runtime" above a variable sets its type, also in another app you paste it into. You can use runtime, build or build secret, and add runtime to the last two.'
-                    : 'Comments are ignored. Variables keep the type they have, and new ones are for runtime.'}
+                    ? 'A comment such as "# kloud: build, runtime" above a variable sets its type, also in another app you paste it into. You can use automatic, runtime, build or build secret, and add runtime to the last two.'
+                    : 'Comments are ignored. Variables keep the type they have, and new ones are automatic.'}
                 </FieldDescription>
               </div>
             </Field>
@@ -271,7 +275,7 @@ export function EnvironmentEditor({
               key={index}
               className={
                 builds
-                  ? 'grid min-w-0 gap-3 max-lg:border-b max-lg:border-border max-lg:pb-4 sm:grid-cols-2 sm:items-end lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_14rem_auto]'
+                  ? 'grid min-w-0 gap-3 max-lg:border-b max-lg:border-border max-lg:pb-4 sm:grid-cols-2 sm:items-end lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_16rem_auto]'
                   : 'grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end'
               }
             >
@@ -315,7 +319,9 @@ export function EnvironmentEditor({
                 <Field className="min-w-0">
                   <FieldLabel>Used for</FieldLabel>
                   <SearchSelect
-                    value={type}
+                    value={
+                      builds === 'static' && type === 'auto' ? 'runtime' : type
+                    }
                     onChange={(e) =>
                       update(
                         rows.map((row, i) =>
@@ -330,11 +336,16 @@ export function EnvironmentEditor({
                       )
                     }
                   >
-                    {Object.entries(typeNames).map(([id, name]) => (
-                      <option key={id} value={id}>
-                        {name}
-                      </option>
-                    ))}
+                    {Object.entries(typeNames)
+                      // Kloud's own Dockerfile for a site asks for nothing.
+                      .filter(([id]) => builds !== 'static' || id !== 'auto')
+                      .map(([id, name]) => (
+                        <option key={id} value={id}>
+                          {id === 'auto' && asked && key
+                            ? `${name}: ${asked.includes(key) ? 'build and runtime' : 'runtime'}`
+                            : name}
+                        </option>
+                      ))}
                   </SearchSelect>
                 </Field>
               )}
@@ -350,14 +361,21 @@ export function EnvironmentEditor({
           <Button
             type="button"
             className="self-start"
-            onClick={() => setRows([...rows, ['', '', 'runtime']])}
+            onClick={() => setRows([...rows, ['', '', 'auto']])}
           >
             Add variable
           </Button>
         </>
       )}
       {builds && (
-        <BuildHelp builds={builds} types={Object.values(types ?? {})} />
+        <BuildHelp
+          builds={builds}
+          types={Object.values(types ?? {})}
+          automatic={Object.keys(value).filter(
+            (key) => typed(types, key) === 'auto',
+          )}
+          asked={asked}
+        />
       )}
     </div>
   )
@@ -367,14 +385,33 @@ export function EnvironmentEditor({
 function BuildHelp({
   builds,
   types,
+  automatic,
+  asked,
 }: {
   builds: 'dockerfile' | 'compose' | 'static'
   types: VariableType[]
+  automatic: string[]
+  asked?: string[]
 }) {
-  if (!types.length) return null
+  const site = builds === 'static'
+  if (!types.length && (site || !automatic.length)) return null
+  const found = automatic.filter((key) => asked?.includes(key))
   const code = 'rounded-sm bg-muted px-1 py-0.5 font-mono text-xs break-words'
   return (
     <div className="flex max-w-[72ch] flex-col gap-2 text-[13px] text-muted-foreground">
+      {!site && !!automatic.length && (
+        <p>
+          <strong className="font-medium text-foreground">Automatic:</strong>{' '}
+          your app gets it while it runs, and the build gets it too if your
+          Dockerfile has a line such as <code className={code}>ARG NAME</code>{' '}
+          for it.{' '}
+          {found.length
+            ? `Found for ${found.join(', ')}. Values the build gets can end up in the image, so choose Runtime to keep one out.`
+            : asked
+              ? 'Your Dockerfile asks for none of these.'
+              : 'Kloud looks for that with every deployment.'}
+        </p>
+      )}
       {types.some((type) => type === 'build' || type === 'both') && (
         <p>
           <strong className="font-medium text-foreground">Build:</strong>{' '}

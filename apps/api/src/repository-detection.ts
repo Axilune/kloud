@@ -1,4 +1,5 @@
 import type { DeploymentConfig } from '@kloud/protocol'
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 
 export interface DeploymentOption {
   kind: DeploymentConfig['kind']
@@ -9,6 +10,8 @@ export interface DeploymentOption {
   reason: string
   /** Where the app listens, when its Dockerfile says so. */
   port?: number
+  /** What its Dockerfile asks for with ARG, if that was read. */
+  arguments?: string[]
 }
 const usable = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/
 const skipped =
@@ -75,6 +78,7 @@ export function detectDeployments(
       app_root: folder(path),
       reason: `${path} builds a container.`,
       ...exposedPort(files[path]),
+      ...(files[path] ? { arguments: dockerfileArguments(files[path]) } : {}),
     })
 
   const prefix = appRoot === '.' ? '' : `${appRoot}/`

@@ -11,6 +11,8 @@ export interface DeploymentOption {
   static?: DeploymentConfig['static']
   reason: string
   port?: number
+  /** What its Dockerfile asks for with ARG, if that was read. */
+  arguments?: string[]
 }
 const kinds = {
   compose: { title: 'Docker Compose', icon: Layers },
@@ -19,7 +21,12 @@ const kinds = {
 }
 export function applyOption(
   value: DeploymentConfig,
-  { reason: _reason, port: _port, ...option }: DeploymentOption,
+  {
+    reason: _reason,
+    port: _port,
+    arguments: _arguments,
+    ...option
+  }: DeploymentOption,
 ): DeploymentConfig {
   return {
     ...value,
@@ -30,7 +37,7 @@ export function applyOption(
       option.kind === 'compose' ? undefined : value.build_arguments,
   }
 }
-const matches = (value: DeploymentConfig, option: DeploymentOption) =>
+export const matches = (value: DeploymentConfig, option: DeploymentOption) =>
   value.kind === option.kind &&
   !value.dockerfile &&
   value.context === option.context &&

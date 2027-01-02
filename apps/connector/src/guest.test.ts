@@ -97,6 +97,7 @@ test('Compose in a shared space refuses every way to the server', () => {
     ['gpus', { gpus: [{ count: 1 }] }],
     ['a feature of the future', { something_new: 'on' }],
     ['label', { labels: { 'kloud.internal': 'true' } }],
+    ['label of another app', { labels: { 'kloud.project': 'shop' } }],
     ['Compose label', { labels: { 'com.docker.compose.project': 'other' } }],
     ['port', { ports: [{ target: 80, published: '80' }] }],
     ['random port', { ports: [{ target: 80 }] }],
@@ -150,6 +151,33 @@ test('Compose in a shared space refuses every way to the server', () => {
         owner,
       ),
     /cannot open ports/,
+  )
+  // Files that came from Dokploy still name its network.
+  const moved = guestCompose(
+    model(
+      { networks: { 'dokploy-network': { aliases: ['api'] } } },
+      {
+        networks: {
+          'dokploy-network': { name: 'dokploy-network', external: true },
+        },
+      },
+    ),
+    guest,
+    owner,
+  )
+  assert.deepEqual(moved.networks, [
+    { name: `${owner.compose}_dokploy-network`, internal: false },
+  ])
+  // A build of Kloud already carries the labels of its own app.
+  guestCompose(
+    model({
+      labels: {
+        'kloud.project': owner.project,
+        'kloud.application': owner.service,
+      },
+    }),
+    guest,
+    owner,
   )
   // The database of the same project is the one outside network it may join.
   guestCompose(

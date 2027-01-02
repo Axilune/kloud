@@ -8,6 +8,7 @@ import {
 } from '@kloud/protocol/environment'
 import {
   applyVariableTypes,
+  automaticArguments,
   demandVariableTypes,
   liftBuildValues,
 } from './variable-types.js'
@@ -111,7 +112,7 @@ test('type comments round-trip, and other comments mean nothing', () => {
   assert.match(text, /^# kloud: build, runtime\nB=/m)
   const read = parseTypedEnvironment(text)
   assert.deepEqual({ ...read.values }, values)
-  assert.deepEqual({ ...read.types }, { ...types, E: 'runtime' })
+  assert.deepEqual({ ...read.types }, { ...types, E: 'auto' })
   assert.deepEqual({ ...parseEnvironment(text) }, values)
   assert.deepEqual(
     {
@@ -126,4 +127,14 @@ test('type comments round-trip, and other comments mean nothing', () => {
     /Line 2/,
   )
   parseEnvironment('# kloud: biuld\nB=2')
+})
+test('only variables without a chosen type wait for the Dockerfile', () => {
+  const all = config({
+    runtime: { environment: { A: '1', B: '2', C: '3' } },
+    variable_types: { B: 'runtime', C: 'build' },
+  })
+  assert.deepEqual(automaticArguments(all), ['A'])
+  const sent = applyVariableTypes(all)
+  assert.deepEqual(sent.runtime.environment, { A: '1', B: '2' })
+  assert.equal('B' in (sent.build_inputs?.secrets ?? {}), false)
 })

@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
 import { useEffect, useState, type FormEvent } from 'react'
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 import { environmentChanges } from '@kloud/protocol/environment'
 import {
   platformConfigSchema,
@@ -83,6 +84,8 @@ interface History {
   can_reveal: boolean
   needs_deployment: boolean
   compose_targets?: Record<string, string>
+  /** What the Dockerfile asked for with ARG when it was last built. */
+  build_arguments?: string[] | null
   /** What the server calls it, which stays when the app moves. */
   container?: string
   revisions: { id: string; created: string }[]
@@ -588,7 +591,9 @@ export function AppPage({
         >
           <p className="max-w-[72ch] text-[13px] text-muted-foreground">
             {config.source.type === 'github'
-              ? 'Choose for each one if it is for the build, for the running app, or for both. Values are stored encrypted.'
+              ? config.source.config.kind === 'static'
+                ? 'Choose for each one if it is for the build. Values are stored encrypted.'
+                : 'Your app can read these while it runs. The build gets the ones your Dockerfile asks for. Values are stored encrypted.'
               : 'Your app can read these while it runs. Values are stored encrypted.'}
           </p>
           <EnvironmentEditor
@@ -599,6 +604,11 @@ export function AppPage({
               config.source.type === 'github'
                 ? config.source.config.kind
                 : undefined
+            }
+            asked={
+              config.source.type === 'github' && config.source.config.dockerfile
+                ? dockerfileArguments(config.source.config.dockerfile)
+                : (history?.build_arguments ?? undefined)
             }
             onChange={(environment, types) =>
               draft.setConfig({

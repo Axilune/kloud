@@ -13,6 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 import { siteLimits } from '@kloud/protocol'
 import {
   platformConfigSchema,
@@ -35,6 +36,7 @@ import { EnvironmentEditor, type VariableTypes } from '../environment-editor'
 import { organizationSlug } from '../organization-switcher'
 import { Page } from '../page'
 import {
+  matches,
   RepositoryDeploymentOptions,
   applyOption,
 } from '../repository-deployment-options'
@@ -875,6 +877,12 @@ function NewForm({
                   value={environment}
                   types={variableTypes}
                   builds={kind === 'git' ? source?.kind : undefined}
+                  asked={
+                    source?.dockerfile
+                      ? dockerfileArguments(source.dockerfile)
+                      : source &&
+                        options.find((item) => matches(source, item))?.arguments
+                  }
                   onChange={(values, types) => {
                     setEnvironment(values)
                     setVariableTypes(types)

@@ -14,8 +14,18 @@ import {
   ensureImage,
   runCommand,
   dockerHost,
+  stillRemoving,
 } from './deployment-process.js'
 import { guard, guestNetwork } from './guest.js'
+
+/** What the helper wrote is from a repository, so it is not trusted. */
+function askedNames(value: unknown) {
+  if (!Array.isArray(value)) throw new Error('Invalid build arguments')
+  return value
+    .filter((name) => /^[A-Za-z_][A-Za-z0-9_]{0,199}$/.test(String(name)))
+    .slice(0, 200)
+    .map(String)
+}
 
 /** Builder has no host socket, mounts or connector credentials. */
 export function buildkitSpec(
@@ -56,7 +66,7 @@ export function helperSpec(
   volume: string,
   labels: Record<string, string>,
   local: boolean,
-  phase: 'checkout' | 'build' = 'build',
+  phase: 'checkout' | 'inspect' | 'build' = 'build',
   sourceAuth?: SourceAuth,
   buildInputs?: BuildInputs,
 ) {
@@ -105,6 +115,12 @@ export function helperSpec(
   }
 }
 
+/** Values that the build only gets if the Dockerfile asks for them by name. */
+export interface AutomaticArguments {
+  values: Record<string, string>
+  found: (names: string[]) => void
+}
+
 export async function sandboxBuild(
   job: DeploymentJob,
   config: ConnectorConfig,
@@ -115,6 +131,13 @@ export async function sandboxBuild(
   sourceAuth?: SourceAuth,
   buildInputs?: BuildInputs,
   guest = false,
+  automatic?: AutomaticArguments,
+  /** Fails before the build what could not be deployed after it. */
+  check?: (
+    compose: unknown,
+    files: Record<string, boolean>,
+    directory: string,
+  ) => Promise<void>,
 ) {
   await mkdir(config.deploymentsDir, { recursive: true })
   const directory = await mkdtemp(
@@ -208,6 +231,72 @@ export async function sandboxBuild(
       source = undefined
     }
     step('build')
+    if ((automatic || check) && !checkout && job.config.kind !== 'static') {
+      let names: string[] | undefined, found: any
+      try {
+        source = (
+          await engine(
+            config.dockerSocket,
+            'POST',
+            `/containers/create?name=${name}-inspect`,
+            helperSpec(
+              job,
+              config,
+              project,
+              network,
+              volume,
+              labels,
+              false,
+              'inspect',
+            ),
+          )
+        ).Id
+        await runHelper(source!, 'Inspect')
+        await docker(
+          ['cp', `${source}:/workspace/output/inspected.json`, directory],
+          () => {},
+        )
+        found = JSON.parse(
+          await readFile(join(directory, 'inspected.json'), 'utf8'),
+        )
+        names = askedNames(found.names)
+      } catch {
+        signal.throwIfAborted()
+        log('The repository could not be looked through before the build.\n')
+      }
+      if (source)
+        await engine(
+          config.dockerSocket,
+          'DELETE',
+          `/containers/${source}?force=true&v=true`,
+        )
+      source = undefined
+      if (check && found?.compose)
+        await check(found.compose, found.files ?? {}, directory)
+      if (names && automatic) {
+        automatic.found(names)
+        const given = names.filter((key) =>
+          Object.hasOwn(automatic.values, key),
+        )
+        if (given.length) {
+          log(
+            `The Dockerfile asks for ${given.join(', ')}, so the build gets ${given.length === 1 ? 'this variable' : 'these variables'} too.\n`,
+          )
+          job = {
+            ...job,
+            config: {
+              ...job.config,
+              build_arguments: {
+                ...Object.fromEntries(
+                  given.map((key) => [key, automatic.values[key]!]),
+                ),
+                ...job.config.build_arguments,
+              },
+            },
+          }
+        }
+      }
+    }
     builder = (
       await engine(
         config.dockerSocket,
@@ -295,6 +384,8 @@ export async function sandboxBuild(
             `/containers/${id}?force=true&v=true`,
           )
         } catch (error) {
+          // Anything left is found again by `cleanupExpiredBuilds`.
+          if (stillRemoving(error)) continue
           log(
             `\nBuild container cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}\n`,
           )
@@ -346,11 +437,16 @@ export async function cleanupExpiredBuilds(
       !old(container.Created * 1000)
     )
       continue
-    await call(
-      config.dockerSocket,
-      'DELETE',
-      `/containers/${container.Id}?force=true&v=true`,
-    )
+    try {
+      await call(
+        config.dockerSocket,
+        'DELETE',
+        `/containers/${container.Id}?force=true&v=true`,
+      )
+    } catch (error) {
+      if (stillRemoving(error)) continue
+      throw error
+    }
     log('Removed an expired build container.\n')
   }
   const volumes = await call(

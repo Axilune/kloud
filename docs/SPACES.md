@@ -39,6 +39,8 @@ The server enforces these rules when it starts a container, whoever wrote the se
 - reach other apps, the server itself, or private addresses such as your home network and cloud metadata
 - join networks or volumes of other projects, or carry labels that Kloud trusts
 
+A Compose file that asks for any of this is refused before it is built. `dokploy-network` is the exception: Kloud gives the app a network of its own instead, so files from Dokploy work as they are.
+
 The internet, DNS, other containers of the same app and visitors through the proxy work normally. Commands in a Dockerfile run under the same network rules. The rules live in a small container named `kloud-guest-guard`, which uses nftables on the server.
 
 A server needs a connector with the `restricted-v1` capability before a space can use it.

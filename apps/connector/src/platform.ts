@@ -238,6 +238,17 @@ export async function executeServiceRun(
       rollout,
       job.source_auth,
       desired.build_inputs,
+      undefined,
+      Array.isArray(job.automatic_arguments)
+        ? {
+            values: Object.fromEntries(
+              Object.entries(desired.runtime.environment).filter(([key]) =>
+                job.automatic_arguments.includes(key),
+              ),
+            ),
+            found: (names) => (job.found_arguments = names),
+          }
+        : undefined,
     )
   }
   const directory = resolve(
@@ -359,6 +370,8 @@ export async function executeServiceRun(
     const source = join(directory, 'compose.yaml')
     const project = `kloud-${job.project}-${job.service}`
     log('Validating Compose definition.\n')
+    // Under this name `env_file: .env` finds the variables of the app.
+    const envFile = join(directory, '.env')
     await writeFile(
       source,
       guest
@@ -369,12 +382,12 @@ export async function executeServiceRun(
               desired.source.content,
               project,
               signal,
+              envFile,
             ),
           )
         : desired.source.content,
       { mode: 0o600 },
     )
-    const envFile = join(directory, 'runtime.env')
     await writeFile(
       envFile,
       formatComposeEnvironment(desired.runtime.environment),
@@ -514,12 +527,7 @@ export async function executeServiceRun(
   } finally {
     await rm(auth, { recursive: true, force: true })
     // Canonical runtime definitions can contain secrets; keep only encrypted API revisions.
-    for (const file of [
-      'guest.yaml',
-      'compose.yaml',
-      'runtime.json',
-      'runtime.env',
-    ])
+    for (const file of ['guest.yaml', 'compose.yaml', 'runtime.json', '.env'])
       await rm(join(directory, file), { force: true })
   }
 }
@@ -629,6 +637,7 @@ export async function serviceWorker(
           clearInterval(reporter)
           await report()
         }
+        if (job.found_arguments) result.build_arguments = job.found_arguments
         for (let attempt = 0; attempt < 5; attempt++) {
           try {
             await platformPost(config, `${job.id}/result`, result, signal)

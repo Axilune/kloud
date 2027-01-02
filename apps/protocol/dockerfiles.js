@@ -7,6 +7,23 @@ export const dockerfileFrameworks = {
 }
 export const packageManagers = ['pnpm', 'npm']
 
+/** The names a Dockerfile asks for with ARG. */
+export function dockerfileArguments(text) {
+  const names = new Set()
+  const joined = text
+    .replace(/^[ \t]*#.*$/gm, '')
+    .replace(/\\[ \t]*\r?\n(?:[ \t]*\r?\n)*/g, ' ')
+  for (const [, list] of joined.matchAll(/^[ \t]*ARG[ \t]+(.+)$/gim))
+    for (const entry of list
+      .replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, '')
+      .trim()
+      .split(/\s+/)) {
+      const name = entry.split('=')[0]
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) names.add(name)
+    }
+  return [...names]
+}
+
 export function dockerfileTemplate({ framework, manager, app = '.' }) {
   const pnpm = manager === 'pnpm'
   const folder = app === '.' ? '/app' : `/app/${app}`

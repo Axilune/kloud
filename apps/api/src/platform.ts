@@ -44,6 +44,7 @@ import { connectorRpc } from './connector-rpc.js'
 import { seal, unseal, redact } from './platform-secrets.js'
 import {
   applyVariableTypes,
+  automaticArguments,
   demandVariableTypes,
   liftBuildValues,
   pruneTypes,
@@ -164,6 +165,12 @@ platform.get(`${base}/configuration`, async (c) => {
       [c.req.param('project'), c.req.param('service')],
     )
   ).rows
+  const asked = (
+    await pool.query(
+      'SELECT r.build_arguments FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 AND r.build_arguments IS NOT NULL ORDER BY r.receipt_order DESC LIMIT 1',
+      [c.req.param('project'), c.req.param('service')],
+    )
+  ).rows[0]
   const access = await serviceAccess(c.get('user'), c.req.param('project'))
   const release = (
     await pool.query(
@@ -174,6 +181,8 @@ platform.get(`${base}/configuration`, async (c) => {
   return c.json({
     // Which container now runs each Compose service that was replaced.
     compose_targets: release?.targets ?? {},
+    // What the Dockerfile asked for with ARG when it was last built.
+    build_arguments: asked?.build_arguments ?? null,
     container: await containerName(
       pool,
       c.req.param('project'),
@@ -1467,7 +1476,9 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       [row.id],
     )
     const { encrypted_config, encrypted_dispatch_secrets, ...rest } = row
-    const desired = applyVariableTypes(unseal(encrypted_config))
+    const saved: PlatformConfig = unseal(encrypted_config)
+    const automatic_arguments = automaticArguments(saved)
+    const desired = applyVariableTypes(saved)
     let source_auth
     let site
     let guest
@@ -1551,6 +1562,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       ...rest,
       ...(await jobNames(db, row.project, row.service)),
       config: desired,
+      automatic_arguments,
       source_auth,
       site,
       ...(guest ? { guest } : {}),
@@ -1589,6 +1601,10 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
       uncertain: z.boolean().optional(),
       log: z.string().max(48000),
       artifacts: z.record(z.string(), z.string().max(500)).nullable(),
+      build_arguments: z
+        .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/))
+        .max(200)
+        .optional(),
     })
     .strict()
     .parse(await c.req.json())
@@ -1609,8 +1625,15 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
   }
   const safeLog = await safeRunLog(c.req.param('id'), result.log)
   await pool.query(
-    "UPDATE service_runs SET status=$1,log=$2,artifacts=$3,finished=now() WHERE id=$4 AND connector_id=$5 AND status='running'",
-    [result.status, safeLog, result.artifacts, c.req.param('id'), connector],
+    "UPDATE service_runs SET status=$1,log=$2,artifacts=$3,build_arguments=$6,finished=now() WHERE id=$4 AND connector_id=$5 AND status='running'",
+    [
+      result.status,
+      safeLog,
+      result.artifacts,
+      c.req.param('id'),
+      connector,
+      result.build_arguments ?? null,
+    ],
   )
   return c.json({ ok: true })
 })

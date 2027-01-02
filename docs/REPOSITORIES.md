@@ -82,7 +82,7 @@ Build paths must remain inside the checked-out repository, including after resol
 
 **Check repository** reads selected app/root package metadata and lockfile evidence at the selected branch. pnpm alone is not treated as evidence of Next.js. Review and edit the suggestion and add an appropriate `.dockerignore`. Suggestions are starting points and may require production command, adapter, platform or dependency changes. Workspace suggestions require root context. The build uses the exact commit, plus a Dockerfile saved in Kloud when you chose one.
 
-Give a variable the type **Build** or **Build and runtime** in the app's **Variables** tab for public framework inputs such as `NEXT_PUBLIC_*` or `VITE_*`. The Dockerfile must declare the corresponding `ARG`; deploy again to change baked-in values. Compose apps pass these to every service that is built, next to the build arguments in their own file. See [what a variable is used for](VARIABLES.md#what-a-variable-is-used-for).
+An automatic variable reaches the build when the Dockerfile has an `ARG` line with its name. Or give a variable the type **Build** or **Build and runtime** in the app's **Variables** tab for public framework inputs such as `NEXT_PUBLIC_*` or `VITE_*`. The Dockerfile must declare the corresponding `ARG`; deploy again to change baked-in values. Compose apps pass these to every service that is built, next to the build arguments in their own file. See [what a variable is used for](VARIABLES.md#what-a-variable-is-used-for).
 
 ## Private packages and registries
 

@@ -7,6 +7,7 @@ export class EnvironmentSyntaxError extends Error {
 }
 /** What the comment above a variable says for each type. */
 export const typeComments = {
+  auto: 'automatic',
   runtime: 'runtime',
   build: 'build',
   both: 'build, runtime',
@@ -136,7 +137,7 @@ export function formatEnvironment(values, types) {
       .map(
         ([key, value]) =>
           (types
-            ? `# kloud: ${typeComments[Object.hasOwn(types, key) ? types[key] : 'runtime']}\n`
+            ? `# kloud: ${typeComments[Object.hasOwn(types, key) ? types[key] : 'auto']}\n`
             : '') + `${key}=${JSON.stringify(value)}`,
       )
       .join('\n') + '\n'

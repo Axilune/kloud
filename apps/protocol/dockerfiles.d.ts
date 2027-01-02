@@ -5,6 +5,7 @@ export const dockerfileFrameworks: Record<
   { label: string; port: number | null }
 >
 export const packageManagers: PackageManager[]
+export function dockerfileArguments(text: string): string[]
 export function dockerfileTemplate(options: {
   framework: DockerfileFramework
   manager: PackageManager

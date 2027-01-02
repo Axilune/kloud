@@ -80,6 +80,7 @@ export const buildInputsSchema = z
  * mounted for the build and never become part of the image.
  */
 export const variableTypeSchema = z.enum([
+  'runtime',
   'build',
   'both',
   'secret',

@@ -1397,6 +1397,7 @@ test('a variable is for the build, for running or both, also by its comment', as
         runs: [],
         can_reveal: true,
         needs_deployment: false,
+        build_arguments: ['API_URL', 'NODE_VERSION'],
       },
       [`GET ${path}/configuration/${revision}`]: {
         connector_id: cloud,
@@ -1427,6 +1428,9 @@ test('a variable is for the build, for running or both, also by its comment', as
   await page.goto('/projects/shop/applications/worker?tab=variables')
   const used = page.getByRole('combobox', { name: 'Used for' })
   await expect(used).toHaveCount(2)
+  // The Dockerfile asks for it, and nobody chose something else.
+  await expect(used.first()).toContainText('Automatic: build and runtime')
+  await expect(page.getByText('Found for API_URL.')).toBeVisible()
   // A saved value comes from the server only when asked for, and can be edited.
   const value = page.getByLabel('Value', { exact: true }).first()
   await expect(value).toHaveValue('********')
@@ -1442,7 +1446,10 @@ test('a variable is for the build, for running or both, also by its comment', as
   await value.pressSequentially('/v2')
   await expect(value).toHaveValue('https://api.example.test/v2')
   await used.first().click()
-  await page.getByRole('option', { name: 'Build and runtime' }).first().click()
+  await page
+    .getByRole('option', { name: 'Build and runtime', exact: true })
+    .first()
+    .click()
   await page.getByRole('radio', { name: 'Developer .env' }).click()
   await page.getByRole('button', { name: 'Reveal variables' }).click()
   const text = page.getByLabel('Complete .env document')

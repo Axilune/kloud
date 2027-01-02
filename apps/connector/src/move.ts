@@ -152,15 +152,16 @@ export async function moveApp(config: ConnectorConfig, raw: unknown) {
       await mkdir(config.deploymentsDir, { recursive: true })
       const folder = await mkdtemp(join(config.deploymentsDir, 'move-'))
       try {
+        const env = join(folder, 'runtime.env')
         const model = await isolatedCompose(
           config,
           folder,
           move.compose.content,
           compose,
           signal,
+          env,
         )
         const file = join(folder, 'model.json')
-        const env = join(folder, 'runtime.env')
         await writeFile(file, JSON.stringify(model), { mode: 0o600 })
         await writeFile(
           env,

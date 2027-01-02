@@ -194,7 +194,8 @@ branch's latest head. Submodules, Git LFS, registry authentication inside the
 isolated builder, and untracked source files are not provisioned automatically.
 Compose interpolation happens in the helper using repository configuration;
 connector environment variables are never exposed. Service `env_file` files are
-resolved only during trusted runtime deployment. External runtime files must be
+resolved only during trusted runtime deployment, and `.env` stands for the variables of
+the app (see [Variables](VARIABLES.md#compose-apps)). External runtime files must be
 available to the connector at their declared absolute paths. Literal dollar signs
 are preserved between build and deployment configuration. Multi-platform Docker
 archive export is not supported; build for the target host. Use one self-contained

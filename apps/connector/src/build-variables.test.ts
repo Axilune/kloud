@@ -1,7 +1,9 @@
+import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   composeArguments,
+  composeAsks,
   composeVariables,
   ignoredMessage,
   ignoredVariables,
@@ -36,4 +38,31 @@ test('names the build variables that a Dockerfile does not ask for', () => {
   assert.deepEqual(ignored, { args: ['API'], secrets: ['npm'] })
   assert.match(ignoredMessage(ignored, false).join(), /ARG API"/)
   assert.deepEqual(ignoredMessage({ args: [], secrets: [] }, false), [])
+})
+test('finds what a Dockerfile asks for', () => {
+  const file = [
+    'ARG NODE=24',
+    'FROM node:$NODE',
+    '# ARG COMMENTED',
+    'ARG A="x y" B=\'1 2\' \\',
+    '  # a comment in between',
+    '',
+    '  C',
+    'arg D',
+    'RUN echo \\',
+    '  ARG NOT_THIS',
+    'RUN echo ARG NEITHER',
+    'ARG A',
+  ]
+  const names = ['NODE', 'A', 'B', 'C', 'D']
+  assert.deepEqual(dockerfileArguments(file.join('\n')), names)
+  assert.deepEqual(dockerfileArguments(file.join('\r\n')), names)
+  assert.deepEqual(dockerfileArguments('FROM nginx'), [])
+})
+test('a Compose service asks for what its file leaves open', () => {
+  const file = 'FROM node\nARG OWN\nARG BARE\nARG OPEN\nARG URL'
+  const args = { OWN: 'file', BARE: null, URL: 'https://${HOST}/$$PRICE' }
+  assert.deepEqual(composeAsks(args, file), ['BARE', 'OPEN', 'HOST'])
+  assert.deepEqual(composeAsks(['URL=${API:-x}'], 'ARG URL'), ['API'])
+  assert.deepEqual(composeAsks(undefined, 'ARG URL'), ['URL'])
 })

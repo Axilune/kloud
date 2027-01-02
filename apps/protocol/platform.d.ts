@@ -17,7 +17,8 @@ export interface BuildInputs {
   registries: { server: string; username: string; password: string }[]
 }
 export const buildInputsSchema: z.ZodType<BuildInputs>
-export type VariableType = 'build' | 'both' | 'secret' | 'secret-both'
+export type VariableType =
+  'runtime' | 'build' | 'both' | 'secret' | 'secret-both'
 export const variableTypeSchema: z.ZodType<VariableType>
 export interface DeploymentPolicy {
   strategy: 'blue-green' | 'stop-first'
@@ -61,7 +62,10 @@ export interface PlatformConfig {
     | { type: 'compose'; content: string }
     | { type: 'static'; release: string; spa: boolean }
   runtime: RuntimeConfig
-  /** Variables that are not only for the running app. */
+  /**
+   * When a variable is used, if a person chose that. The others are for the
+   * running app, and for the build if the Dockerfile asks for them.
+   */
   variable_types?: Record<string, VariableType>
 }
 export interface Domain {

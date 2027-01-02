@@ -7,6 +7,7 @@ import { guestSchema, type Guest } from '@kloud/protocol/spaces'
 import type { RuntimeConfig } from '@kloud/protocol/platform'
 import type { ConnectorConfig } from './config.js'
 import { dockerHost, engine, runCommand } from './deployment-process.js'
+import { environmentFiles } from './environment-files.js'
 import { dockerTools } from './mesh.js'
 import { guestBridge } from './guest-node.js'
 
@@ -280,6 +281,12 @@ export function guestCompose(
   model.networks ??= {}
   for (const [key, raw] of Object.entries(model.networks) as [string, any][]) {
     const network = raw ?? {}
+    // Dokploy reaches its apps through this one. Here the proxy comes to the
+    // app, so its services only need it to find each other.
+    if (network.external && network.name === 'dokploy-network') {
+      delete network.external
+      delete network.name
+    }
     if (network.external) {
       if (network.name !== databaseNetwork(networkOf(owner)))
         throw new Error(`This space cannot join the network ${network.name}`)
@@ -316,6 +323,11 @@ export function guestCompose(
       throw new Error(`Remove the fixed name of the volume ${key}`)
     model.volumes[key] = { name }
   }
+  // Kloud's own build already puts these on the services.
+  const ownLabels: Record<string, string> = {
+    'kloud.project': owner.project,
+    'kloud.application': owner.service,
+  }
   const services = Object.entries(model.services ?? {}) as [string, any][]
   if (guest.memory_mb !== null && services.length > 20)
     throw new Error('A shared space can run 20 services in one app')
@@ -328,8 +340,9 @@ export function guestCompose(
     only(service, [...serviceKeys], where)
     for (const key of Object.keys(service))
       if (!serviceKeys.has(key)) delete service[key]
-    for (const label of Object.keys(service.labels ?? {}))
-      if (reserved(label)) throw new Error(`The label ${label} is reserved`)
+    for (const [label, value] of Object.entries(service.labels ?? {}))
+      if (reserved(label) && ownLabels[label] !== value)
+        throw new Error(`The label ${label} is reserved`)
     for (const option of service.security_opt ?? [])
       if (!/^no-new-privileges(:true)?$/.test(option))
         throw new Error(`A shared space cannot use "${option}" in ${where}`)
@@ -403,11 +416,7 @@ export function guestCompose(
         driver: 'json-file',
         options: { 'max-size': '10m', 'max-file': '3' },
       },
-      labels: {
-        ...service.labels,
-        'kloud.project': owner.project,
-        'kloud.application': owner.service,
-      },
+      labels: { ...service.labels, ...ownLabels },
     })
     delete service.mem_reservation
   }
@@ -444,6 +453,8 @@ export async function isolatedCompose(
   content: string,
   project: string,
   signal: AbortSignal,
+  /** The file with the variables of the app, which `.env` stands for. */
+  own: string,
 ) {
   const docker = ['--host', dockerHost(config.dockerSocket)]
   const file = join(directory, 'guest.yaml')
@@ -493,7 +504,17 @@ export async function isolatedCompose(
     }).catch(() => {
       throw new Error(`Compose cannot read this file: ${output.trim()}`)
     })
-    return demandSelfContained(JSON.parse(text))
+    return demandSelfContained(
+      await environmentFiles(JSON.parse(text), {
+        root: '/tmp',
+        folders: ['.'],
+        own,
+        find: async () => null,
+        guest: true,
+        place: 'this app',
+      }),
+      true,
+    )
   } finally {
     await engine(
       config.dockerSocket,
@@ -503,8 +524,11 @@ export async function isolatedCompose(
   }
 }
 
-/** Refuses what makes Compose read files when the model is resolved. */
-export function demandSelfContained(model: any) {
+/**
+ * Refuses what makes Compose read files when the model is resolved.
+ * `environmentFiles` has to check `env_file` before it is let through.
+ */
+export function demandSelfContained(model: any, checkedFiles = false) {
   for (const key of ['include', 'secrets', 'configs'])
     if (!empty(model[key]))
       throw new Error(`A shared space cannot use "${key}" in Compose`)
@@ -512,7 +536,11 @@ export function demandSelfContained(model: any) {
     string,
     any,
   ][])
-    for (const key of ['env_file', 'extends', 'label_file'])
+    for (const key of [
+      ...(checkedFiles ? [] : ['env_file']),
+      'extends',
+      'label_file',
+    ])
       if (!empty(service[key]))
         throw new Error(
           `A shared space cannot use "${key}" in the service ${name}. Set the values in the app instead.`,
