@@ -654,7 +654,7 @@ function ServiceRights({
             <TableRow>
               <TableHead className="w-[30%]">App</TableHead>
               {rights.map((right) => (
-                <TableHead key={right.capability} className="text-center">
+                <TableHead key={right.capability} className="px-3! text-center">
                   {right.label}
                 </TableHead>
               ))}
@@ -669,10 +669,7 @@ function ServiceRights({
                 {rights.map(({ capability, label }) => {
                   const everywhere = row.slug !== null && has(capability, null)
                   return (
-                    <TableCell
-                      key={capability}
-                      className="text-center last:pr-3"
-                    >
+                    <TableCell key={capability} className="px-3! text-center">
                       <Checkbox
                         aria-label={`${label}: ${row.name}`}
                         className="align-middle"

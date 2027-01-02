@@ -113,7 +113,13 @@ export function CommandMenu({
     icon: ReactNode,
     onSelect: () => void,
   ) => (
-    <CommandItem key={value} value={value} disabled={busy} onSelect={onSelect}>
+    <CommandItem
+      key={value}
+      value={value}
+      disabled={busy}
+      onSelect={onSelect}
+      className="[&_.lucide]:size-4 [&_.lucide]:shrink-0 [&_.lucide]:text-muted-foreground"
+    >
       {icon}
       <span className="min-w-0 truncate">{label}</span>
       <span className="ml-auto shrink-0 text-[12.5px] text-dim">{hint}</span>
