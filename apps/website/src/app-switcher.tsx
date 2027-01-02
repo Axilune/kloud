@@ -8,7 +8,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react'
-import { StateIcon } from './components/state-mark'
+import { StateIcon, type State } from './components/state-mark'
 import {
   Command,
   CommandEmpty,
@@ -371,6 +371,43 @@ export function ProjectSwitcher({
       label="Find a project"
       groups={groups}
       page={project}
+    >
+      <NameButton name={title} />
+    </Switcher>
+  )
+}
+
+/** The name of a server, which opens a list of the others. */
+export function ServerSwitcher({
+  servers,
+  current,
+  title,
+  tab,
+}: {
+  servers: { id: string; name: string; state: State; hint?: string }[]
+  current: string
+  title: string
+  tab?: string
+}) {
+  if (servers.length < 2) return title
+  return (
+    <Switcher
+      label="Find a server"
+      name={title}
+      groups={[
+        {
+          entries: servers.map((server) => ({
+            key: server.id,
+            name: server.name,
+            hint: server.hint,
+            icon: <StateIcon state={server.state} />,
+            to: `/servers/${server.id}`,
+            search: tab ? { tab } : {},
+            here: server.id === current,
+          })),
+        },
+      ]}
+      page={`${current} ${tab}`}
     >
       <NameButton name={title} />
     </Switcher>
