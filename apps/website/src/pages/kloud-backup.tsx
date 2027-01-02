@@ -15,8 +15,20 @@ import {
 } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { Switch } from '../components/ui/switch'
-import { Facts, Row, RowList, Section } from '../page'
-import { Card } from '../components/ui/card'
+import { useConfirmation } from '../components/ui/confirmation-dialog'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/table'
+import { Badge } from '../components/ui/badge'
+import { Callout } from '../components/callout'
+import { SettingRow } from '../components/setting-row'
+import { Columns, Nothing, Section } from '../page'
+import { Card, TableCard } from '../components/ui/card'
 import { useAction } from '../use-action'
 import { Modal, storageFields } from './database-backups'
 
@@ -58,248 +70,352 @@ const copyStates = {
   failed: 'did not work',
 }
 
+const restoreCommand =
+  'docker compose -f compose.dashboard.yaml run --rm restore FILE'
+
+interface Opened {
+  step: 'code' | 'plan'
+  encrypted?: boolean
+  s3?: boolean
+}
 export function KloudBackup() {
   const [turn, setTurn] = useState(0)
   const { data, error } = useLive<Overview>('/kloud-backup', turn)
   const action = useAction(() => setTurn((n) => n + 1))
-  const [dialog, setDialog] = useState<'setup' | 'change' | 'code'>()
+  const { confirm, confirmationDialog } = useConfirmation()
+  const [dialog, setDialog] = useState<Opened>()
   const close = () => {
     setDialog(undefined)
     setTurn((n) => n + 1)
   }
   const plan = data?.settings
   const running = data?.backups.some((item) => item.state === 'running')
-  const places = [
-    ...(data?.servers ?? [])
-      .filter((item) => plan?.servers.includes(item.id))
-      .map((item) => item.name),
-    ...(plan?.s3 ? [`S3 (${plan.s3.bucket})`] : []),
-  ]
+  const servers = (data?.servers ?? [])
+    .filter((item) => plan?.servers.includes(item.id))
+    .map((item) => item.name)
   return (
     <>
+      {confirmationDialog}
       <ErrorMessage message={error || action.error} />
       {data && !plan && (
-        <Card>
-          <h2>Back up Kloud itself</h2>
-          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+        <Nothing title="Back up Kloud itself">
+          <p className="max-w-[60ch] text-[13px] text-muted-foreground">
             Projects, domains, settings, people and saved passwords are in the
             database of Kloud. With a daily backup on another server you can
             bring all of it back on a new machine. The files and databases of
             your apps are not part of it.
           </p>
-          <Button
-            variant="primary"
-            className="self-start"
-            onClick={() => setDialog('setup')}
-          >
+          <Button variant="primary" onClick={() => setDialog({ step: 'code' })}>
             Set up backups
           </Button>
-        </Card>
+        </Nothing>
       )}
       {plan && (
         <>
           {data.problem && (
-            <Alert
-              variant={
-                data.problem.level === 'problem' ? 'destructive' : 'default'
+            <Callout
+              tone={data.problem.level === 'problem' ? 'danger' : 'warning'}
+              title={data.problem.title}
+            >
+              {data.problem.detail}
+            </Callout>
+          )}
+          <Columns side={<BringBack />}>
+            <Section
+              title="Kloud itself"
+              description="Your settings, accounts, servers and saved passwords. Not the data of your apps."
+              action={
+                <Button onClick={() => setDialog({ step: 'plan' })}>
+                  Change
+                </Button>
               }
             >
-              <AlertTitle>{data.problem.title}</AlertTitle>
-              <AlertDescription>{data.problem.detail}</AlertDescription>
-            </Alert>
-          )}
-          <Section
-            title="Every day"
-            beside={
-              <Switch
-                aria-label="Back up Kloud every day"
-                checked={plan.enabled}
-                disabled={!!action.busy}
-                onCheckedChange={(enabled) =>
-                  void action.run('toggle', () => save({ ...plan, enabled }))
-                }
-              />
-            }
-            action={
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={() => setDialog('code')}>Encryption</Button>
-                <Button onClick={() => setDialog('change')}>Change</Button>
-              </div>
-            }
-          >
-            <Card>
-              <Facts
-                items={[
-                  [
-                    'Next one',
+              <Card size="flush" className="divide-y divide-border *:p-[18px]">
+                <SettingRow
+                  title={`Every day at ${plan.time}`}
+                  detail={`In the time of ${plan.timezone}. Keeps the last ${plan.keep}. ${
                     plan.enabled
-                      ? new Date(plan.next_run).toLocaleString()
-                      : 'Turned off',
-                  ],
-                  [
-                    'Copies',
-                    places.length
-                      ? places.join(', ')
-                      : 'Only on this server. If it is lost, so are the backups.',
-                  ],
-                  ['Kept', `The last ${plan.keep}`],
-                  [
-                    'Encryption',
+                      ? `Next one ${moment(plan.next_run)}.`
+                      : 'Turned off.'
+                  }`}
+                  checked={plan.enabled}
+                  disabled={!!action.busy}
+                  onChange={(enabled) =>
+                    void action.run('toggle', () => save({ ...plan, enabled }))
+                  }
+                />
+                <SettingRow
+                  title="Encrypted"
+                  detail={
                     plan.encrypted
-                      ? 'On. Only your recovery code opens them.'
-                      : 'Off. Anyone with a file can read all saved passwords.',
-                  ],
-                ]}
-              />
-            </Card>
-          </Section>
-          <Section
-            title="Backups"
-            description="Kloud restores every backup into a temporary database and counts all rows before it calls it good."
-            action={
-              <Button
-                variant="primary"
-                disabled={!!action.busy || running}
-                onClick={() =>
-                  void action.run('run', () => api('/kloud-backup/run', 'POST'))
-                }
-              >
-                Back up now
-              </Button>
-            }
-          >
-            {data.backups.length ? (
-              <RowList>
-                {data.backups.map((item) => (
-                  <Row
-                    key={item.id}
-                    title={new Date(item.created).toLocaleString()}
-                    detail={
-                      <>
-                        <StateMark
-                          state={
-                            item.state === 'complete'
-                              ? 'running'
-                              : item.state === 'running'
-                                ? 'deploying'
-                                : 'failed'
-                          }
-                          label={
-                            item.state === 'complete'
-                              ? `Restored as a test, all ${item.rows?.toLocaleString()} rows are there`
-                              : item.state === 'running'
-                                ? 'Being made and tested'
-                                : 'Did not work'
-                          }
-                        />
-                        {item.size !== null && (
-                          <span className="block">
-                            {bytes(item.size)}.{' '}
-                            {!item.encrypted && (
-                              <span className="text-status-warning">
-                                Not encrypted.{' '}
-                              </span>
-                            )}
-                            {item.copies
-                              .map(
-                                (copy) =>
-                                  `${copy.name}: ${copyStates[copy.state]}`,
-                              )
-                              .join(', ')}
-                          </span>
-                        )}
-                        {[
-                          item.error,
-                          ...item.copies.map(
-                            (copy) =>
-                              copy.error && `${copy.name}: ${copy.error}`,
-                          ),
-                        ]
-                          .filter(Boolean)
-                          .map((text) => (
-                            <span
-                              key={text}
-                              className="block text-status-danger"
-                            >
-                              {text}
-                            </span>
-                          ))}
-                      </>
-                    }
-                  >
-                    {item.state === 'complete' && item.kept && (
-                      <Button asChild>
-                        <a
-                          href={organizationApiPath(
-                            `/kloud-backup/${item.id}/file`,
-                          )}
-                          download
-                        >
-                          <Download aria-hidden="true" />
-                          Download
-                        </a>
-                      </Button>
-                    )}
-                  </Row>
-                ))}
-              </RowList>
-            ) : (
-              <p className="text-[13px] text-dim">No backups yet.</p>
-            )}
-          </Section>
-          <Section
-            title="Bring Kloud back on a new server"
-            description="You need one backup file, and its recovery code if it is encrypted."
-          >
-            <ol className="m-0 flex max-w-[72ch] list-decimal flex-col gap-2 pl-5 text-[13px] text-muted-foreground">
-              <li>
-                Get a backup file from S3, from your downloads, or from another
-                server, where it is in the folder{' '}
-                <code>/var/lib/kloud/backups/kloud-itself</code>.
-              </li>
-              <li>
-                Put it on the new server, in the same folder as{' '}
-                <code>compose.dashboard.yaml</code>.
-              </li>
-              <li>
-                Run{' '}
-                <code className="break-words">
-                  docker compose -f compose.dashboard.yaml run --rm restore FILE
-                </code>{' '}
-                with the name of the file. It asks for the recovery code if it
-                needs one, and tells you what to do next.
-              </li>
-              <li>
-                Point the domain of the dashboard at the new server. Your other
-                servers then connect again by themselves.
-              </li>
-            </ol>
-          </Section>
+                      ? 'Opens only with your recovery code. Without it, nobody can read a backup.'
+                      : 'Off. Anyone with a file can read all saved passwords.'
+                  }
+                  checked={plan.encrypted}
+                  disabled={!!action.busy}
+                  onChange={(encrypted) =>
+                    setDialog({ step: 'code', encrypted })
+                  }
+                >
+                  {plan.encrypted && (
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setDialog({ step: 'code', encrypted: true })
+                      }
+                    >
+                      New code
+                    </Button>
+                  )}
+                </SettingRow>
+                <SettingRow
+                  title="Also keep a copy in S3"
+                  detail={
+                    plan.s3
+                      ? `In ${plan.s3.bucket} at ${plan.s3.endpoint}.`
+                      : servers.length
+                        ? 'A place that none of your servers can take down with it.'
+                        : 'Without another place, they are lost together with the server.'
+                  }
+                  checked={!!plan.s3}
+                  disabled={!!action.busy}
+                  onChange={async (on) => {
+                    if (on) setDialog({ step: 'plan', s3: true })
+                    else if (
+                      await confirm({
+                        title: 'Stop keeping copies in S3?',
+                        description: `New backups no longer go to ${plan.s3?.bucket}, and Kloud forgets its keys. ${
+                          servers.length
+                            ? `They are still copied to ${servers.join(', ')}.`
+                            : 'They then stay only on the server of Kloud, and are lost together with it.'
+                        }`,
+                        actionLabel: 'Stop using S3',
+                        variant: 'destructive',
+                      })
+                    )
+                      void action.run('s3', () => save(plan, { s3: null }))
+                  }}
+                />
+                {!!servers.length && (
+                  <p className="text-[13px] text-muted-foreground">
+                    Also copied to {servers.join(', ')}.
+                  </p>
+                )}
+              </Card>
+            </Section>
+            <Section
+              title="Backups"
+              description="Kloud restores every backup into a temporary database and counts all rows before it calls it good."
+              action={
+                <Button
+                  variant="primary"
+                  disabled={!!action.busy || running}
+                  onClick={() =>
+                    void action.run('run', () =>
+                      api('/kloud-backup/run', 'POST'),
+                    )
+                  }
+                >
+                  Back up now
+                </Button>
+              }
+            >
+              {data.backups.length ? (
+                <TableCard>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Made</TableHead>
+                        <TableHead>Size</TableHead>
+                        <TableHead>Kept on</TableHead>
+                        <TableHead>
+                          <span className="sr-only">Actions</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {data.backups.map((item) => (
+                        <BackupRow key={item.id} item={item} />
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableCard>
+              ) : (
+                <Nothing title="No backups yet" />
+              )}
+            </Section>
+          </Columns>
         </>
       )}
       {dialog && data && (
         <Setup
           data={data}
-          step={dialog === 'change' ? 'plan' : 'code'}
+          step={dialog.step}
+          encrypt={dialog.encrypted}
+          withS3={dialog.s3}
           onClose={close}
-          onlyCode={dialog === 'code'}
+          onlyCode={!!plan && dialog.step === 'code'}
         />
       )}
     </>
   )
 }
-const save = ({ enabled, time, timezone, keep, servers }: Settings) =>
-  api('/kloud-backup', 'PUT', { enabled, time, timezone, keep, servers })
+const moment = (date: string) =>
+  new Date(date).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+function BackupRow({ item }: { item: Overview['backups'][number] }) {
+  const problems = [
+    item.error,
+    ...item.copies.map((copy) => copy.error && `${copy.name}: ${copy.error}`),
+  ].filter(Boolean)
+  return (
+    <TableRow>
+      <TableCell className="min-w-52 whitespace-normal">
+        <div className="font-semibold whitespace-nowrap">
+          {moment(item.created)}
+        </div>
+        <StateMark
+          className="mt-0.5 font-normal whitespace-normal"
+          state={
+            item.state === 'complete'
+              ? 'done'
+              : item.state === 'running'
+                ? 'deploying'
+                : 'failed'
+          }
+          label={
+            item.state === 'complete'
+              ? `Restored as a test, all ${item.rows?.toLocaleString()} rows are there`
+              : item.state === 'running'
+                ? 'Being made and tested'
+                : 'Did not work'
+          }
+        />
+        {item.size !== null && !item.encrypted && (
+          <span className="block text-[13px] text-status-warning">
+            Not encrypted.
+          </span>
+        )}
+        {problems.map((text) => (
+          <span
+            key={text}
+            className="block text-[13px] break-words text-status-danger"
+          >
+            {text}
+          </span>
+        ))}
+      </TableCell>
+      <TableCell className="text-muted-foreground">
+        {item.size !== null && bytes(item.size)}
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-wrap gap-1.5">
+          {item.state === 'complete' && item.kept && (
+            <Badge variant="secondary">This server</Badge>
+          )}
+          {item.copies.map((copy) => (
+            <Badge
+              key={copy.name}
+              variant={copy.state === 'complete' ? 'secondary' : 'outline'}
+            >
+              {copy.name}
+              {copy.state !== 'complete' && `: ${copyStates[copy.state]}`}
+            </Badge>
+          ))}
+        </div>
+      </TableCell>
+      <TableCell className="text-right">
+        {item.state === 'complete' && item.kept && (
+          <Button asChild size="sm">
+            <a
+              href={organizationApiPath(`/kloud-backup/${item.id}/file`)}
+              aria-label={`Download the backup of ${moment(item.created)}`}
+              download
+            >
+              <Download aria-hidden="true" />
+              Download
+            </a>
+          </Button>
+        )}
+      </TableCell>
+    </TableRow>
+  )
+}
+function BringBack() {
+  const [error, setError] = useState('')
+  return (
+    <Section
+      title="Bring Kloud back on a new server"
+      description="You need one backup file, and its recovery code if it is encrypted."
+    >
+      <Card>
+        <ol className="m-0 flex list-decimal flex-col gap-2.5 pl-5 text-[13px] text-muted-foreground">
+          <li>
+            Get a backup file from S3, from your downloads, or from another
+            server, where it is in the folder{' '}
+            <code className="break-words">
+              /var/lib/kloud/backups/kloud-itself
+            </code>
+            .
+          </li>
+          <li>
+            Put it on the new server, in the same folder as{' '}
+            <code className="break-words">compose.dashboard.yaml</code>.
+          </li>
+          <li>
+            Run <code className="break-words">{restoreCommand}</code> with the
+            name of the file. It asks for the recovery code if it needs one, and
+            tells you what to do next.
+          </li>
+          <li>
+            Point the domain of the dashboard at the new server. Your other
+            servers then connect again by themselves.
+          </li>
+        </ol>
+        <ErrorMessage message={error} />
+        <CopyButton
+          variant="secondary"
+          size="sm"
+          className="self-start"
+          text={restoreCommand}
+          label="Copy the command"
+          onError={setError}
+        >
+          Copy the command
+        </CopyButton>
+      </Card>
+    </Section>
+  )
+}
+const save = (
+  { enabled, time, timezone, keep, servers }: Settings,
+  more: { s3?: null } = {},
+) =>
+  api('/kloud-backup', 'PUT', {
+    enabled,
+    time,
+    timezone,
+    keep,
+    servers,
+    ...more,
+  })
 
 function Setup({
   data,
   step: first,
   onlyCode,
+  encrypt,
+  withS3,
   onClose,
 }: {
   data: Overview
   step: 'code' | 'plan'
   onlyCode: boolean
+  /** What someone just chose on the page, before it is saved. */
+  encrypt?: boolean
+  withS3?: boolean
   onClose: () => void
 }) {
   const plan = data.settings
@@ -308,11 +424,11 @@ function Setup({
   const [step, setStep] = useState(first),
     [code, setCode] = useState(''),
     [typed, setTyped] = useState(''),
-    [encrypted, setEncrypted] = useState(plan?.encrypted ?? true),
+    [encrypted, setEncrypted] = useState(encrypt ?? plan?.encrypted ?? true),
     [time, setTime] = useState(plan?.time ?? '03:00'),
     [keep, setKeep] = useState(String(plan?.keep ?? 14)),
     [servers, setServers] = useState<string[]>(plan?.servers ?? []),
-    [useS3, setUseS3] = useState(!!plan?.s3),
+    [useS3, setUseS3] = useState(withS3 ?? !!plan?.s3),
     [newS3, setNewS3] = useState(!plan?.s3),
     [values, setValues] = useState<Record<string, string>>({ prefix: 'kloud' })
   const { busy, error, run } = useAction(onClose)

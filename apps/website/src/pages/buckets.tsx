@@ -1,6 +1,6 @@
 /** Buckets and access keys of S3 storage, and how programs connect to it. */
 import { Link } from '@tanstack/react-router'
-import { Globe, Plus, Trash2 } from 'lucide-react'
+import { ExternalLink, Eye, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { parseEnvironment } from '@kloud/protocol/environment'
 import type { Domain, PlatformConfig } from '@kloud/protocol/platform'
@@ -26,7 +26,18 @@ import {
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
-import { Facts, Nothing, Row, RowList, Section } from '../page'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/table'
+import { Callout } from '../components/callout'
+import { StateMark } from '../components/state-mark'
+import { Card, TableCard } from '../components/ui/card'
+import { Columns, Facts, Nothing, Section } from '../page'
 import { useAction } from '../use-action'
 import { Secret } from './database'
 
@@ -34,12 +45,14 @@ type Bucket = S3Overview['buckets'][number]
 type Key = S3Overview['keys'][number]
 const files = (count: number) =>
   `${count.toLocaleString()} ${count === 1 ? 'file' : 'files'}`
-function describeKey({ access, custom }: Key) {
-  if (custom) return 'Rules that were set outside Kloud'
-  if (!access) return 'Everything, like the main login'
-  const what = access.write ? 'Read, add and delete files' : 'Only read files'
-  return `${what} in ${access.buckets ? access.buckets.join(', ') : 'all buckets'}`
-}
+const ability = ({ access, custom }: Key) =>
+  custom
+    ? 'Rules that were set outside Kloud'
+    : !access
+      ? 'Everything, like the main login'
+      : access.write
+        ? 'Read, add and delete files'
+        : 'Only read files'
 
 export function Buckets({
   base,
@@ -110,7 +123,13 @@ export function Buckets({
       )}
       <Section
         title="Buckets"
-        description="Kloud does not back up these files. Keep a copy of what you cannot lose somewhere else."
+        description={
+          <>
+            Sizes are counted every few minutes.
+            {data?.disk &&
+              ` The disk has ${bytes(data.disk.free)} of ${bytes(data.disk.total)} free.`}
+          </>
+        }
         action={
           data && (
             <Button variant="primary" onClick={() => setDialog('bucket')}>
@@ -120,69 +139,85 @@ export function Buckets({
           )
         }
       >
-        {data &&
-          (data.buckets.length ? (
-            <RowList>
-              {data.buckets.map((bucket) => (
-                <Row
-                  key={bucket.name}
-                  title={bucket.name}
-                  detail={
-                    bucket.deleting ? (
-                      'Being deleted, with its files'
-                    ) : (
-                      <>
-                        <span className="tabular-nums">
-                          {bytes(bucket.bytes)} in {files(bucket.files)}
-                        </span>
-                        {bucket.access === 'public'
-                          ? '. Anyone can open a file with its address.'
-                          : bucket.access === 'custom'
-                            ? '. Has its own rules for who can open it.'
-                            : '. Private.'}
-                      </>
-                    )
-                  }
-                >
-                  {!bucket.deleting && (
-                    <>
-                      <Button
-                        disabled={!!action.busy}
-                        onClick={() => void setPublic(bucket)}
-                      >
-                        {bucket.access === 'private' ? (
-                          <>
-                            <Globe aria-hidden="true" />
-                            Make public
-                          </>
-                        ) : (
-                          'Make private'
-                        )}
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        title="Delete"
-                        aria-label={`Delete ${bucket.name}`}
-                        disabled={!!action.busy}
-                        onClick={() => setDialog(bucket)}
-                      >
-                        <Trash2 aria-hidden="true" />
-                      </Button>
-                    </>
-                  )}
-                </Row>
-              ))}
-            </RowList>
-          ) : (
-            <Nothing title="No buckets yet" />
-          ))}
-        {data && (
-          <p className="text-[13px] text-dim tabular-nums">
-            Sizes are counted every few minutes.
-            {data.disk &&
-              ` The disk has ${bytes(data.disk.free)} of ${bytes(data.disk.total)} free.`}
-          </p>
+        {data && !data.buckets.length && <Nothing title="No buckets yet" />}
+        {!!data?.buckets.length && (
+          <TableCard>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Bucket</TableHead>
+                  <TableHead>Who can read it</TableHead>
+                  <TableHead className="text-right">Files</TableHead>
+                  <TableHead className="text-right">Size</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.buckets.map((bucket) => (
+                  <TableRow key={bucket.name}>
+                    <TableCell className="min-w-36 font-semibold break-all whitespace-normal">
+                      {bucket.name}
+                    </TableCell>
+                    <TableCell>
+                      {bucket.deleting ? (
+                        <StateMark
+                          state="deploying"
+                          label="Being deleted, with its files"
+                        />
+                      ) : bucket.access === 'public' ? (
+                        <StateMark
+                          state="warning"
+                          label="Anyone with the address"
+                        />
+                      ) : bucket.access === 'custom' ? (
+                        <StateMark state="warning" label="Has its own rules" />
+                      ) : (
+                        <StateMark
+                          state="done"
+                          label="Only with a key"
+                          className="text-foreground"
+                        />
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {bucket.files.toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {bytes(bucket.bytes)}
+                    </TableCell>
+                    <TableCell>
+                      {!bucket.deleting && (
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            disabled={!!action.busy}
+                            aria-label={`Make ${bucket.name} ${bucket.access === 'private' ? 'public' : 'private'}`}
+                            onClick={() => void setPublic(bucket)}
+                          >
+                            {bucket.access === 'private'
+                              ? 'Make public'
+                              : 'Make private'}
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            title="Delete"
+                            aria-label={`Delete ${bucket.name}`}
+                            disabled={!!action.busy}
+                            onClick={() => setDialog(bucket)}
+                          >
+                            <Trash2 aria-hidden="true" />
+                          </Button>
+                        </div>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableCard>
         )}
       </Section>
       <Section
@@ -192,43 +227,67 @@ export function Buckets({
           data &&
           reveal && (
             <Button onClick={() => setDialog('key')}>
-              <Plus aria-hidden="true" />
+              <KeyRound aria-hidden="true" />
               New key
             </Button>
           )
         }
       >
-        {data &&
-          (data.keys.length ? (
-            <RowList>
-              {data.keys.map((key) => (
-                <Row
-                  key={key.id}
-                  title={key.name || key.id}
-                  detail={
-                    <>
-                      <span className="block">{describeKey(key)}</span>
-                      <code className="text-[12.5px]">{key.id}</code>
-                    </>
-                  }
-                >
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    title="Delete"
-                    aria-label={`Delete the key ${key.name || key.id}`}
-                    disabled={!!action.busy}
-                    onClick={() => void removeKey(key)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                </Row>
-              ))}
-            </RowList>
-          ) : (
-            <Nothing title="No access keys yet" />
-          ))}
+        {data && !data.keys.length && <Nothing title="No access keys yet" />}
+        {!!data?.keys.length && (
+          <TableCard>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>For</TableHead>
+                  <TableHead>Can</TableHead>
+                  <TableHead>Buckets</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Actions</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.keys.map((key) => (
+                  <TableRow key={key.id}>
+                    <TableCell className="min-w-36 whitespace-normal">
+                      <div className="font-semibold break-words">
+                        {key.name || key.id}
+                      </div>
+                      <code className="text-[12.5px] break-all text-muted-foreground">
+                        {key.id}
+                      </code>
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {ability(key)}
+                    </TableCell>
+                    <TableCell className="min-w-32 break-words whitespace-normal text-muted-foreground">
+                      {!key.custom &&
+                        (key.access?.buckets?.join(', ') ?? 'All')}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        aria-label={`Delete the key ${key.name || key.id}`}
+                        disabled={!!action.busy}
+                        onClick={() => void removeKey(key)}
+                      >
+                        Delete
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableCard>
+        )}
       </Section>
+      {data && (
+        <Callout tone="warning" title="Kloud does not back up these files">
+          Keep a copy of what you cannot lose somewhere else.
+        </Callout>
+      )}
       {dialog === 'bucket' && <NewBucket path={path} onClose={close} />}
       {dialog === 'key' && data && (
         <NewKey path={path} buckets={data.buckets} onClose={close} />
@@ -537,131 +596,168 @@ export function S3Connect({
   const outside = at(s3Ports.files),
     consoles = at(s3Ports.console)
   const shared = s3Networks(networks)
-  const domainLink = (
+  const link = (to: string, text: string) => (
     <Link
       to="."
-      search={{ tab: 'domains' }}
+      search={{ tab: to } as never}
       className="text-primary hover:underline"
     >
-      Domains
+      {text}
     </Link>
   )
-  return (
-    <>
-      <ErrorMessage message={error || action.error} />
-      <Section
-        title="From your other apps"
-        description="For apps on the same server. The traffic never leaves it."
-      >
-        <Field>
-          <span className="text-sm font-medium">Address</span>
-          <Plain
-            value={`http://${container}:${s3Ports.files}`}
-            what="address for other apps"
-          />
-        </Field>
-        {!!shared.length && (
-          <p className="text-[13px] text-muted-foreground">
-            Add the network <code>{shared.join(', ')}</code> under Settings of
-            the app that connects.
-          </p>
-        )}
-      </Section>
-      <Section title="From the internet">
-        {outside.map((address) => (
-          <Plain key={address} value={address} what="public address" />
-        ))}
-        {domains && (
-          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-            {outside.length ? (
-              <>
-                A file in a public bucket is at{' '}
-                <code className="break-all">{outside[0]}/bucket/file</code>.
-                Links that expire need this address too.
-              </>
-            ) : (
-              <>
-                Not reachable. Add a domain for the files under {domainLink},
-                for public files, links that expire and servers elsewhere.
-              </>
-            )}
-          </p>
-        )}
-      </Section>
-      <Section title="What programs ask for">
-        <Facts
-          items={[
-            [
-              'Keys',
-              <Link
-                key="keys"
-                to="."
-                search={{ tab: 'buckets' }}
-                className="text-primary hover:underline"
-              >
-                Create one under Buckets
-              </Link>,
-            ],
-            ['Region', s3Region],
-            ['Address style', 'Path style, so "force path style" is on'],
-          ]}
-        />
-      </Section>
-      <Section
-        title="Web console"
-        description="A page of the storage itself, to browse files and change everything else."
-      >
+  const inside = `http://${container}:${s3Ports.files}`
+  const endpoint = outside[0] ?? inside
+  const side = (
+    <Section title="Web console">
+      <Card>
+        <p className="text-[13px] text-muted-foreground">
+          A page of the storage itself, to browse files and change everything
+          else.
+        </p>
         {consoles.map((address) => (
           <Button key={address} asChild className="self-start">
             <a href={address} target="_blank" rel="noreferrer">
-              <Globe aria-hidden="true" />
+              <ExternalLink aria-hidden="true" />
               Open {new URL(address).hostname}
             </a>
           </Button>
         ))}
         {domains && !consoles.length && (
-          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-            Not reachable. Add a domain under {domainLink} and choose Web
-            console to open it.
+          <p className="text-[13px] text-muted-foreground">
+            Not reachable. Add a domain under {link('domains', 'Domains')} and
+            choose Web console to open it.
           </p>
         )}
-        {reveal &&
-          (login ? (
-            <>
-              <Field>
-                <span className="text-sm font-medium">Username</span>
-                <Plain value={login.user} what="username" />
-              </Field>
-              <Field>
-                <span className="text-sm font-medium">Password</span>
-                <Secret value={login.password} what="password" />
-              </Field>
-              <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-                This login can do everything, so use a key from Buckets in your
-                programs.
+        {reveal && (
+          <>
+            <div className="border-t border-border pt-4">
+              <h3 className="font-semibold">The main login</h3>
+              <p className="mt-1 text-[13px] text-muted-foreground">
+                It can do everything, so use a key from Buckets in your
+                programs. You need it only for the web console.
               </p>
-            </>
-          ) : (
-            <Button
-              className="self-start"
-              disabled={!!action.busy}
-              onClick={() =>
-                void action.run('login', async () => {
-                  const { text } = await api<{ text: string }>(
-                    `${base}/variables/${revision}`,
-                  )
-                  const values = parseEnvironment(text)
-                  setLogin({
-                    user: values.MINIO_ROOT_USER ?? '',
-                    password: values.MINIO_ROOT_PASSWORD ?? '',
+            </div>
+            {login ? (
+              <>
+                <Field>
+                  <span className="text-sm font-medium">Username</span>
+                  <Plain value={login.user} what="username" />
+                </Field>
+                <Field>
+                  <span className="text-sm font-medium">Password</span>
+                  <Secret value={login.password} what="password" />
+                </Field>
+              </>
+            ) : (
+              <Button
+                className="self-start"
+                disabled={!!action.busy}
+                onClick={() =>
+                  void action.run('login', async () => {
+                    const { text } = await api<{ text: string }>(
+                      `${base}/variables/${revision}`,
+                    )
+                    const values = parseEnvironment(text)
+                    setLogin({
+                      user: values.MINIO_ROOT_USER ?? '',
+                      password: values.MINIO_ROOT_PASSWORD ?? '',
+                    })
                   })
-                })
-              }
-            >
-              Get the main login
-            </Button>
+                }
+              >
+                <Eye aria-hidden="true" />
+                Get the main login
+              </Button>
+            )}
+          </>
+        )}
+      </Card>
+    </Section>
+  )
+  return (
+    <>
+      <ErrorMessage message={error || action.error} />
+      <Columns side={side}>
+        <Section
+          title="What programs ask for"
+          description="The names differ a little between programs."
+          action={
+            domains && (
+              <CopyButton
+                variant="secondary"
+                size="sm"
+                label="Copy as .env"
+                onError={action.setError}
+                text={[
+                  `S3_ENDPOINT=${endpoint}`,
+                  `S3_REGION=${s3Region}`,
+                  'S3_BUCKET=',
+                  'S3_ACCESS_KEY_ID=',
+                  'S3_SECRET_ACCESS_KEY=',
+                  'S3_FORCE_PATH_STYLE=true',
+                ].join('\n')}
+              >
+                Copy as .env
+              </CopyButton>
+            )
+          }
+        >
+          <Card>
+            <Facts
+              items={[
+                !!domains && [
+                  'Endpoint',
+                  <code key="endpoint" className="break-all">
+                    {endpoint}
+                  </code>,
+                ],
+                ['Region', <code key="region">{s3Region}</code>],
+                ['Bucket', link('buckets', 'One from Buckets')],
+                [
+                  'Access key and secret',
+                  link('buckets', 'A key of its own for each program'),
+                ],
+                ['Path style', 'On'],
+              ]}
+            />
+          </Card>
+        </Section>
+        <Section
+          title="From your other apps"
+          description="For apps on the same server. The traffic never leaves it."
+        >
+          <Plain value={inside} what="address for other apps" />
+          {!!shared.length && (
+            <p className="text-[13px] text-muted-foreground">
+              Add the network <code>{shared.join(', ')}</code> under Settings of
+              the app that connects.
+            </p>
+          )}
+        </Section>
+        <Section title="From the internet">
+          {outside.map((address) => (
+            <Plain key={address} value={address} what="public address" />
           ))}
-      </Section>
+          {domains && !outside.length && (
+            <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+              Not reachable. Add a domain for the files under{' '}
+              {link('domains', 'Domains')}, for public files, links that expire
+              and servers elsewhere.
+            </p>
+          )}
+        </Section>
+        {outside[0] && (
+          <Section
+            title="A public file"
+            description="Anyone can open a file in a public bucket like this, without a key. Links that expire need this address too."
+          >
+            <Plain
+              value={`${outside[0]}/bucket/file`}
+              what="address of a public file"
+            />
+          </Section>
+        )}
+      </Columns>
     </>
   )
 }

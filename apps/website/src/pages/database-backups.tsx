@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { Download, RotateCcw, Trash2 } from 'lucide-react'
+import { Download, Ellipsis, LoaderCircle, Trash2, Upload } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   databaseEngines,
@@ -8,6 +8,9 @@ import {
 } from '@kloud/protocol/databases'
 import { api, organizationApiPath } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
+import { StateMark } from '../components/state-mark'
+import { Badge } from '../components/ui/badge'
+import { Card, TableCard } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button, Checkbox, Input } from '../components/ui/controls'
 import {
@@ -18,6 +21,12 @@ import {
   DialogTitle,
 } from '../components/ui/dialog'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu'
+import {
   Field,
   FieldDescription,
   FieldGroup,
@@ -26,7 +35,16 @@ import {
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
 import { Switch } from '../components/ui/switch'
-import { Row, RowList, Section } from '../page'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/table'
+import { cn } from '@/lib/utils'
+import { Columns, Facts, Nothing, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import { ago } from '../workspace'
 import { organizationSlug } from '../organization-switcher'
@@ -65,6 +83,8 @@ export interface Archive {
   id: string
   state: string
   destination_name: string
+  /** Gone when it was made by hand, or its schedule was deleted. */
+  policy?: string | null
   created: string
   metadata: {
     size?: number
@@ -103,6 +123,7 @@ export interface Detail {
     next_run: string
     config: {
       cron?: string
+      timezone?: string
       tables?: string[] | null
       destinations?: { destination: string; keep?: number }[]
     }
@@ -115,7 +136,7 @@ export interface Host {
 }
 
 /** Asks again until there is an answer, for work that a server does. */
-async function until<T>(
+export async function until<T>(
   load: () => Promise<T>,
   done: (value: T) => boolean,
   signal?: AbortSignal,
@@ -132,6 +153,105 @@ const few = (items: string[], most = 4) =>
     ? `${items.slice(0, most).join(', ')} and ${items.length - most} more`
     : items.join(', ')
 const one = (items: 'tables' | 'collections') => items.slice(0, -1)
+
+/** Copies of one moment, which one job made in up to two places. */
+export function madeBackups(detail?: Detail) {
+  const found = new Map<string, Archive[]>()
+  for (const item of detail?.archives ?? [])
+    if (item.state !== 'pruned')
+      found.set(item.created, [...(found.get(item.created) ?? []), item])
+  return [...found.values()]
+}
+type Day = { date: Date; state: 'made' | 'failed' | 'none' }
+/** What became of the backups of each day, the oldest first. */
+export function backupDays(detail: Detail, count = 14, now = new Date()) {
+  const key = (date: Date) => date.toDateString()
+  const made = new Set<string>(),
+    failed = new Set<string>()
+  // One that was deleted later was still made on its day.
+  for (const item of detail.archives)
+    if (!item.metadata.before_restore)
+      (item.state === 'failed' ? failed : made).add(key(new Date(item.created)))
+  for (const job of detail.jobs)
+    if (job.kind === 'backup' && job.state === 'failed')
+      failed.add(key(new Date(job.created)))
+  return Array.from({ length: count }, (_, index): Day => {
+    const date = new Date(now)
+    date.setDate(date.getDate() - (count - 1 - index))
+    return {
+      date,
+      state: failed.has(key(date))
+        ? 'failed'
+        : made.has(key(date))
+          ? 'made'
+          : 'none',
+    }
+  })
+}
+/** One bar for each day. The shape says the same as the colour. */
+export function BackupDays({
+  detail,
+  size = 'small',
+}: {
+  detail: Detail
+  size?: 'small' | 'large'
+}) {
+  const days = backupDays(detail)
+  const count = (state: Day['state']) =>
+    days.filter((day) => day.state === state).length
+  const named = (day: Day) =>
+    day.date.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  const broken = days.filter((day) => day.state === 'failed')
+  const text = [
+    `${count('made')} ${count('made') === 1 ? 'day' : 'days'} with a backup`,
+    broken.length && `did not work on ${broken.map(named).join(', ')}`,
+    count('none') && `${count('none')} without one`,
+  ]
+    .filter(Boolean)
+    .join(', ')
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div
+        role="img"
+        aria-label={`Last 14 days: ${text}`}
+        className={cn('flex', size === 'large' ? 'gap-1.5' : 'gap-[3px]')}
+      >
+        {days.map((day) => (
+          <span
+            key={day.date.toDateString()}
+            title={`${named(day)}: ${
+              day.state === 'made'
+                ? 'made'
+                : day.state === 'failed'
+                  ? 'did not work'
+                  : 'none'
+            }`}
+            className={cn(
+              'rounded-[2px] border',
+              size === 'large' ? 'h-8 flex-1' : 'h-5 w-2',
+              day.state === 'made'
+                ? 'border-primary bg-primary'
+                : day.state === 'failed'
+                  ? 'border-status-danger'
+                  : 'border-border',
+            )}
+          />
+        ))}
+      </div>
+      {size === 'large' && (
+        <div className="flex justify-between gap-3 text-[12.5px] text-muted-foreground">
+          <span>{named(days[0]!)}</span>
+          {!!broken.length && (
+            <span className="text-center text-status-danger">
+              Did not work on {broken.map(named).join(', ')}
+            </span>
+          )}
+          <span>Today</span>
+        </div>
+      )}
+    </div>
+  )
+}
 
 export function DatabaseBackups({
   project,
@@ -158,20 +278,24 @@ export function DatabaseBackups({
   const action = useAction(refresh)
   const { confirm, confirmationDialog } = useConfirmation()
   const [dialog, setDialog] = useState<
-    'backup' | 'schedule' | 'place' | 'upload' | Archive
+    'schedule' | 'place' | 'upload' | Archive[]
   >()
   const [place, setPlace] = useState<Place>()
   const [fetching, setFetching] = useState('')
   const abort = useRef<AbortController>(undefined)
   useEffect(() => () => abort.current?.abort(), [])
-  const places = (destinations ?? []).filter(
-    (item) => item.connector_id === resource.connector_id && !item.built_in,
+  const storages = (destinations ?? []).filter(
+    (item) =>
+      item.connector_id === resource.connector_id &&
+      !item.built_in &&
+      item.kind === 's3',
   )
   const nameOf = (id: string) =>
     destinations?.find((item) => item.id === id)?.name ?? 'a removed place'
-  const archives = (detail?.archives ?? []).filter(
-    (item) => item.state !== 'pruned',
-  )
+  const backups = madeBackups(detail)
+  const complete = backups
+    .flat()
+    .filter((archive) => archive.state === 'complete')
   const running = detail?.jobs.find(
     (job) =>
       ['backup', 'replace'].includes(job.kind) &&
@@ -207,140 +331,158 @@ export function DatabaseBackups({
         setFetching('')
       }
     })
+  const remove = async (archive: Archive) => {
+    if (
+      await confirm({
+        title: 'Delete this backup?',
+        description: `The backup of ${moment(archive.created)} is removed from ${archive.destination_name}. This cannot be undone.`,
+        actionLabel: 'Delete backup',
+        variant: 'destructive',
+      })
+    )
+      void action.run('remove', () =>
+        api(`${path}/archives/${archive.id}`, 'DELETE'),
+      )
+  }
   const what = (tables: string[] | null | undefined) =>
     tables ? `Only ${few(tables)}` : 'Everything'
-  return (
+  const side = (
     <>
-      {confirmationDialog}
-      <ErrorMessage message={action.error} />
       <Section
         title="Schedule"
         action={
           may.backup && (
-            <div className="flex flex-wrap gap-2">
-              {list?.can_destinations && (
-                <Button onClick={() => setDialog('place')}>
-                  Add a place for backups
-                </Button>
-              )}
-              <Button onClick={() => setDialog('schedule')}>
-                Add a schedule
-              </Button>
-            </div>
+            <Button size="sm" onClick={() => setDialog('schedule')}>
+              Add a schedule
+            </Button>
           )
         }
       >
-        {detail?.policies.length ? (
-          <RowList>
-            {detail.policies.map((policy) => (
-              <Row
-                key={policy.id}
-                title={policy.name}
-                detail={
-                  <>
-                    {what(policy.config.tables)}, on{' '}
-                    {policy.config.destinations
-                      ?.map(
-                        (item) =>
-                          nameOf(item.destination) +
-                          (item.keep ? ` (the last ${item.keep})` : ''),
-                      )
-                      .join(' and ')}
-                    .{' '}
-                    {policy.config.destinations?.some(
-                      (item) =>
-                        destinations?.find((d) => d.id === item.destination)
-                          ?.same_server,
-                    ) && (
-                      <span className="block text-status-warning">
-                        That storage runs on the same server as this database.
-                        If the server is lost, both are.
-                      </span>
-                    )}
-                    {policy.enabled
-                      ? `Next one ${new Date(policy.next_run).toLocaleString()}.`
-                      : 'Paused.'}
-                  </>
-                }
-              >
-                {may.backup && (
-                  <>
-                    <Switch
-                      aria-label={`Run ${policy.name} on schedule`}
-                      checked={policy.enabled}
-                      disabled={!!action.busy}
-                      onCheckedChange={(enabled) =>
-                        void action.run('policy', () =>
-                          api(`${path}/policies/${policy.id}`, 'PUT', {
-                            enabled,
-                          }),
-                        )
-                      }
-                    />
-                    <Button
-                      disabled={!!action.busy}
-                      onClick={() =>
-                        void action.run('backup', () =>
-                          api(`${path}/backups`, 'POST', {
-                            policy: policy.id,
-                            request_key: crypto.randomUUID(),
-                          }),
-                        )
-                      }
-                    >
-                      Run now
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Delete schedule"
-                      aria-label={`Delete schedule ${policy.name}`}
-                      disabled={!!action.busy}
-                      onClick={async () => {
-                        if (
-                          await confirm({
-                            title: `Delete the schedule ${policy.name}?`,
-                            description:
-                              'No new backups are made by it. The ones that exist stay until you delete them.',
-                            actionLabel: 'Delete schedule',
-                            variant: 'destructive',
-                          })
-                        )
-                          void action.run('remove', () =>
-                            api(`${path}/policies/${policy.id}`, 'DELETE'),
-                          )
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" />
-                    </Button>
-                  </>
-                )}
-              </Row>
-            ))}
-          </RowList>
-        ) : (
-          <p className="text-[13px] text-dim">
-            Nothing is backed up automatically yet.
-          </p>
+        {detail && !detail.policies.length && (
+          <Card>
+            <p className="text-[13px] text-muted-foreground">
+              Nothing is backed up automatically yet.
+            </p>
+          </Card>
         )}
+        {detail?.policies.map((policy) => (
+          <Card key={policy.id}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-[17px] leading-snug font-semibold">
+                  {policy.name}
+                </h3>
+                {policy.config.timezone && (
+                  <p className="mt-0.5 text-[13px] text-muted-foreground">
+                    In the time of {policy.config.timezone}
+                  </p>
+                )}
+              </div>
+              {may.backup && (
+                <Switch
+                  aria-label={`Run ${policy.name} on schedule`}
+                  checked={policy.enabled}
+                  disabled={!!action.busy}
+                  onCheckedChange={(enabled) =>
+                    void action.run('policy', () =>
+                      api(`${path}/policies/${policy.id}`, 'PUT', { enabled }),
+                    )
+                  }
+                />
+              )}
+            </div>
+            <Facts
+              items={[
+                [
+                  'Next one',
+                  policy.enabled ? moment(policy.next_run) : 'Paused',
+                ],
+                ['What', what(policy.config.tables)],
+                !!destinations && [
+                  'Kept on',
+                  policy.config.destinations?.map((item) => (
+                    <span key={item.destination} className="block">
+                      {nameOf(item.destination)}
+                      {item.keep ? `, the last ${item.keep}` : ', all of them'}
+                    </span>
+                  )),
+                ],
+              ]}
+            />
+            {policy.config.destinations?.some(
+              (item) =>
+                destinations?.find((d) => d.id === item.destination)
+                  ?.same_server,
+            ) && (
+              <p className="text-[13px] text-status-warning">
+                That storage runs on the same server as this database. If the
+                server is lost, both are.
+              </p>
+            )}
+            {may.backup && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  size="sm"
+                  disabled={!!action.busy}
+                  onClick={() =>
+                    void action.run('backup', () =>
+                      api(`${path}/backups`, 'POST', {
+                        policy: policy.id,
+                        request_key: crypto.randomUUID(),
+                      }),
+                    )
+                  }
+                >
+                  Run now
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="Delete schedule"
+                  aria-label={`Delete schedule ${policy.name}`}
+                  disabled={!!action.busy}
+                  onClick={async () => {
+                    if (
+                      await confirm({
+                        title: `Delete the schedule ${policy.name}?`,
+                        description:
+                          'No new backups are made by it. The ones that exist stay until you delete them.',
+                        actionLabel: 'Delete schedule',
+                        variant: 'destructive',
+                      })
+                    )
+                      void action.run('remove', () =>
+                        api(`${path}/policies/${policy.id}`, 'DELETE'),
+                      )
+                  }}
+                >
+                  <Trash2 aria-hidden="true" />
+                </Button>
+              </div>
+            )}
+          </Card>
+        ))}
       </Section>
-      {list?.can_destinations && places.some((item) => item.kind === 's3') && (
-        <Section title="Places for backups">
-          <RowList>
-            {places
-              .filter((item) => item.kind === 's3')
-              .map((item) => (
-                <Row key={item.id} title={item.name}>
+      {list?.can_destinations && (
+        <Section
+          title="Where backups go"
+          action={
+            <Button size="sm" onClick={() => setDialog('place')}>
+              Add a place
+            </Button>
+          }
+        >
+          {storages.length ? (
+            <RowList>
+              {storages.map((item) => (
+                <Row key={item.id} title={item.name} detail="S3 storage">
                   <Button
+                    size="sm"
                     disabled={!!action.busy}
+                    aria-label={`Change ${item.name}`}
                     onClick={() =>
                       void action.run('place', async () => {
-                        setPlace({
-                          id: item.id,
-                          ...(await api<Omit<Place, 'id'>>(
-                            `${base}/destinations/${item.id}`,
-                          )),
-                        })
+                        setPlace(await loadPlace(base, item.id))
                         setDialog('place')
                       })
                     }
@@ -349,113 +491,95 @@ export function DatabaseBackups({
                   </Button>
                 </Row>
               ))}
-          </RowList>
+            </RowList>
+          ) : (
+            <p className="text-[13px] text-muted-foreground">
+              Backups stay on the server of this database. An S3 storage keeps
+              them when that server is lost.
+            </p>
+          )}
         </Section>
       )}
-      <Section
-        title="Backups"
-        action={
-          <div className="flex flex-wrap gap-2">
-            {may.restore && (
+    </>
+  )
+  return (
+    <>
+      {confirmationDialog}
+      <ErrorMessage message={action.error} />
+      <Columns side={side}>
+        <Section
+          title="Backups"
+          action={
+            may.restore && (
               <Button onClick={() => setDialog('upload')}>
+                <Upload aria-hidden="true" />
                 Restore from a file
               </Button>
-            )}
-            {may.backup && (
-              <Button variant="primary" onClick={() => setDialog('backup')}>
-                Back up now
-              </Button>
-            )}
-          </div>
-        }
-      >
-        {running && (
-          <p role="status" className="text-[13px] text-muted-foreground">
-            {running.kind === 'backup'
-              ? 'A backup is being made.'
-              : 'A backup is being restored.'}
+            )
+          }
+        >
+          {running && (
+            <StateMark
+              state="deploying"
+              label={
+                running.kind === 'backup'
+                  ? 'A backup is being made'
+                  : 'A backup is being restored'
+              }
+            />
+          )}
+          {detail && !backups.length && <Nothing title="No backups yet" />}
+          {!!backups.length && (
+            <TableCard>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Made</TableHead>
+                    <TableHead>Size</TableHead>
+                    <TableHead>Kept on</TableHead>
+                    <TableHead>
+                      <span className="sr-only">State</span>
+                    </TableHead>
+                    <TableHead>
+                      <span className="sr-only">Actions</span>
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {backups.map((copies) => (
+                    <BackupRow
+                      key={copies[0]!.created}
+                      copies={copies}
+                      what={what}
+                      may={may}
+                      busy={!!action.busy}
+                      fetching={fetching}
+                      onRestore={setDialog}
+                      onDownload={download}
+                      onDelete={(archive) => void remove(archive)}
+                    />
+                  ))}
+                </TableBody>
+              </Table>
+            </TableCard>
+          )}
+          <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+            {!!complete.length &&
+              `These take ${bytes(
+                complete.reduce(
+                  (sum, archive) => sum + (archive.metadata.size ?? 0),
+                  0,
+                ),
+              )} together. `}
+            {may.restore &&
+              'A restore first shows what it replaces, and keeps what was there as a backup. '}
+            {!engine.items &&
+              `${engine.label} is always backed up and restored as a whole. It has no tables to choose from.`}
           </p>
-        )}
-        {archives.length ? (
-          <RowList>
-            {archives.map((archive) => (
-              <Row
-                key={archive.id}
-                title={new Date(archive.created).toLocaleString()}
-                detail={
-                  <>
-                    {archive.metadata.before_restore && 'Before a restore. '}
-                    {archive.state === 'complete'
-                      ? `${what(archive.metadata.partial ? archive.metadata.items : null)}, ${bytes(archive.metadata.size ?? 0)}, on ${archive.destination_name}`
-                      : `Did not work, on ${archive.destination_name}`}
-                    {archive.metadata.error && (
-                      <span className="block text-status-danger">
-                        {archive.metadata.error}
-                      </span>
-                    )}
-                  </>
-                }
-              >
-                {archive.state === 'complete' && may.restore && (
-                  <>
-                    <Button onClick={() => setDialog(archive)}>
-                      <RotateCcw aria-hidden="true" />
-                      Restore
-                    </Button>
-                    <Button
-                      disabled={!!action.busy}
-                      onClick={() => download(archive)}
-                    >
-                      <Download aria-hidden="true" />
-                      {fetching === archive.id ? 'Fetching…' : 'Download'}
-                    </Button>
-                  </>
-                )}
-                {archive.state === 'complete' && may.backup && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    title="Delete backup"
-                    aria-label={`Delete backup of ${new Date(archive.created).toLocaleString()}`}
-                    disabled={!!action.busy}
-                    onClick={async () => {
-                      if (
-                        await confirm({
-                          title: 'Delete this backup?',
-                          description: `The backup of ${new Date(archive.created).toLocaleString()} is removed from ${archive.destination_name}. This cannot be undone.`,
-                          actionLabel: 'Delete backup',
-                          variant: 'destructive',
-                        })
-                      )
-                        void action.run('remove', () =>
-                          api(`${path}/archives/${archive.id}`, 'DELETE'),
-                        )
-                    }}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                )}
-              </Row>
-            ))}
-          </RowList>
-        ) : (
-          <p className="text-[13px] text-dim">No backups yet.</p>
-        )}
-        {!engine.items && (
-          <p className="text-[13px] text-muted-foreground">
-            {engine.label} is always backed up and restored as a whole. It has
-            no tables to choose from.
-          </p>
-        )}
-      </Section>
-      {(dialog === 'backup' || dialog === 'schedule') && (
-        <BackupDialog
-          path={path}
-          resource={resource}
-          places={places}
-          planned={dialog === 'schedule'}
-          onClose={close}
-        />
+        </Section>
+      </Columns>
+      {dialog === 'schedule' && (
+        <BackupDialog base={base} resource={resource} planned onClose={close} />
       )}
       {dialog === 'place' && (
         <PlaceDialog
@@ -478,11 +602,180 @@ export function DatabaseBackups({
           resource={resource}
           resources={list?.resources ?? [resource]}
           canCreate={!!list?.can_restore}
-          archive={typeof dialog === 'object' ? dialog : undefined}
+          copies={typeof dialog === 'object' ? dialog : []}
           onClose={close}
         />
       )}
     </>
+  )
+}
+const moment = (date: string) =>
+  new Date(date).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  })
+
+function BackupRow({
+  copies,
+  what,
+  may,
+  busy,
+  fetching,
+  onRestore,
+  onDownload,
+  onDelete,
+}: {
+  copies: Archive[]
+  what: (tables: string[] | null | undefined) => string
+  may: Record<string, boolean>
+  busy: boolean
+  fetching: string
+  onRestore: (copies: Archive[]) => void
+  onDownload: (archive: Archive) => void
+  onDelete: (archive: Archive) => void
+}) {
+  // The one on the server itself comes first, because it is the fastest.
+  const good = copies
+    .filter((item) => item.state === 'complete')
+    .sort(
+      (a, b) =>
+        Number(b.metadata.kind === 'disk') - Number(a.metadata.kind === 'disk'),
+    )
+  const bad = copies.filter((item) => item.state !== 'complete')
+  const first = good[0]
+  const { created, policy, metadata } = first ?? copies[0]!
+  const when = moment(created)
+  const several = good.length > 1
+  return (
+    <TableRow>
+      <TableCell className="min-w-44 whitespace-normal">
+        <div className="font-semibold whitespace-nowrap">{when}</div>
+        <div className="mt-0.5 text-[12.5px] break-words text-muted-foreground">
+          {[
+            metadata.before_restore && 'Before a restore',
+            policy && 'From a schedule',
+            metadata.partial && what(metadata.items),
+          ]
+            .filter(Boolean)
+            .join('. ')}
+          {bad.map(
+            (item) =>
+              item.metadata.error && (
+                <span key={item.id} className="block text-status-danger">
+                  {item.destination_name}: {item.metadata.error}
+                </span>
+              ),
+          )}
+        </div>
+      </TableCell>
+      <TableCell className="text-muted-foreground">
+        {first ? bytes(first.metadata.size ?? 0) : ''}
+      </TableCell>
+      <TableCell>
+        <div className="flex flex-wrap gap-1.5">
+          {good.map((item) => (
+            <Badge key={item.id} variant="secondary">
+              {item.destination_name}
+            </Badge>
+          ))}
+        </div>
+      </TableCell>
+      <TableCell>
+        {bad.length ? (
+          <StateMark
+            state="failed"
+            label={
+              good.length
+                ? `Not on ${bad.map((item) => item.destination_name).join(', ')}`
+                : 'Did not work'
+            }
+          />
+        ) : good.every((item) => item.metadata.kind === 'disk') ? (
+          <StateMark state="warning" label="Only on its server" />
+        ) : (
+          <StateMark state="done" label="Complete" />
+        )}
+      </TableCell>
+      <TableCell>
+        <div className="flex items-center justify-end gap-1.5">
+          {first && may.restore && (
+            <>
+              <Button
+                size="sm"
+                aria-label={`Restore the backup of ${when}`}
+                onClick={() => onRestore(good)}
+              >
+                Restore
+              </Button>
+              <Button
+                size="icon-sm"
+                title={fetching === first.id ? 'Fetching…' : 'Download'}
+                aria-label={`Download the backup of ${when}`}
+                aria-busy={fetching === first.id}
+                disabled={busy}
+                onClick={() => onDownload(first)}
+              >
+                {fetching === first.id ? (
+                  <LoaderCircle className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download aria-hidden="true" />
+                )}
+              </Button>
+            </>
+          )}
+          {first && may.backup && !several && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              title="Delete backup"
+              aria-label={`Delete backup of ${when}`}
+              disabled={busy}
+              onClick={() => onDelete(first)}
+            >
+              <Trash2 aria-hidden="true" />
+            </Button>
+          )}
+          {several && (may.backup || may.restore) && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  title="More actions"
+                  aria-label={`More for the backup of ${when}`}
+                  disabled={busy}
+                >
+                  <Ellipsis aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {may.restore &&
+                  good.slice(1).map((item) => (
+                    <DropdownMenuItem
+                      key={item.id}
+                      onSelect={() => onDownload(item)}
+                    >
+                      <Download aria-hidden="true" />
+                      Download from {item.destination_name}
+                    </DropdownMenuItem>
+                  ))}
+                {may.backup &&
+                  good.map((item) => (
+                    <DropdownMenuItem
+                      key={item.id}
+                      variant="destructive"
+                      onSelect={() => onDelete(item)}
+                    >
+                      <Trash2 aria-hidden="true" />
+                      Delete from {item.destination_name}
+                    </DropdownMenuItem>
+                  ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
+      </TableCell>
+    </TableRow>
   )
 }
 
@@ -525,20 +818,24 @@ const days = [
   'Friday',
   'Saturday',
 ]
-function BackupDialog({
-  path,
+/** Makes one now, or plans them. */
+export function BackupDialog({
+  base,
   resource,
-  places,
-  planned,
+  planned = false,
   onClose,
 }: {
-  path: string
+  base: string
   resource: Resource
-  places: Destination[]
-  planned: boolean
+  planned?: boolean
   onClose: () => void
 }) {
+  const path = `${base}/${resource.id}`
   const engine = databaseEngines[resource.engine]
+  const { data: known } = useLive<Destination[]>(`${base}/destinations/list`)
+  const places = (known ?? []).filter(
+    (item) => item.connector_id === resource.connector_id && !item.built_in,
+  )
   const [rhythm, setRhythm] = useState<keyof typeof rhythms>('daily'),
     [time, setTime] = useState('02:00'),
     [day, setDay] = useState('0'),
@@ -871,18 +1168,21 @@ function RestoreDialog({
   resource,
   resources,
   canCreate,
-  archive,
+  copies,
   onClose,
 }: {
   project: string
   resource: Resource
   resources: Resource[]
   canCreate: boolean
-  archive?: Archive
+  /** The same backup in each of its places. Empty to upload a file. */
+  copies: Archive[]
   onClose: () => void
 }) {
   const base = `/projects/${project}/databases`
   const navigate = useNavigate()
+  const [copy, setCopy] = useState(copies[0]?.id)
+  const archive = copies.find((item) => item.id === copy)
   const [target, setTarget] = useState(resource.id),
     [name, setName] = useState(`${resource.name} copy`),
     [file, setFile] = useState<File>(),
@@ -1066,6 +1366,26 @@ function RestoreDialog({
           else start('check', check)
         }}
       >
+        {!review && copies.length > 1 && (
+          <Field>
+            <FieldLabel>Read it from</FieldLabel>
+            <SearchSelect
+              value={copy}
+              disabled={!!busy}
+              onChange={(event) => {
+                setCopy(event.target.value)
+                // Not every place can be reached from every database.
+                setTarget(resource.id)
+              }}
+            >
+              {copies.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.destination_name}
+                </option>
+              ))}
+            </SearchSelect>
+          </Field>
+        )}
         {!review && archive && (
           <Field>
             <FieldLabel>Restore into</FieldLabel>
@@ -1200,12 +1520,17 @@ export const storageFields = [
   ['accessKey', 'Access key', ''],
   ['secretKey', 'Secret key', ''],
 ] as const
-interface Place {
+export interface Place {
   id: string
   name: string
   config: Record<string, string>
 }
-function PlaceDialog({
+/** With its keys, for someone who may change it. */
+export const loadPlace = async (base: string, id: string): Promise<Place> => ({
+  id,
+  ...(await api<Omit<Place, 'id'>>(`${base}/destinations/${id}`)),
+})
+export function PlaceDialog({
   base,
   place,
   connector,
