@@ -84,8 +84,6 @@ export function FactorVerification({
       <ToggleGroup
         type="single"
         value={method ?? ''}
-        spacing={2}
-        className="flex-wrap"
         aria-label="Verification method"
         onValueChange={(value) => {
           if (value) void choose(value as FactorMethod | 'recovery')

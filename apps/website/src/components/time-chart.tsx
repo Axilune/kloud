@@ -35,7 +35,7 @@ export function TimeChart({
   )
   if (known.length < 2)
     return (
-      <p className="flex h-[92px] items-center text-[13px] text-dim">
+      <p className="flex h-[120px] items-center text-[13px] text-dim">
         Measuring. The line appears in a few minutes.
       </p>
     )
@@ -58,12 +58,20 @@ export function TimeChart({
         : { hour: '2-digit', minute: '2-digit' },
     )
   return (
-    <div>
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2.5">
+      <div
+        aria-hidden="true"
+        className="flex flex-col justify-between text-right text-[12px] leading-none text-dim"
+      >
+        <span>{format(top)}</span>
+        <span>{format(top / 2)}</span>
+        <span>0</span>
+      </div>
       <div
         role="img"
         aria-label={`${label}, now ${format(known.at(-1)!.value)}, at most ${format(highest)}`}
         tabIndex={0}
-        className="relative h-[92px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative h-[120px] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onPointerMove={(event) => {
           const box = event.currentTarget.getBoundingClientRect()
           const time =
@@ -127,7 +135,7 @@ export function TimeChart({
                   points={line}
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="1.8"
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   vectorEffect="non-scaling-stroke"
@@ -167,7 +175,7 @@ export function TimeChart({
           </>
         )}
       </div>
-      <div className="mt-1 flex justify-between text-[12px] text-dim">
+      <div className="col-start-2 mt-1.5 flex justify-between text-[12px] text-dim">
         <span>{date(from)}</span>
         <span>now</span>
       </div>

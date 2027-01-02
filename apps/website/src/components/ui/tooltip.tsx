@@ -17,7 +17,7 @@ export function TooltipContent({
       data-slot="tooltip-content"
       sideOffset={sideOffset}
       className={cn(
-        'z-50 max-w-xs rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground shadow-md',
+        'z-50 max-w-xs rounded-md border border-control bg-card px-2.5 py-1.5 text-[13px] text-foreground shadow-menu',
         className,
       )}
       {...props}

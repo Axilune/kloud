@@ -34,7 +34,11 @@ function ToggleGroup({
       data-spacing={spacing}
       style={{ '--gap': spacing } as React.CSSProperties}
       className={cn(
-        'group/toggle-group flex w-fit items-center gap-[--spacing(var(--gap))] rounded-md data-[spacing=default]:data-[variant=outline]:shadow-xs',
+        'group/toggle-group',
+        // Close together it is one control with segments, apart it is a list.
+        spacing
+          ? 'flex w-fit items-stretch gap-[--spacing(var(--gap))]'
+          : 'inline-flex w-fit flex-wrap items-center gap-0.5 rounded-[9px] border border-border bg-muted p-[3px]',
         className,
       )}
       {...props}
@@ -64,11 +68,10 @@ function ToggleGroupItem({
       data-spacing={context.spacing}
       className={cn(
         toggleVariants({
-          variant: context.variant || variant,
+          variant: context.spacing ? 'choice' : context.variant || variant,
           size: context.size || size,
         }),
-        'w-auto min-w-0 shrink-0 px-3 focus:z-10 focus-visible:z-10',
-        'data-[spacing=0]:rounded-none data-[spacing=0]:shadow-none data-[spacing=0]:first:rounded-l-md data-[spacing=0]:last:rounded-r-md data-[spacing=0]:data-[variant=outline]:border-l-0 data-[spacing=0]:data-[variant=outline]:first:border-l',
+        'w-auto min-w-0 shrink-0 focus-visible:z-10',
         className,
       )}
       {...props}

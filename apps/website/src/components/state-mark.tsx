@@ -8,6 +8,7 @@ export type State =
   | 'unreachable'
   | 'warning'
   | 'new'
+  | 'done'
 
 const marks: Record<
   State,
@@ -21,35 +22,44 @@ const marks: Record<
   },
   deploying: {
     label: 'Deploying',
-    className: 'text-status-info',
-    path: 'M6 1.5a4.5 4.5 0 1 1-4.5 4.5',
+    className: 'text-status-warning',
+    path: 'M6 2a4 4 0 1 1-4 4',
   },
   failed: {
     label: 'Failed',
     className: 'text-status-danger',
-    path: 'M2.2 2.2l7.6 7.6M9.8 2.2l-7.6 7.6',
+    path: 'M6 1.2L11.2 10.6H.8Z',
+    fill: true,
   },
   stopped: {
     label: 'Stopped',
-    className: 'text-status-neutral',
-    path: 'M6 1.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4',
+    className: 'text-dim',
+    path: 'M2.8 2h6.4a.8.8 0 0 1 .8.8v6.4a.8.8 0 0 1-.8.8H2.8a.8.8 0 0 1-.8-.8V2.8a.8.8 0 0 1 .8-.8Z',
   },
   unreachable: {
     label: 'Not reachable',
     className: 'text-status-warning',
-    path: 'M6 1.6L11 10.4H1Z',
+    path: 'M6 1.2L11.2 10.6H.8Z',
   },
   warning: {
     label: 'Warning',
     className: 'text-status-warning',
-    path: 'M6 1.6L11 10.4H1Z',
+    path: 'M6 1.2L11.2 10.6H.8Z',
   },
   new: {
     label: 'Not deployed',
     className: 'text-dim',
-    path: 'M6 1.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 1 0 0-8.4',
+    path: 'M6 2a4 4 0 1 0 0 8a4 4 0 1 0 0-8',
+  },
+  /** Finished, where nothing keeps running. */
+  done: {
+    label: 'Done',
+    className: 'text-status-success',
+    path: 'M1.5 6.5l3 3 6-7',
   },
 }
+
+export const stateLabel = (state: State) => marks[state].label
 
 /** The shape and the word say the same as the colour. */
 export function StateIcon({
@@ -75,7 +85,7 @@ export function StateIcon({
         d={mark.path}
         fill={mark.fill ? 'currentColor' : 'none'}
         stroke={mark.fill ? 'none' : 'currentColor'}
-        strokeWidth="2"
+        strokeWidth={['deploying', 'done'].includes(state) ? 2 : 1.6}
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -94,7 +104,7 @@ export function StateMark({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-[7px] text-[13px] whitespace-nowrap',
+        'inline-flex items-center gap-[7px] text-[13px] font-medium whitespace-nowrap',
         marks[state].className,
         className,
       )}

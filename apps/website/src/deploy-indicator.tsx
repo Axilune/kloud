@@ -1,26 +1,12 @@
-import { Link, useLocation } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
-import { ErrorMessage, useNow } from './components'
+import { Link } from '@tanstack/react-router'
+import { X } from 'lucide-react'
 import { StateIcon, type State } from './components/state-mark'
 import { Button } from './components/ui/controls'
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from './components/ui/popover'
-import { shownSteps } from './deploy-progress'
-import {
-  cancelDeployment,
-  markSeen,
-  startedBy,
-  useSeen,
-  working,
-  type DeploymentNow,
-} from './deployments'
-import { useAction } from './use-action'
-import { duration, useWorkspace } from './workspace'
+import { shownSteps, stepCount } from './deploy-progress'
+import { markSeen, useSeen, working, type DeploymentNow } from './deployments'
+import { cn } from '@/lib/utils'
 
-const stepOf = (row: DeploymentNow) =>
+export const stepOf = (row: DeploymentNow) =>
   row.cancelling
     ? 'Cancelling'
     : (shownSteps(row.steps).find((step) => step.state === 'active')?.title ??
@@ -58,133 +44,104 @@ export function useDeploying(rows: DeploymentNow[] | undefined) {
 }
 
 /** Sits above the account while something is deployed, on every page. */
-export function DeployIndicator({
-  rows,
-  onDone,
-}: {
-  rows: DeploymentNow[]
-  onDone: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const pathname = useLocation({ select: (location) => location.pathname })
-  useEffect(() => setOpen(false), [pathname])
-  const summary = deploySummary(rows)
-  if (!summary) return null
+export function DeployIndicator({ rows }: { rows: DeploymentNow[] }) {
+  const running = rows.filter(working).length
+  if (!rows.length) return null
+  // What still runs comes first, and the rest is on the page itself.
+  const sorted = [...rows].sort(
+    (a, b) => Number(working(b)) - Number(working(a)),
+  )
+  const shown = sorted.slice(0, 3)
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          className="h-auto w-full justify-start gap-2.5 px-2.5 py-1.5 text-left"
-        >
-          <span className="flex w-[26px] shrink-0 justify-center">
-            <StateIcon
-              state={summary.state}
-              className={
-                summary.state === 'deploying'
-                  ? 'size-3.5 text-status-warning'
-                  : 'size-3.5'
-              }
-            />
-          </span>
-          <span className="flex min-w-0 flex-col" role="status">
-            <span
-              className={
-                summary.state === 'failed'
-                  ? 'font-semibold text-status-danger'
-                  : summary.state === 'deploying'
-                    ? 'font-semibold text-status-warning'
-                    : 'font-semibold text-status-success'
-              }
-            >
-              {summary.title}
-            </span>
-            <span className="truncate text-[12.5px] font-normal text-dim">
-              {summary.detail}
-            </span>
-          </span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        className="max-h-[70dvh] w-[360px] overflow-y-auto"
+    <section
+      aria-label="Deployments now"
+      className="rounded-lg border border-border bg-card"
+    >
+      <Link
+        to="/deployments"
+        className="flex items-center gap-2 rounded-t-lg px-3 pt-2.5 pb-1 text-[13px] font-semibold text-foreground hover:underline pointer-coarse:min-h-11"
       >
-        <ul className="m-0 flex list-none flex-col divide-y divide-border p-0">
-          {rows.map((row) => (
-            <Item key={row.id} row={row} onDone={onDone} />
-          ))}
-        </ul>
-        <div className="border-t border-border p-2">
-          <Button asChild variant="ghost" className="w-full">
-            <Link to="/deployments">All deployments</Link>
-          </Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+        Deployments
+        {!!running && (
+          <span
+            aria-label={`${running} running`}
+            className="ml-auto min-w-5 rounded-full bg-attention-warning px-1.5 text-center text-xs leading-5 font-semibold text-status-warning"
+          >
+            {running}
+          </span>
+        )}
+      </Link>
+      <ul
+        role="status"
+        className="m-0 flex list-none flex-col gap-0.5 p-1.5 pt-0"
+      >
+        {shown.map((row) => (
+          <Item key={row.id} row={row} />
+        ))}
+      </ul>
+      {rows.length > shown.length && (
+        <p className="px-3 pb-2.5 text-[12.5px] text-dim">
+          And {rows.length - shown.length} more
+        </p>
+      )}
+    </section>
   )
 }
-function Item({ row, onDone }: { row: DeploymentNow; onDone: () => void }) {
-  const { list } = useWorkspace()
-  const now = useNow()
-  const action = useAction(onDone)
-  const space = list?.spaces.length
-    ? (list.spaces.find((item) => item.id === row.space)?.name ?? list.own_name)
-    : undefined
+function Item({ row }: { row: DeploymentNow }) {
   const busy = working(row)
+  const failed = row.status === 'failed'
+  const { at, ended, of } = stepCount(row.steps)
   return (
-    <li className="flex flex-col gap-1 px-4 py-3">
-      <div className="flex items-baseline gap-2.5">
-        <StateIcon
-          state={
-            busy ? 'deploying' : row.status === 'failed' ? 'failed' : 'running'
-          }
-          className={busy ? 'text-status-warning' : undefined}
-        />
-        <Link
-          to="/deployments/$deploymentId"
-          params={{ deploymentId: row.id }}
-          className="min-w-0 flex-1 truncate font-semibold hover:underline"
-        >
-          {row.name}
-        </Link>
-        <span className="shrink-0 text-[13px] text-dim tabular-nums">
-          {busy
-            ? duration(row.started ?? row.created, now)
-            : duration(row.started, row.finished)}
+    <li className="relative flex items-center gap-1 rounded-sm hover:bg-hover">
+      <Link
+        to="/deployments/$deploymentId"
+        params={{ deploymentId: row.id }}
+        className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-sm px-1.5 py-1.5 pointer-coarse:min-h-11 pointer-coarse:justify-center"
+      >
+        <span className="flex items-center gap-[7px] text-[13px]">
+          <StateIcon state={busy ? 'deploying' : failed ? 'failed' : 'done'} />
+          <span
+            className={cn(
+              'min-w-0 truncate font-semibold',
+              busy
+                ? 'text-status-warning'
+                : failed
+                  ? 'text-status-danger'
+                  : 'text-foreground',
+            )}
+          >
+            {row.name}
+          </span>
+          <span className="ml-auto max-w-[60%] shrink-0 truncate text-[12.5px] text-muted-foreground">
+            {busy ? stepOf(row) : failed ? 'Failed' : 'Deployed'}
+          </span>
         </span>
-      </div>
-      <p className="pl-[21px] text-[13px] break-words text-muted-foreground">
-        {busy ? stepOf(row) : row.status === 'failed' ? 'Failed' : 'Deployed'}
-        {' · '}
-        {[space, row.server_name, startedBy(row)].filter(Boolean).join(', ')}
-      </p>
-      <ErrorMessage message={action.error} />
-      <div className="flex gap-1 pl-[9px]">
-        <Button asChild variant="ghost">
-          <Link
-            to="/deployments/$deploymentId"
-            params={{ deploymentId: row.id }}
-          >
-            {busy ? 'Watch the log' : 'See the log'}
-          </Link>
+        {busy && of > 0 && (
+          <span className="flex items-center gap-2.5">
+            <span className="h-1 flex-1 overflow-hidden rounded-full bg-border">
+              <span
+                className="block h-full rounded-full bg-status-warning transition-[width]"
+                style={{ width: `${((ended + 0.5) / of) * 100}%` }}
+              />
+            </span>
+            <span className="text-xs text-dim">
+              <span className="sr-only">Step </span>
+              {at} of {of}
+            </span>
+          </span>
+        )}
+      </Link>
+      {failed && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="size-7 min-h-7"
+          aria-label={`Dismiss ${row.name}`}
+          onClick={() => markSeen(row.id)}
+        >
+          <X aria-hidden="true" />
         </Button>
-        {row.cancellable && row.can_deploy && (
-          <Button
-            variant="ghost"
-            disabled={!!action.busy}
-            onClick={() =>
-              void action.run('cancel', () => cancelDeployment(row))
-            }
-          >
-            Cancel
-          </Button>
-        )}
-        {row.status === 'failed' && (
-          <Button variant="ghost" onClick={() => markSeen(row.id)}>
-            Dismiss
-          </Button>
-        )}
-      </div>
+      )}
     </li>
   )
 }

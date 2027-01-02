@@ -10,7 +10,7 @@ export function Command({
   return (
     <Primitive
       className={cn(
-        'flex flex-col overflow-hidden rounded-md bg-card text-foreground',
+        'flex flex-col overflow-hidden rounded-lg bg-card outline-none text-foreground',
         className,
       )}
       {...props}
@@ -22,14 +22,14 @@ export function CommandInput({
   ...props
 }: ComponentProps<typeof Primitive.Input>) {
   return (
-    <div className="flex items-center gap-2 border-b border-border px-3">
+    <div className="flex items-center gap-2.5 border-b border-border px-[13px]">
       <Search
         className="size-4 shrink-0 text-muted-foreground"
         aria-hidden="true"
       />
       <Primitive.Input
         className={cn(
-          'h-11 min-w-0 w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground',
+          'h-10 pointer-coarse:h-11 min-w-0 w-full bg-transparent text-base md:text-sm outline-none placeholder:text-muted-foreground',
           className,
         )}
         {...props}
@@ -40,7 +40,7 @@ export function CommandInput({
 export function CommandList(props: ComponentProps<typeof Primitive.List>) {
   return (
     <Primitive.List
-      className="max-h-[min(18rem,40dvh)] overflow-y-auto p-1"
+      className="max-h-[min(20rem,45dvh)] overflow-y-auto p-[5px]"
       {...props}
     />
   )
@@ -60,7 +60,7 @@ export function CommandItem({
   return (
     <Primitive.Item
       className={cn(
-        'flex cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-sm outline-none data-[selected=true]:bg-secondary data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50',
+        'flex cursor-pointer items-center min-h-[34px] gap-2.5 rounded-[7px] px-[9px] py-[5px] text-sm outline-none data-[selected=true]:bg-secondary data-[disabled=true]:cursor-not-allowed data-[disabled=true]:opacity-50',
         className,
       )}
       {...props}
@@ -75,7 +75,7 @@ export function CommandGroup({
   return (
     <Primitive.Group
       className={cn(
-        'overflow-hidden p-1 [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:py-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-muted-foreground',
+        'overflow-hidden [&_[cmdk-group-heading]]:px-[9px] [&_[cmdk-group-heading]]:pt-[9px] [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[12.5px] [&_[cmdk-group-heading]]:text-dim',
         className,
       )}
       {...props}

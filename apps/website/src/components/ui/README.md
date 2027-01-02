@@ -75,3 +75,25 @@ legacy layout CSS to override `FieldGroup`'s default vertical layout. Mobile
 navigation uses a modal Radix dialog, trapping focus while open and restoring the
 trigger on close; closed mobile navigation is unmounted rather than moved offscreen.
 The shell includes a keyboard skip link to the main workspace.
+
+## Shared pieces of the pages
+
+Build a page from these before writing markup of its own.
+
+- `Page` (`src/page.tsx`): `lead` is the sentence under the title, `bar` stays at
+  the bottom of the page. Pass an `UnsavedBar` there while a form has changes.
+- `Section`, `Row`, `Facts` and `Filters` for what is on a page. `Columns` puts a
+  narrow `side` next to the main content and stacks on a phone. `Parts` is for long
+  settings: a list of links beside the parts they jump to.
+- `ToggleGroup` without `spacing` is a segmented control, for switching a view or a
+  range. With `spacing` above 0 each item is a card of its own. `Choices` and
+  `Choice` are cards with an icon and a description.
+- `Callout` says what is wrong and holds the button that fixes it, in the tone
+  `warning` or `danger`. `Alert` is for the result of something just done.
+- `Meter` for a share of a total, `SearchField` to filter a list, `SettingRow` for a
+  setting with its control on the right.
+- `StateMark` has a shape and a color for every state. Never show a state by color
+  alone.
+
+Corners are `rounded-sm` for tags, `rounded-md` for controls, `rounded-lg` for menus
+and choices and `rounded-xl` for cards and tables.

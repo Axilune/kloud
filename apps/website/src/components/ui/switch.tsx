@@ -14,13 +14,13 @@ export function Switch({
       id={props.id ?? field?.id}
       data-slot="switch"
       className={cn(
-        'inline-flex h-6 w-[42px] shrink-0 items-center rounded-full border border-transparent bg-control p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-primary',
+        'inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full border border-control bg-secondary p-0.5 transition-colors disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary',
         className,
       )}
       {...props}
       disabled={disabled}
     >
-      <Primitive.Thumb className="size-[18px] rounded-full bg-foreground transition-transform data-[state=checked]:translate-x-[18px] data-[state=checked]:bg-primary-foreground" />
+      <Primitive.Thumb className="size-4 rounded-full bg-muted-foreground transition-transform data-[state=checked]:translate-x-4 data-[state=checked]:bg-primary-foreground" />
     </Primitive.Root>
   )
 }

@@ -41,6 +41,13 @@ import {
   DropdownMenuTrigger,
 } from './components/ui/dropdown-menu'
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipPortal,
+  TooltipProvider,
+  TooltipTrigger,
+} from './components/ui/tooltip'
+import {
   DeployIndicator,
   deploySummary,
   useDeploying,
@@ -160,6 +167,22 @@ function initial(name: string) {
   return (name.trim()[0] ?? 'K').toUpperCase()
 }
 
+/** Shows the whole name, as a round button only has room for a letter. */
+function RailTip({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <TooltipProvider delayDuration={100}>
+      <Tooltip>
+        <TooltipTrigger asChild>{children}</TooltipTrigger>
+        <TooltipPortal>
+          <TooltipContent side="right" sideOffset={10} className="font-medium">
+            {label}
+          </TooltipContent>
+        </TooltipPortal>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const workspace = useWorkspace()
   const { user, space, spaces, spaceName, choose, projects } = workspace
@@ -168,11 +191,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const pathname = useLocation({ select: (location) => location.pathname })
   const [more, setMore] = useState(false),
     [search, setSearch] = useState(false),
-    [error, setError] = useState(''),
-    [turn, setTurn] = useState(0)
+    [error, setError] = useState('')
   const { data: now } = useLive<DeploymentNow[]>(
     user.organization_member !== false ? '/deployments/now' : null,
-    turn,
   )
   const deploying = useDeploying(now)
   const deployState = deploySummary(deploying)?.state
@@ -197,7 +218,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const links = groups.map((group) => (
     <div key={group.title} className="flex flex-col">
       {group.title && (
-        <p className="px-2.5 pt-4 pb-1 text-[12.5px] text-dim">{group.title}</p>
+        <p className="px-2.5 pt-[15px] pb-[5px] text-[12.5px] text-dim">
+          {group.title}
+        </p>
       )}
       {group.items.map((item) => (
         <Link
@@ -216,7 +239,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {item.to === '/' && !!waiting && (
             <span
               aria-label={`${waiting} ${waiting === 1 ? 'thing needs' : 'things need'} you`}
-              className="ml-auto min-w-5 rounded-full bg-attention px-1.5 text-center text-[12.5px] leading-5 font-semibold text-status-danger"
+              className="ml-auto min-w-5 rounded-full bg-attention px-1.5 text-center text-xs leading-5 font-semibold text-status-danger"
             >
               {waiting}
             </span>
@@ -231,7 +254,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           aria-label={`Space: ${spaceName}. Switch space`}
-          className="h-auto w-full justify-start gap-2.5 px-2.5 text-left text-foreground"
+          className="h-auto w-full justify-start gap-2.5 px-2.5 py-[5px] text-left leading-snug text-foreground"
         >
           <span className="flex min-w-0 flex-col">
             <span className="truncate text-[15px] font-semibold">
@@ -242,7 +265,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <ChevronsUpDown className="ml-auto text-dim" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-56 border-border">
+      <DropdownMenuContent align="start" className="w-56">
         {spaces.map((item) => (
           <DropdownMenuItem key={item.id} onSelect={() => open(item.id)}>
             <span className="truncate">{item.name}</span>
@@ -266,8 +289,8 @@ export function Shell({ children }: { children: ReactNode }) {
     </DropdownMenu>
   )
   const account = (
-    <div className="mt-auto flex flex-col gap-1 pt-3">
-      <DeployIndicator rows={deploying} onDone={() => setTurn((n) => n + 1)} />
+    <div className="mt-auto flex flex-col gap-2 pt-3.5">
+      <DeployIndicator rows={deploying} />
       {version.outdated && (
         <Button variant="outline" onClick={() => location.reload()}>
           <RefreshCw aria-hidden="true" />
@@ -289,11 +312,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Ellipsis className="ml-auto" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="top"
-          align="start"
-          className="w-52 border-border"
-        >
+        <DropdownMenuContent side="top" align="start" className="w-52">
           <DropdownMenuItem asChild>
             <Link to="/account/security">Account and security</Link>
           </DropdownMenuItem>
@@ -350,54 +369,55 @@ export function Shell({ children }: { children: ReactNode }) {
           {spaces.map((item) => {
             const problems = attentionOf(workspace, item.id).length
             return (
-              <Button
-                key={item.id}
-                variant="ghost"
-                title={item.name}
-                aria-label={
-                  problems
-                    ? `${item.name}, ${problems} need attention`
-                    : item.name
-                }
-                aria-current={item.id === space ? 'true' : undefined}
-                onClick={() => open(item.id)}
-                className={cn(
-                  'relative size-10 overflow-visible p-0 text-[15px] font-semibold',
-                  item.id === space
-                    ? 'rounded-xl bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground'
-                    : 'rounded-full bg-accent text-foreground hover:bg-control',
-                )}
-              >
-                {initial(item.name)}
-                {!!problems && (
-                  <span className="absolute -top-px -right-px size-[11px] rounded-full border-2 border-rail bg-status-danger" />
-                )}
-              </Button>
+              <RailTip key={item.id} label={item.name}>
+                <Button
+                  variant="ghost"
+                  aria-label={
+                    problems
+                      ? `${item.name}, ${problems} need attention`
+                      : item.name
+                  }
+                  aria-current={item.id === space ? 'true' : undefined}
+                  onClick={() => open(item.id)}
+                  className={cn(
+                    'relative size-10 overflow-visible p-0 text-[15px] font-semibold transition-[border-radius,background-color] duration-150',
+                    item.id === space
+                      ? 'rounded-xl bg-primary text-primary-foreground before:absolute before:top-2 before:-left-2.5 before:h-6 before:w-1 before:rounded-r-sm before:bg-foreground hover:bg-primary hover:text-primary-foreground'
+                      : 'rounded-[20px] bg-accent text-foreground hover:rounded-xl hover:bg-control',
+                  )}
+                >
+                  {initial(item.name)}
+                  {!!problems && (
+                    <span className="absolute -top-0.5 -right-0.5 size-3 rounded-full border-2 border-rail bg-status-danger" />
+                  )}
+                </Button>
+              </RailTip>
             )
           })}
           {newSpace && (
-            <Button
-              asChild
-              variant="ghost"
-              title="New space"
-              className="size-10 rounded-full border-dashed border-dashed p-0"
-            >
-              <Link to="/people/new-space" aria-label="New space">
-                <Plus aria-hidden="true" />
-              </Link>
-            </Button>
+            <RailTip label="New space">
+              <Button
+                asChild
+                variant="ghost"
+                className="size-10 rounded-full border-dashed p-0 [border-color:var(--color-dashed)]"
+              >
+                <Link to="/people/new-space" aria-label="New space">
+                  <Plus aria-hidden="true" />
+                </Link>
+              </Button>
+            </RailTip>
           )}
         </nav>
       )}
       <nav
         aria-label="Main navigation"
-        className="sticky top-0 hidden h-dvh w-56 shrink-0 flex-col overflow-y-auto border-r border-border bg-sidebar px-2.5 py-3 desk:flex"
+        className="sticky top-0 hidden h-dvh w-[232px] shrink-0 flex-col overflow-y-auto border-r border-border bg-sidebar p-3 desk:flex"
       >
         {switcher}
         <Button
           variant="outline"
           aria-keyshortcuts="Meta+K Control+K"
-          className="mt-2 mb-2.5 w-full justify-start gap-2 border-border bg-background px-2.5 font-normal text-dim"
+          className="mt-[9px] mb-2 min-h-[34px] w-full justify-start gap-2 border-border bg-background px-2.5 text-[13px] font-normal text-dim"
           onClick={() => setSearch(true)}
         >
           <Search aria-hidden="true" />
@@ -440,13 +460,7 @@ export function Shell({ children }: { children: ReactNode }) {
                 )}
               >
                 <span className="flex size-[18px] items-center justify-center">
-                  <StateIcon
-                    state={deployState}
-                    className={cn(
-                      'size-3.5',
-                      deployState === 'deploying' && 'text-status-warning',
-                    )}
-                  />
+                  <StateIcon state={deployState} className="size-3.5" />
                 </span>
                 {deployState === 'deploying'
                   ? 'Deploying'

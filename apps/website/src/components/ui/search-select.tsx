@@ -133,6 +133,8 @@ export function SearchSelect({
     setOpen(false)
   }
   const groups = [...new Set(choices.map((choice) => choice.group))]
+  // A few choices are faster to see than to search.
+  const searchable = choices.length > 3 || !!search
   return (
     <div className={cn('relative w-full min-w-0', className)}>
       <select
@@ -164,7 +166,7 @@ export function SearchSelect({
           aria-describedby={description}
           aria-required={props.required}
           data-slot="search-select"
-          className="ui-search-select relative flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-1 text-left text-base text-foreground transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 md:text-sm pointer-coarse:h-11"
+          className="ui-search-select relative flex h-[38px] w-full min-w-0 items-center justify-between gap-2 rounded-md border border-input bg-background pr-2.5 pl-3 py-1 text-left text-base text-foreground transition-[color,border-color,box-shadow] not-disabled:hover:border-control-hover outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 md:text-sm pointer-coarse:h-11"
           onBlur={() => {
             if (!open) chosen.current = false
           }}
@@ -190,7 +192,7 @@ export function SearchSelect({
             {current.label || 'Choose'}
           </span>
           <ChevronsUpDown
-            className="size-4 shrink-0 text-muted-foreground"
+            className="size-[15px] shrink-0 text-dim"
             aria-hidden="true"
           />
         </PopoverTrigger>
@@ -207,6 +209,10 @@ export function SearchSelect({
             }
             // Selected text would be replaced by the next letter typed.
             const input = content.current?.querySelector('input')
+            if (!input)
+              content.current
+                ?.querySelector<HTMLElement>('[cmdk-root]')
+                ?.focus()
             input?.focus()
             input?.setSelectionRange(input.value.length, input.value.length)
           }}
@@ -215,12 +221,14 @@ export function SearchSelect({
             filter={matches}
             defaultValue={current.index < 0 ? undefined : String(current.index)}
           >
-            <CommandInput
-              value={search}
-              onValueChange={setSearch}
-              placeholder="Search"
-              aria-label="Search"
-            />
+            {searchable && (
+              <CommandInput
+                value={search}
+                onValueChange={setSearch}
+                placeholder="Search"
+                aria-label="Search"
+              />
+            )}
             <CommandList id={list}>
               <CommandEmpty>
                 {choices.length

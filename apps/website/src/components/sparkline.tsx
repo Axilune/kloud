@@ -28,13 +28,13 @@ export function MemoryTrend({
         values={app.trend}
         limit={app.memory_warning ?? app.memory_limit}
         over={over}
-        className="w-[76px] shrink-0"
+        className="w-[92px] shrink-0"
       />
       {app.memory !== null && app.trend.length > 1 && (
         <span
           className={cn(
-            'text-[13px] font-semibold whitespace-nowrap tabular-nums',
-            over ? 'text-status-danger' : 'text-status-success',
+            'whitespace-nowrap tabular-nums',
+            over ? 'font-semibold text-status-danger' : 'text-foreground',
           )}
         >
           {bytes(app.memory)}
@@ -74,7 +74,7 @@ export function Sparkline({
       preserveAspectRatio="none"
       className={cn(
         'h-[26px] w-[110px]',
-        over ? 'text-status-danger' : 'text-status-success',
+        over ? 'text-status-danger' : 'text-primary',
         className,
       )}
     >
@@ -93,7 +93,7 @@ export function Sparkline({
         points={points}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.5"
         strokeLinejoin="round"
         vectorEffect="non-scaling-stroke"
       />

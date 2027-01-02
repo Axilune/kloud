@@ -1,36 +1,45 @@
-import type { Deployment } from '../deployments'
 import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import {
-  Database,
-  Globe,
-  LayoutGrid,
-  Network,
-  Plus,
-  RotateCw,
-  Server,
-  type LucideIcon,
-} from 'lucide-react'
-import type { ReactNode } from 'react'
-import { api, canBrowseConnectors, hasServer, type Connector } from '../api'
-import { ErrorMessage, useLive } from '../components'
-import { CopyButton } from '../components/copy-button'
-import { StateIcon, StateMark } from '../components/state-mark'
+  api,
+  canBrowseConnectors,
+  currentOrganization,
+  type Connector,
+} from '../api'
+import { bytes, ErrorMessage, useLive } from '../components'
+import { Meter } from '../components/meter'
+import { MemoryTrend } from '../components/sparkline'
+import { StateIcon, stateLabel, StateMark } from '../components/state-mark'
+import { Card, TableCard } from '../components/ui/card'
 import { Button } from '../components/ui/controls'
-import { Nothing, Page, Row, RowList, Section } from '../page'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '../components/ui/table'
+import { DeploySteps } from '../deploy-progress'
+import {
+  cancelDeployment,
+  startedBy,
+  working,
+  type Deployment,
+  type DeploymentNow,
+} from '../deployments'
+import { Columns, Nothing, Page, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
 import {
   appHref,
   attentionOf,
-  operateApp,
   ownSpace,
   useWorkspace,
   type AppRow,
   type AttentionItem,
 } from '../workspace'
-import { DeploymentTable } from './deployments'
-import { connectionString, type Credentials } from './database-connect'
 import { SpaceUsage, type SpaceRow } from './space-usage'
-import { cn } from '@/lib/utils'
 
 export function NewButton() {
   const { space, list, projects } = useWorkspace()
@@ -53,15 +62,12 @@ export function HomePage() {
   const { user, space, apps, list, error } = workspace
   const attention = attentionOf(workspace, space)
   const own = space === ownSpace
-  const servers = (own || !!user.servers?.length) && canBrowseConnectors(user)
-  const mesh = own && hasServer(user, 'connectors.manage')
+  const manages = (own || !!user.servers?.length) && canBrowseConnectors(user)
   const { data: connectors } = useLive<Connector[]>(
-    servers ? '/connectors' : null,
+    manages ? '/connectors' : null,
   )
-  const { data: network } = useLive<{
-    nodes: { enabled: boolean }[]
-    devices?: unknown[]
-  }>(mesh ? '/mesh' : null)
+  const [turn, setTurn] = useState(0)
+  const { data: now } = useLive<DeploymentNow[]>('/deployments/now', turn)
   const { data: activity } = useLive<{ deployments: Deployment[] }>(
     `/deployments?space=${space}&limit=30`,
   )
@@ -69,112 +75,84 @@ export function HomePage() {
     own ? null : '/spaces',
   )
   const mine = spaces?.spaces.find((item) => item.id === space)
-  const count = (state: string) =>
-    apps.filter((app) => app.state === state).length
-  const failed = count('failed') + count('unreachable')
-  const offline =
-    connectors?.filter((server) => !server.revoked && server.stale) ?? []
-  const online = connectors?.filter((s) => !s.revoked && !s.stale) ?? []
+  const servers = connectors?.filter((server) => !server.revoked) ?? []
+  const online = servers.filter((server) => !server.stale)
   const databases = apps.filter((app) => app.type === 'database')
-  const addresses = apps.flatMap((app) => app.addresses.filter((a) => a.url))
-  const about = (view: string) =>
-    attention.filter((item) =>
-      item.fixes.some((fix) => fix.open?.view === view),
-    ).length
-  const members =
-    (network?.nodes.filter((node) => node.enabled).length ?? 0) +
-    (network?.devices?.length ?? 0)
-  const latest = activity?.deployments ?? []
+  const deploying = (now ?? []).filter(
+    (row) => working(row) && (row.space ?? ownSpace) === space,
+  )
+  // What was deployed last is most likely what someone comes back for.
   const recent = [
-    ...new Set(latest.map((row) => `${row.project}/${row.service}`)),
+    ...new Set(
+      (activity?.deployments ?? []).map(
+        (row) => `${row.project}/${row.service}`,
+      ),
+    ),
   ]
-    .map((key) => apps.find((app) => `${app.project}/${app.slug}` === key))
+    .map((key) =>
+      apps.find(
+        (app) => app.type === 'service' && `${app.project}/${app.slug}` === key,
+      ),
+    )
     .filter((app) => app !== undefined)
-  const jump = [...new Set([...recent, ...apps])].slice(0, 6)
+  const shown = [...new Set([...recent, ...apps])].slice(0, 8)
+  const waiting = attention.length + (user.email ? 0 : 1)
+  const side = [
+    !!servers.length && (
+      <ServersCard key="servers" servers={servers} space={space} />
+    ),
+    !!databases.length && (
+      <BackupsCard
+        key="backups"
+        databases={databases.length}
+        problems={
+          attention.filter(
+            (item) =>
+              item.app &&
+              item.fixes.some((fix) => fix.open?.view === 'backups'),
+          ).length
+        }
+        // The whole installation, so only for its administrators.
+        operator={user.admin && own && currentOrganization() === 'default'}
+      />
+    ),
+  ].filter(Boolean)
+  const table = !!shown.length && (
+    <Section title="Your apps" action={<More to="/apps">All apps</More>}>
+      <AppsTable apps={shown} />
+    </Section>
+  )
   return (
-    <Page title="Home" actions={<NewButton />} error={error}>
-      {mine && (
-        <Section title="Your share">
-          <SpaceUsage space={mine} />
-        </Section>
-      )}
-      <div className="flex flex-wrap gap-2.5">
-        <Tile
-          to="/apps"
-          icon={LayoutGrid}
-          title="Apps"
-          bad={failed > 0}
-          detail={
-            !apps.length
-              ? 'None yet'
-              : [failed && `${failed} failed`, `${count('running')} running`]
-                  .filter(Boolean)
-                  .join(', ')
-          }
-        />
-        {servers && (
-          <Tile
-            to="/servers"
-            icon={Server}
-            title="Servers"
-            bad={offline.length > 0}
-            detail={
-              !connectors
-                ? ''
-                : offline.length
-                  ? `${offline.length} offline, ${online.length} online`
-                  : !online.length
-                    ? 'None connected'
-                    : online.length === 1
-                      ? 'Online'
-                      : `All ${online.length} online`
-            }
-          />
-        )}
-        <Tile
-          to="/domains"
-          icon={Globe}
-          title="Domains"
-          bad={about('domains') > 0}
-          detail={
-            about('domains')
-              ? `${about('domains')} with a problem`
-              : addresses.length
-                ? `${addresses.length} in use`
-                : 'None yet'
-          }
-        />
-        {!!databases.length && (
-          <Tile
-            to="/backups"
-            icon={Database}
-            title="Backups"
-            bad={about('backups') > 0}
-            detail={
-              about('backups')
-                ? `${about('backups')} need attention`
-                : 'All in order'
-            }
-          />
-        )}
-        {mesh && (
-          <Tile
-            to="/private-network"
-            icon={Network}
-            title="Private network"
-            detail={members ? `${members} connected` : 'Not set up'}
-          />
-        )}
-      </div>
-      {(!!attention.length || !user.email) && (
+    <Page
+      title="Home"
+      lead={
+        list &&
+        !!apps.length &&
+        `${
+          waiting
+            ? `${waiting} ${waiting === 1 ? 'thing needs' : 'things need'} you.`
+            : 'Nothing needs you.'
+        } ${apps.filter((app) => app.state === 'running').length} of ${apps.length} ${
+          apps.length === 1 ? 'app is' : 'apps are'
+        } running${
+          servers.length
+            ? ` on ${servers.length} ${servers.length === 1 ? 'server' : 'servers'}`
+            : ''
+        }.`
+      }
+      actions={<NewButton />}
+      error={error}
+    >
+      {!!waiting && (
         <Section title="Needs you">
           <RowList>
             {!user.email && (
               <Row
+                icon={<StateIcon state="warning" />}
                 title="Add your email address"
                 detail="Usernames are going away. With an email address you can sign in and get invitations."
               >
-                <Button asChild>
+                <Button asChild size="sm">
                   <Link to="/account/security">Add it</Link>
                 </Button>
               </Row>
@@ -185,14 +163,32 @@ export function HomePage() {
           </RowList>
         </Section>
       )}
+      {!!deploying.length && (
+        <Section title="Deploying now">
+          <Card size="flush" className="divide-y divide-border">
+            {deploying.map((row) => (
+              <DeployingNow
+                key={row.id}
+                row={row}
+                onChange={() => setTurn((n) => n + 1)}
+              />
+            ))}
+          </Card>
+        </Section>
+      )}
+      {mine && (
+        <Section title="Your share">
+          <SpaceUsage space={mine} />
+        </Section>
+      )}
       {list && !apps.length && (
         <Nothing title="Nothing is running here yet">
           <p className="max-w-[52ch] text-[13px] text-muted-foreground">
-            {servers && connectors && !online.length
+            {manages && connectors && !online.length
               ? 'Connect a server first. Your apps run on it.'
               : 'Choose a Git repository, upload a site or start a database.'}
           </p>
-          {servers && connectors && !online.length ? (
+          {manages && connectors && !online.length ? (
             <Button asChild variant="primary">
               <Link to="/servers">Connect a server</Link>
             </Button>
@@ -201,68 +197,243 @@ export function HomePage() {
           )}
         </Nothing>
       )}
-      {!!jump.length && (
-        <Section title="Jump back in">
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(230px,100%),1fr))] gap-2.5">
-            {jump.map((app) => (
-              <JumpCard
-                key={`${app.type}/${app.project}/${app.slug}`}
-                app={app}
-              />
-            ))}
-          </div>
-        </Section>
-      )}
-      {!!latest.length && (
-        <Section
-          title="Latest deployments"
-          action={
-            <Button asChild variant="link" className="text-[13px]">
-              <Link to="/deployments">All deployments</Link>
-            </Button>
-          }
-        >
-          <DeploymentTable rows={latest.slice(0, 5)} />
-        </Section>
+      {table && side.length ? (
+        <Columns side={side}>{table}</Columns>
+      ) : (
+        table || side
       )}
     </Page>
   )
 }
 
-function Tile({
-  to,
-  icon: TileIcon,
-  title,
-  detail,
-  bad,
-}: {
-  to: string
-  icon: LucideIcon
-  title: string
-  detail: ReactNode
-  bad?: boolean
-}) {
+function More({ to, children }: { to: string; children: ReactNode }) {
   return (
-    <Link
-      to={to}
-      className="flex flex-[1_1_170px] items-center gap-3 rounded-lg border border-border bg-card px-3.5 py-3 hover:bg-hover"
-    >
-      <TileIcon
-        className="size-[19px] shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <span className="min-w-0">
-        <span className="block font-semibold">{title}</span>
-        <span
-          className={cn(
-            'block min-h-[1.45em] text-[13px]',
-            bad ? 'text-status-danger' : 'text-muted-foreground',
+    <Button asChild variant="link" className="text-[13px] font-normal">
+      <Link to={to}>{children}</Link>
+    </Button>
+  )
+}
+
+/** One deployment that runs, with its steps and the way to stop it. */
+function DeployingNow({
+  row,
+  onChange,
+}: {
+  row: DeploymentNow
+  onChange: () => void
+}) {
+  const action = useAction(onChange)
+  return (
+    <div className="flex min-w-0 flex-col gap-4 px-5 py-[18px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+        <div className="min-w-0 flex-[1_1_240px]">
+          <Link
+            to={appHref({
+              type: 'service',
+              project: row.project,
+              slug: row.service,
+            })}
+            className="inline-flex max-w-full items-center gap-2 text-[15px] font-semibold hover:underline"
+          >
+            <StateIcon state="deploying" />
+            <span className="truncate">{row.name}</span>
+          </Link>
+          <p className="mt-0.5 text-[13px] break-words text-muted-foreground">
+            {[
+              row.message,
+              row.manual || row.kind === 'build'
+                ? `by ${startedBy(row)}`
+                : 'after a push',
+            ]
+              .filter(Boolean)
+              .join(', ')}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {row.cancelling ? (
+            <span className="text-[13px] text-muted-foreground">
+              Cancelling
+            </span>
+          ) : (
+            row.cancellable &&
+            row.can_deploy && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!!action.busy}
+                onClick={() =>
+                  void action.run('cancel', () => cancelDeployment(row))
+                }
+              >
+                Cancel
+              </Button>
+            )
           )}
-        >
-          {detail}
-        </span>
-      </span>
-    </Link>
+          <Button asChild size="sm">
+            <Link
+              to="/deployments/$deploymentId"
+              params={{ deploymentId: row.id }}
+            >
+              Follow the log
+            </Link>
+          </Button>
+        </div>
+      </div>
+      <ErrorMessage message={action.error} />
+      <DeploySteps steps={row.steps} />
+    </div>
+  )
+}
+
+function AppsTable({ apps }: { apps: AppRow[] }) {
+  return (
+    <TableCard>
+      <Table className="table-fixed">
+        <TableHeader>
+          <TableRow>
+            <TableHead>App</TableHead>
+            <TableHead className="w-[22%] max-sm:hidden">Server</TableHead>
+            <TableHead className="w-[210px] max-sm:hidden">
+              Memory, last hour
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {apps.map((app) => (
+            <TableRow
+              key={`${app.type}/${app.project}/${app.slug}`}
+              className="relative"
+            >
+              <TableCell>
+                <div className="flex items-center gap-[9px]">
+                  <StateIcon state={app.state} />
+                  <div className="min-w-0">
+                    <Link
+                      to={appHref(app)}
+                      // The link covers the whole row.
+                      className="block truncate font-semibold after:absolute after:inset-0 hover:underline"
+                    >
+                      {app.name}
+                      <span className="sr-only">, {stateLabel(app.state)}</span>
+                    </Link>
+                    <span className="block truncate text-[12.5px] text-muted-foreground">
+                      {app.state !== 'running' && `${stateLabel(app.state)}, `}
+                      {app.addresses[0]?.label ?? app.kind}
+                    </span>
+                  </div>
+                </div>
+              </TableCell>
+              <TableCell className="truncate text-muted-foreground max-sm:hidden">
+                {app.servers.join(', ')}
+              </TableCell>
+              <TableCell className="max-sm:hidden">
+                {app.state !== 'new' && <MemoryTrend app={app} />}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </TableCard>
+  )
+}
+
+function ServersCard({
+  servers,
+  space,
+}: {
+  servers: Connector[]
+  space: string
+}) {
+  const { data } = useLive<{
+    servers:
+      | {
+          id: string
+          now: { memory: number | null; memory_total: number } | null
+        }[]
+      | null
+  }>(`/metrics?range=hour${space === ownSpace ? '' : `&space=${space}`}`)
+  return (
+    <Section title="Servers" action={<More to="/servers">All servers</More>}>
+      <Card>
+        {servers.slice(0, 6).map((server) => {
+          const used = data?.servers?.find((item) => item.id === server.id)?.now
+          const text =
+            used && used.memory !== null
+              ? `${(used.memory / 1073741824).toFixed(1)} of ${bytes(used.memory_total)}`
+              : undefined
+          return (
+            <div key={server.id} className="flex flex-col gap-2">
+              <div className="flex items-baseline justify-between gap-3">
+                <Link
+                  to="/servers/$serverId"
+                  params={{ serverId: server.id }}
+                  className="min-w-0 truncate font-semibold hover:underline"
+                >
+                  {server.name}
+                </Link>
+                {server.stale ? (
+                  <StateMark
+                    state={server.seen ? 'unreachable' : 'new'}
+                    label={server.seen ? 'Offline' : 'Waiting for it'}
+                  />
+                ) : text ? (
+                  <span className="text-[13px] whitespace-nowrap text-muted-foreground">
+                    {text}
+                  </span>
+                ) : (
+                  <StateMark state="running" label="Online" />
+                )}
+              </div>
+              {!server.stale && text && (
+                <Meter
+                  label={`Memory of ${server.name}`}
+                  text={text}
+                  value={used!.memory!}
+                  limit={used!.memory_total}
+                />
+              )}
+            </div>
+          )
+        })}
+      </Card>
+    </Section>
+  )
+}
+
+function BackupsCard({
+  databases,
+  problems,
+  operator,
+}: {
+  databases: number
+  problems: number
+  operator: boolean
+}) {
+  const { data: kloud } = useLive<{
+    settings: { enabled: boolean; time: string; s3: object | null } | null
+  }>(operator ? '/kloud-backup' : null)
+  const plan = kloud?.settings
+  return (
+    <Section title="Backups" action={<More to="/backups">All backups</More>}>
+      <Card className="gap-1.5">
+        <StateMark
+          state={problems ? 'failed' : 'done'}
+          label={
+            problems
+              ? `${problems} of ${databases} databases not backed up`
+              : 'No failed backups'
+          }
+          className="whitespace-normal"
+        />
+        <p className="pl-[18px] text-[13px] text-muted-foreground">
+          {databases} {databases === 1 ? 'database' : 'databases'}.
+          {kloud &&
+            (plan?.enabled
+              ? ` Kloud itself too, at ${plan.time}${plan.s3 ? ', with a copy in S3' : ''}.`
+              : ' Kloud itself is not backed up.')}
+        </p>
+      </Card>
+    </Section>
   )
 }
 
@@ -295,14 +466,21 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
           </>
         }
       >
-        {item.fixes.map((fix, index) => {
-          const variant = index ? 'ghost' : 'secondary'
+        {/* What helps most is first in the list, and sits on the right. */}
+        {[...item.fixes].reverse().map((fix) => {
+          const variant =
+            fix !== item.fixes[0]
+              ? 'ghost'
+              : fix.request
+                ? 'primary'
+                : 'secondary'
           if (fix.request) {
             const { method, path, body, keyed } = fix.request
             return (
               <Button
                 key={fix.label}
                 variant={variant}
+                size="sm"
                 disabled={!!busy}
                 onClick={() =>
                   void run(fix.label, () =>
@@ -351,7 +529,7 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
                           ? '/domains'
                           : '/servers'
           return (
-            <Button key={fix.label} asChild variant={variant}>
+            <Button key={fix.label} asChild variant={variant} size="sm">
               <Link
                 to={to}
                 search={
@@ -376,64 +554,5 @@ export function AttentionRow({ item }: { item: AttentionItem }) {
         })}
       </Row>
     </>
-  )
-}
-
-function JumpCard({ app }: { app: AppRow }) {
-  const { refresh, list } = useWorkspace()
-  const { busy, error, setError, run } = useAction(refresh)
-  const project = list?.projects.find((item) => item.slug === app.project)
-  const address = app.addresses.find((item) => item.url)
-  return (
-    <div className="rounded-lg border border-border bg-card py-1.5 pr-2 pl-4">
-      <div className="flex items-center gap-1.5">
-        <Link to={appHref(app)} className="min-w-0 flex-1 py-2">
-          <span className="block truncate font-semibold">{app.name}</span>
-          <span className="mt-0.5 flex flex-wrap gap-x-2.5 text-[13px] text-muted-foreground">
-            <StateMark state={app.state} />
-            {project && !project.standalone ? project.name : app.kind}
-          </span>
-        </Link>
-        {app.type === 'database' ? (
-          <CopyButton
-            label="Copy connection string"
-            onError={setError}
-            text={async () =>
-              connectionString(
-                await api<Credentials>(
-                  `/projects/${app.project}/databases/${app.id}/credentials`,
-                ),
-              )
-            }
-          />
-        ) : address ? (
-          <Button asChild variant="ghost" size="icon">
-            <a
-              href={address.url!}
-              target="_blank"
-              rel="noreferrer"
-              title={`Open ${address.label}`}
-              aria-label={`Open ${address.label}`}
-            >
-              <Globe aria-hidden="true" />
-            </a>
-          </Button>
-        ) : app.state === 'running' && app.can_deploy ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            title={`Restart ${app.name}`}
-            aria-label={`Restart ${app.name}`}
-            disabled={!!busy}
-            onClick={() =>
-              void run('restart', () => operateApp(app.project, app, 'restart'))
-            }
-          >
-            <RotateCw aria-hidden="true" />
-          </Button>
-        ) : null}
-      </div>
-      <ErrorMessage message={error} />
-    </div>
   )
 }

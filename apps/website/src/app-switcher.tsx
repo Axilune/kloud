@@ -236,7 +236,10 @@ function NameButton({
       className="-mx-2 h-8 max-w-[calc(100%+1rem)] min-w-0 shrink justify-start gap-1.5 px-2 text-[length:inherit] font-[inherit] text-foreground"
     >
       <span className="min-w-0 truncate">{name}</span>
-      <ChevronsUpDown className="size-4 shrink-0 text-dim" aria-hidden="true" />
+      <ChevronsUpDown
+        className="size-[17px] shrink-0 text-dim"
+        aria-hidden="true"
+      />
     </Button>
   )
 }

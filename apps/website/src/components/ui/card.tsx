@@ -25,7 +25,7 @@ export function Card({
           ? 'gap-0 p-0'
           : size === 'compact'
             ? 'gap-4 p-4'
-            : 'px-4 py-4',
+            : 'px-5 py-[18px]',
         className,
       )}
       {...props}
@@ -38,12 +38,7 @@ export function TableCard({ className, ...props }: ComponentProps<'div'>) {
   return (
     <Card
       size="flush"
-      // The names of the columns are darker or lighter than the page and the rows,
-      // so it is clear where the table starts below filters.
-      className={cn(
-        'relative overflow-x-auto [&_[data-slot=table-header]]:bg-secondary',
-        className,
-      )}
+      className={cn('relative overflow-x-auto', className)}
       {...props}
     />
   )

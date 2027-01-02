@@ -180,7 +180,6 @@ export function EnvironmentEditor({
       <ToggleGroup
         type="single"
         value={mode}
-        spacing={2}
         aria-label="Environment editor mode"
         onValueChange={(value) => {
           if (!value || value === mode) return

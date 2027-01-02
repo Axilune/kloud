@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ErrorMessage } from './components'
 import { cn } from '@/lib/utils'
 
@@ -16,17 +16,21 @@ export function activeTab(tabs: Tab[], wanted: string | undefined) {
 export function Page({
   title,
   crumbs = [],
+  lead,
   status,
   switcher,
   actions,
   tabs,
   tab,
   error = '',
+  bar,
   children,
 }: {
   title: string
   /** `beside` is a button next to the link, such as a list of others. */
   crumbs?: { label: string; to: string; beside?: ReactNode }[]
+  /** A line or two below the title: what this is, or how it is doing. */
+  lead?: ReactNode
   status?: ReactNode
   /** Opens something else of the same kind. It shows the title itself. */
   switcher?: ReactNode
@@ -34,6 +38,8 @@ export function Page({
   tabs?: Tab[]
   tab?: string
   error?: string
+  /** Stays at the bottom of the screen, such as an `UnsavedBar`. */
+  bar?: ReactNode
   children: ReactNode
 }) {
   const row = useRef<HTMLElement>(null)
@@ -41,19 +47,19 @@ export function Page({
   useEffect(() => showOpenTab(row.current), [tab, ids])
   return (
     <>
-      <header className="border-b border-border px-4 pt-3 desk:px-8">
+      <header className="border-b border-border px-4 pt-[18px] desk:px-9">
         <div className="mx-auto w-full max-w-(--content-width)">
-          <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 max-desk:flex-[1_1_11rem]">
+          <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3.5">
+            <div className="max-w-full min-w-0">
               {!!crumbs.length && (
                 <nav
                   aria-label="Breadcrumb"
-                  className="flex flex-wrap items-center gap-2 text-sm text-dim max-desk:basis-full"
+                  className="mb-[3px] flex min-h-[22px] flex-wrap items-center gap-[7px] text-[13px]"
                 >
                   {crumbs.map((crumb) => (
                     <span
                       key={crumb.to}
-                      className="group/crumb flex items-center gap-2"
+                      className="group/crumb flex items-center gap-[7px]"
                     >
                       <Link
                         to={crumb.to}
@@ -64,7 +70,7 @@ export function Page({
                       {crumb.beside}
                       <span
                         aria-hidden="true"
-                        className="max-desk:group-last/crumb:hidden"
+                        className="text-dim group-last/crumb:hidden"
                       >
                         /
                       </span>
@@ -72,19 +78,26 @@ export function Page({
                   ))}
                 </nav>
               )}
-              <h1 className={switcher ? 'max-w-full min-w-0' : 'break-words'}>
-                {switcher ?? title}
-              </h1>
-              {status}
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                <h1 className={switcher ? 'max-w-full min-w-0' : 'break-words'}>
+                  {switcher ?? title}
+                </h1>
+                {status}
+              </div>
+              {lead && (
+                <p className="mt-1 max-w-[75ch] text-[13.5px] break-words text-muted-foreground [&_a]:text-primary [&_a:hover]:text-link-hover">
+                  {lead}
+                </p>
+              )}
             </div>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              {actions}
-            </div>
+            {actions && (
+              <div className="flex flex-wrap items-center gap-2">{actions}</div>
+            )}
           </div>
           {tabs && tabs.length > 1 ? (
             <nav
               aria-label={`${title} sections`}
-              className="-mb-px flex [scrollbar-width:none] gap-5 overflow-x-auto pt-1.5 max-desk:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-desk:pr-8"
+              className="-mb-px flex [scrollbar-width:none] gap-[22px] overflow-x-auto pt-3 max-desk:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-desk:pr-8"
               ref={row}
             >
               {tabs.map((item) => (
@@ -114,16 +127,17 @@ export function Page({
               ))}
             </nav>
           ) : (
-            <div className="h-3" />
+            <div className="h-4" />
           )}
         </div>
       </header>
-      <div className="px-4 pt-6 pb-10 desk:px-8">
-        <div className="mx-auto flex w-full max-w-(--content-width) min-w-0 flex-col gap-6">
+      <div className="flex-1 px-4 pt-[26px] pb-12 desk:px-9">
+        <div className="mx-auto flex w-full max-w-(--content-width) min-w-0 flex-col gap-[30px]">
           <ErrorMessage message={error} />
           {children}
         </div>
       </div>
+      {bar}
     </>
   )
 }
@@ -166,7 +180,7 @@ export function Section({
               </div>
             )}
             {description && (
-              <p className="mt-1 max-w-[72ch] text-[13px] text-muted-foreground">
+              <p className="mt-1 max-w-[68ch] text-[13px] leading-normal text-pretty text-muted-foreground">
                 {description}
               </p>
             )}
@@ -176,6 +190,115 @@ export function Section({
       )}
       {children}
     </section>
+  )
+}
+
+/** What matters most on the left, and what belongs to it on the right. */
+export function Columns({
+  children,
+  side,
+}: {
+  children: ReactNode
+  side: ReactNode
+}) {
+  return (
+    <div className="flex flex-wrap items-start gap-x-9 gap-y-7">
+      <div className="flex min-w-0 flex-[999_1_min(500px,100%)] flex-col gap-7">
+        {children}
+      </div>
+      <div className="flex min-w-0 flex-[1_1_min(280px,100%)] flex-col gap-7">
+        {side}
+      </div>
+    </div>
+  )
+}
+
+/** A long page of settings, with a list on the left that leads to each part. */
+export function Parts({
+  label,
+  parts,
+}: {
+  label: string
+  parts: { id: string; title: string; content: ReactNode }[]
+}) {
+  const [open, setOpen] = useState(parts[0]?.id)
+  return (
+    <div className="flex flex-wrap items-start gap-x-9 gap-y-5">
+      <nav
+        aria-label={label}
+        className="flex max-w-full min-w-0 flex-[1_1_170px] gap-0.5 overflow-x-auto desk:sticky desk:top-6 desk:max-w-[210px] desk:flex-col"
+      >
+        {parts.map((part) => (
+          <a
+            key={part.id}
+            href={`#${part.id}`}
+            aria-current={open === part.id ? 'true' : undefined}
+            onClick={() => setOpen(part.id)}
+            className={cn(
+              'shrink-0 rounded-md px-[11px] py-[7px] text-[13.5px] pointer-coarse:py-3',
+              open === part.id
+                ? 'bg-secondary font-semibold text-foreground'
+                : 'text-muted-foreground hover:bg-hover hover:text-foreground',
+            )}
+          >
+            {part.title}
+          </a>
+        ))}
+      </nav>
+      <div className="flex min-w-0 flex-[999_1_min(480px,100%)] flex-col gap-[30px]">
+        {parts.map((part) => (
+          <div
+            key={part.id}
+            id={part.id}
+            tabIndex={-1}
+            className="min-w-0 scroll-mt-6 outline-none"
+          >
+            {part.content}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Goes in the `bar` of a page as long as something is not saved. */
+export function UnsavedBar({
+  title,
+  detail,
+  changes,
+  children,
+}: {
+  title: string
+  /** What saving does, such as starting a deployment. */
+  detail?: ReactNode
+  /** Each change, for who wants to read them first. */
+  changes?: ReactNode
+  /** The buttons. */
+  children: ReactNode
+}) {
+  return (
+    <div
+      role="region"
+      aria-label="Changes that are not saved"
+      className="sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 border-t border-selected-border bg-selected px-4 py-3.5 desk:bottom-0 desk:px-9"
+    >
+      <div className="mx-auto w-full max-w-(--content-width)">
+        {changes && (
+          <div className="mb-3.5 border-b border-selected-border pb-3">
+            {changes}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="min-w-0 flex-[1_1_260px]" role="status">
+            <div className="font-semibold">{title}</div>
+            {detail && (
+              <div className="text-[13px] text-muted-foreground">{detail}</div>
+            )}
+          </div>
+          {children}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -199,7 +322,7 @@ export function Row({
   children?: ReactNode
 }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3.5">
+    <li className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-[18px] py-[13px]">
       <div className="flex min-w-0 flex-[1_1_300px] items-baseline gap-2.5">
         {icon}
         <div className="min-w-0">
@@ -229,9 +352,11 @@ export function Facts({
           item && (
             <div
               key={item[0]}
-              className="flex justify-between gap-4 py-2.5 first:pt-0 last:pb-0"
+              className="flex justify-between gap-3.5 py-[9px] first:pt-0 last:pb-0"
             >
-              <dt className="shrink-0 text-[13px] text-dim">{item[0]}</dt>
+              <dt className="shrink-0 text-[13px] text-muted-foreground">
+                {item[0]}
+              </dt>
               <dd className="m-0 min-w-0 text-right text-[13px] break-words">
                 {item[1]}
               </dd>
@@ -256,13 +381,13 @@ export function Nothing({
   )
 }
 
-/** What narrows down the list below it, with a line that ends it. */
+/** What narrows down the list below it. */
 export function Filters({ children }: { children: ReactNode }) {
   return (
     <div
       role="group"
       aria-label="Filters"
-      className="flex flex-wrap items-center gap-3 border-b border-border pb-4 max-sm:grid max-sm:grid-cols-2 sm:[&>*:has([data-slot=search-select])]:w-44"
+      className="flex flex-wrap items-center gap-2.5 [&_.ui-input]:h-9 [&_.ui-search-select]:h-9 max-sm:grid max-sm:grid-cols-2 sm:[&>*:has([data-slot=search-select])]:w-44"
     >
       {children}
     </div>

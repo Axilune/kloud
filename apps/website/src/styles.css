@@ -31,7 +31,7 @@
   --color-dashed: #454a51;
   --color-muted: #0b0c0e;
   --color-muted-foreground: #adb3bb;
-  --color-dim: #8f969f;
+  --color-dim: #9098a1;
   --color-secondary: #202327;
   --color-primary: #7cc4ff;
   --color-primary-foreground: #06131f;
@@ -40,15 +40,28 @@
   --color-accent: #202327;
   --color-accent-foreground: var(--color-foreground);
   --color-hover: #1b1e21;
+  --color-link-hover: #a9d8ff;
+  /* The border of a field or button under the pointer. */
+  --color-control-hover: #565c64;
+  /* Something that is chosen, and the bar with changes that are not saved. */
+  --color-selected: #16232e;
+  --color-selected-border: #2c4a60;
+  /* Messages that stand out, each as a surface and its border. */
+  --color-warning-surface: #272318;
+  --color-warning-border: #584b28;
+  --color-danger-surface: #2b201d;
+  --color-danger-border: #6b4338;
   --color-popover: var(--color-card);
   --color-popover-foreground: var(--color-foreground);
   --color-destructive: var(--color-status-danger);
   --color-destructive-foreground: #2a120a;
   --color-overlay: #000000;
+  /* Tags and segments, controls, menus and choices, cards and tables. */
   --radius-sm: 0.375rem;
-  --radius-md: 0.5625rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 0.875rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --shadow-menu: 0 16px 40px rgb(0 0 0 / 0.55);
   --color-ring: var(--color-primary);
   --color-input: var(--color-control);
   --color-rail: #08090a;
@@ -56,6 +69,7 @@
   --color-sidebar-foreground: var(--color-muted-foreground);
   --color-sidebar-border: #2a2d32;
   --color-attention: #3a2a24;
+  --color-attention-warning: #33291a;
   --color-status-success: #5fd0a0;
   --color-status-warning: #f0c35a;
   --color-status-danger: #ff9b7a;
@@ -132,8 +146,10 @@
     margin: 0;
   }
   h1 {
-    font-size: 18px;
+    font-size: 23px;
     font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
   }
   h2 {
     font-size: 15px;

@@ -414,13 +414,13 @@ const listed = (more: object) => ({
     ],
   },
 })
-test('memory is green until it is over a limit that someone set', async ({
+test('memory is red only once it is over a limit that someone set', async ({
   page,
 }) => {
   await workspace(page, { answers: listed({}) })
   await page.goto('/apps')
   const number = page.getByText('6.0 GiB').first()
-  await expect(number).toHaveClass(/text-status-success/)
+  await expect(number).not.toHaveClass(/text-status-danger/)
   const { calls } = await workspace(page, {
     answers: listed({ memory_warning: 5 * gigabyte }),
   })

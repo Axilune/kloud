@@ -16,7 +16,7 @@ export function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'z-50 w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card text-foreground shadow-xl outline-none',
+          'z-50 w-[var(--radix-popover-trigger-width)] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-control bg-card text-foreground shadow-menu outline-none',
           className,
         )}
         {...props}
