@@ -6,7 +6,12 @@ import { z } from 'zod'
 import { requireUser, type Env, type User } from './auth.js'
 import { commitUrl, sourceCommitUrl } from './commit-link.js'
 import { pool } from './db.js'
-import { cancelledLog, describeSteps, runReason } from './deploy-steps.js'
+import {
+  describeSteps,
+  runCancelling,
+  runReason,
+  runStatus,
+} from './deploy-steps.js'
 import { hasServer } from './permissions.js'
 import { unseal } from './platform-secrets.js'
 
@@ -29,13 +34,13 @@ const visible = () => `
   SELECT * FROM (
     SELECT r.id,'run' AS kind,v.project,v.service,s.name,p.name AS project_name,p.standalone,p.space,
       r.connector_id AS server,c.name AS server_name,
-      CASE WHEN r.status='failed' AND r.log='${cancelledLog}' THEN 'cancelled' ELSE r.status END AS status,r.created,r.started,r.finished,r.commit,r.message,r.manual,${nameOf('r.requested_by')} AS actor,
-      r.revision,r.artifacts IS NOT NULL AS kept,r.receipt_order
+      ${runStatus('r')} AS status,r.created,r.started,r.finished,r.commit,r.message,r.manual,${nameOf('r.requested_by')} AS actor,
+      r.revision,r.artifacts IS NOT NULL AS kept,r.receipt_order,${runCancelling('r', 'c')}
       FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN services s ON s.project_slug=v.project AND s.slug=v.service
       JOIN projects p ON p.slug=v.project LEFT JOIN connectors c ON c.id=r.connector_id
     UNION ALL
     SELECT b.id,'build',d.project,d.application,s.name,p.name,p.standalone,p.space,
-      c.id,c.name,b.status,b.created,b.started,b.finished,b.commit,NULL,false,${nameOf('b.requested_by')},NULL,false,0
+      c.id,c.name,b.status,b.created,b.started,b.finished,b.commit,NULL,false,${nameOf('b.requested_by')},NULL,false,0,false,false
       FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id JOIN services s ON s.project_slug=d.project AND s.slug=d.application
       JOIN projects p ON p.slug=d.project LEFT JOIN connectors c ON c.id::text=b.config->>'connector_id'
   ) item WHERE ($2::boolean

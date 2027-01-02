@@ -1795,3 +1795,45 @@ test('a push that never arrives is explained, and an older GitHub App can be cha
     page.getByRole('link', { name: 'Open the app on GitHub' }),
   ).toHaveAttribute('href', 'https://github.com/settings/apps/kloud')
 })
+
+test('a running deployment can be cancelled, and then shows that it stops', async ({
+  page,
+}) => {
+  const service = '/projects/shop/services/web'
+  const run = '60000000-0000-4000-8000-000000000002'
+  let cancelling = false
+  const { calls } = await workspace(page, {
+    answers: {
+      [`GET ${service}/configuration`]: () => ({
+        compose_targets: {},
+        revisions: [{ id: revision, created: new Date().toISOString() }],
+        runs: [
+          {
+            id: run,
+            revision,
+            status: 'running',
+            created: new Date().toISOString(),
+            started: new Date().toISOString(),
+            finished: null,
+            log: '',
+            cancellable: !cancelling,
+            cancelling,
+          },
+        ],
+        can_reveal: true,
+        needs_deployment: false,
+      }),
+      [`POST ${service}/runs/${run}/cancel`]: () => {
+        cancelling = true
+        return { cancelled: false, cancelling }
+      },
+    },
+  })
+  await page.goto('/projects/shop/applications/web?tab=deployments')
+  const cancel = page.getByRole('button', { name: /^Cancel/ }).first()
+  await cancel.click()
+  await expect
+    .poll(() => calls.map((call) => call.path))
+    .toContain(`${service}/runs/${run}/cancel`)
+  await expect(page.getByText(/Cancelling/).first()).toBeVisible()
+})

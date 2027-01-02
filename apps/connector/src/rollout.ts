@@ -31,6 +31,10 @@ export interface ComposeReleaseDetails {
   project?: string
 }
 export interface RolloutContext {
+  /** Settles that the running app changes now. Throws if somebody cancelled. */
+  apply?: () => Promise<void>
+  /** Does not stop when somebody cancels, for what must not stop halfway. */
+  steady?: AbortSignal
   compose?: ComposeReleaseDetails
   job?: any
   policy: DeploymentPolicy
@@ -55,6 +59,16 @@ export interface RolloutDriver {
   /** Lets other apps find it under the name of the app. */
   takeName?: (id: string) => Promise<boolean>
 }
+/** Somebody stopped it before it changed the running app. */
+export class CancelledDeployment extends Error {
+  constructor() {
+    super('This deployment was cancelled')
+  }
+}
+/** Whether it ended because of that, and not because something else broke. */
+export const endedByCancel = (error: unknown, cancel: AbortSignal) =>
+  error instanceof CancelledDeployment ||
+  (cancel.aborted && error instanceof Error && error.name === 'AbortError')
 export class UncertainRolloutError extends Error {
   readonly uncertain = true
 }
@@ -228,6 +242,7 @@ export async function runBlueGreen(
       await waitReadiness(driver, created, context, signal, log, () =>
         context.progress('started', candidate, previous),
       )
+    await context.apply?.()
     await context.progress('ready', candidate, previous)
     switching = true
     const switchDeadline =

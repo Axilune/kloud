@@ -163,7 +163,7 @@ export function registerRolloutRoutes(
   worker.post('/connectors/platform/:id/heartbeat', async (c) => {
     const id = z.string().uuid().parse(c.req.param('id'))
     const active = await pool.query(
-      "SELECT 1 FROM service_runs WHERE id=$1 AND connector_id=$2 AND status='running'",
+      "SELECT cancel_requested IS NOT NULL AND applying IS NULL AS cancel FROM service_runs WHERE id=$1 AND connector_id=$2 AND status='running'",
       [id, c.get('connector')],
     )
     if (active.rowCount)
@@ -189,7 +189,29 @@ export function registerRolloutRoutes(
         "UPDATE service_runs SET log=$2 WHERE id=$1 AND status='running'",
         [id, await safeRunLog(id, report.log)],
       )
-    return c.json({ ok: !!active.rowCount })
+    return c.json({
+      ok: !!active.rowCount,
+      cancel: !!active.rows[0]?.cancel,
+    })
+  })
+  // Asked right before the running app changes. Nobody can cancel after a yes.
+  worker.post('/connectors/platform/:id/apply', async (c) => {
+    const id = z.string().uuid().parse(c.req.param('id'))
+    const proceed = await transaction(async (db) => {
+      const run = (
+        await db.query(
+          "SELECT applying,cancel_requested FROM service_runs WHERE id=$1 AND connector_id=$2 AND status='running' FOR UPDATE",
+          [id, c.get('connector')],
+        )
+      ).rows[0]
+      if (!run)
+        throw new HTTPException(409, { message: 'Rollout is no longer active' })
+      if (run.applying) return true
+      if (run.cancel_requested) return false
+      await db.query('UPDATE service_runs SET applying=now() WHERE id=$1', [id])
+      return true
+    })
+    return c.json({ proceed })
   })
   worker.post('/connectors/platform/:id/reconcile', async (c) => {
     const body = z

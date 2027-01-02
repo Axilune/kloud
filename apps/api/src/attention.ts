@@ -7,7 +7,7 @@ import { inventoryQuery } from './dashboard.js'
 import { pool } from './db.js'
 import { backupProblem, isOperator } from './kloud-backup.js'
 import { updateProblem } from './kloud-updates.js'
-import { failureReason, wasCancelled } from './deploy-steps.js'
+import { failureReason, runStatus } from './deploy-steps.js'
 import { wildcardProblems } from './wildcards.js'
 import { demandServer, hasConnector, hasServer } from './permissions.js'
 import { volumesOn } from './usage-limits.js'
@@ -64,7 +64,7 @@ async function listAttention(user: User): Promise<Attention[]> {
   const [runs, containers, domains, hooks, paused, databases, servers, ends] =
     await Promise.all([
       rows(
-        `SELECT DISTINCT ON (v.project,v.service) v.project,v.service,r.id,r.revision,r.commit,r.log,r.status,r.finished,
+        `SELECT DISTINCT ON (v.project,v.service) v.project,v.service,r.id,r.revision,r.commit,r.log,${runStatus('r')} AS status,r.finished,
           (SELECT n.id FROM service_revisions n WHERE n.project=v.project AND n.service=v.service ORDER BY n.revision_number DESC LIMIT 1) AS latest
          FROM service_runs r JOIN service_revisions v ON v.id=r.revision
          WHERE v.project=ANY($1) AND r.status<>'skipped' ORDER BY v.project,v.service,r.receipt_order DESC`,
@@ -195,7 +195,7 @@ async function listAttention(user: User): Promise<Attention[]> {
     const base = `/projects/${app.project}/services/${app.slug}`
     const run = mine(runs)[0]
     const busy = app.state === 'deploying'
-    if (run?.status === 'failed' && !wasCancelled(run.log) && !busy)
+    if (run?.status === 'failed' && !busy)
       add(
         'deploy',
         app.state === 'running' ? 'warning' : 'problem',

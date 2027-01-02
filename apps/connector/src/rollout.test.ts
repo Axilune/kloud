@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { deploymentPolicySchema } from '@kloud/protocol/platform'
 import {
   assertOverlap,
+  CancelledDeployment,
   candidateSpec,
+  endedByCancel,
   runBlueGreen,
   UncertainRolloutError,
   type RolloutContext,
@@ -189,4 +191,46 @@ test('the new version takes the name of the app once it is ready, and waits agai
   assert.ok(order.indexOf('name') < order.indexOf('ready'))
   assert.ok(order.indexOf('ready') < order.indexOf('stop'))
   assert.ok(f.events.lastIndexOf('started') > f.events.indexOf('name'))
+})
+test('cancelling before the switch removes only the new container', async () => {
+  for (const during of ['readiness', 'apply']) {
+    const f = fixture()
+    const cancel = new AbortController()
+    if (during === 'readiness')
+      f.driver.inspect = async () => {
+        cancel.abort(new CancelledDeployment())
+        return { State: { Running: true, Health: { Status: 'starting' } } }
+      }
+    // Somebody was faster than the server, which asks before it switches.
+    else
+      f.context.apply = async () => {
+        throw new CancelledDeployment()
+      }
+    const error = await runBlueGreen(
+      f.driver,
+      f.spec,
+      'new',
+      f.original,
+      f.context,
+      cancel.signal,
+      () => {},
+    ).catch((error) => error)
+    assert.ok(endedByCancel(error, cancel.signal), String(error))
+    assert.ok(f.events.includes('remove:new'))
+    assert.ok(f.events.includes('failed'))
+    for (const event of ['ready', 'cutover', 'uncertain', 'stop', 'remove:old'])
+      assert.ok(!f.events.includes(event), event)
+  }
+})
+test('a cleanup that breaks is not taken for a cancelled deployment', () => {
+  const cancel = new AbortController()
+  cancel.abort(new CancelledDeployment())
+  assert.equal(
+    endedByCancel(new Error('Docker POST failed (500)'), cancel.signal),
+    false,
+  )
+  assert.equal(
+    endedByCancel(new UncertainRolloutError('unknown'), cancel.signal),
+    false,
+  )
 })

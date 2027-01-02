@@ -94,7 +94,13 @@ export function DeploymentTable({
                 <TableCell>
                   <StateMark
                     state={state}
-                    label={row.status === 'succeeded' ? 'Deployed' : label}
+                    label={
+                      row.status === 'succeeded'
+                        ? 'Deployed'
+                        : row.cancelling
+                          ? 'Cancelling'
+                          : label
+                    }
                   />
                   {(row.commit || row.message) && (
                     <span className="flex max-w-64 min-w-0 items-baseline gap-1.5 text-[13px] text-dim">
@@ -339,7 +345,13 @@ export function DeploymentPage({ id }: { id: string }) {
       status={
         <StateMark
           state={replaced ? 'stopped' : state}
-          label={replaced ? 'Replaced by a newer version' : label}
+          label={
+            replaced
+              ? 'Replaced by a newer version'
+              : run.cancelling
+                ? 'Cancelling'
+                : label
+          }
         />
       }
       actions={
@@ -352,7 +364,7 @@ export function DeploymentPage({ id }: { id: string }) {
               Open the app
             </Link>
           </Button>
-          {run.can_deploy && run.kind === 'run' && run.status === 'queued' && (
+          {run.can_deploy && run.cancellable && (
             <Button
               variant="destructive"
               disabled={!!action.busy}

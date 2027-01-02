@@ -1,4 +1,9 @@
-import { describeSteps, runReason } from './deploy-steps.js'
+import {
+  describeSteps,
+  runCancelling,
+  runReason,
+  runStatus,
+} from './deploy-steps.js'
 import { sourceCommitUrl } from './commit-link.js'
 import { safeRunLog } from './run-log.js'
 import type { PoolClient } from 'pg'
@@ -178,9 +183,9 @@ platform.get(`${base}/configuration`, async (c) => {
     await pool.query(
       // Skipped pushes are counted apart, so many of them never hide the versions to go back to.
       `SELECT * FROM (
-         SELECT r.id,r.revision,r.status,r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,r.receipt_order,v.encrypted_config,
+         SELECT r.id,r.revision,${runStatus('r')} AS status,${runCancelling('r', 'c')},r.commit,r.created,r.started,r.finished,r.log,r.artifacts,r.steps,r.receipt_order,v.encrypted_config,
            row_number() OVER (PARTITION BY r.status='skipped' ORDER BY r.receipt_order DESC) AS place
-         FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2
+         FROM service_runs r JOIN service_revisions v ON v.id=r.revision JOIN connectors c ON c.id=r.connector_id WHERE v.project=$1 AND v.service=$2
        ) run WHERE place<=30 ORDER BY receipt_order DESC`,
       [c.req.param('project'), c.req.param('service')],
     )
@@ -1471,6 +1476,10 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       await db.query('UPDATE service_rollouts SET updated=now() WHERE run=$1', [
         interrupted.id,
       ])
+      await db.query(
+        'UPDATE service_runs SET applying=COALESCE(applying,now()) WHERE id=$1',
+        [interrupted.id],
+      )
       const { encrypted_config, candidate, previous, stage, details, ...rest } =
         interrupted
       return {
@@ -1490,7 +1499,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       [connector],
     )
     await db.query(
-      "UPDATE service_runs SET status='failed',finished=now(),log='Worker disconnected; serving state must be reconciled before this app can dispatch again' WHERE connector_id=$1 AND status='running' AND started < now()-interval '40 minutes'",
+      "UPDATE service_runs SET status='failed',cancel_requested=NULL,finished=now(),log='Worker disconnected; serving state must be reconciled before this app can dispatch again' WHERE connector_id=$1 AND status='running' AND started < now()-interval '40 minutes'",
       [connector],
     )
     if (
@@ -1601,6 +1610,7 @@ platformWorker.post('/connectors/platform/claim', async (c) => {
       ...(await jobNames(db, row.project, row.service)),
       config: forServer(desired),
       automatic_arguments,
+      cancellable: true,
       source_auth,
       site,
       ...(guest ? { guest } : {}),
@@ -1637,6 +1647,7 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
     .object({
       status: z.enum(['succeeded', 'failed', 'skipped']),
       uncertain: z.boolean().optional(),
+      cancelled: z.boolean().optional(),
       log: z.string().max(48000),
       artifacts: z.record(z.string(), z.string().max(500)).nullable(),
       build_arguments: z
@@ -1663,7 +1674,7 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
   }
   const safeLog = await safeRunLog(c.req.param('id'), result.log)
   await pool.query(
-    "UPDATE service_runs SET status=$1,log=$2,artifacts=$3,build_arguments=$6,finished=now() WHERE id=$4 AND connector_id=$5 AND status='running'",
+    "UPDATE service_runs SET status=$1,log=$2,artifacts=$3,build_arguments=$6,cancel_requested=CASE WHEN $7 THEN cancel_requested END,finished=now() WHERE id=$4 AND connector_id=$5 AND status='running'",
     [
       result.status,
       safeLog,
@@ -1671,6 +1682,7 @@ platformWorker.post('/connectors/platform/:id/result', async (c) => {
       c.req.param('id'),
       connector,
       result.build_arguments ?? null,
+      result.status === 'failed' && !!result.cancelled,
     ],
   )
   return c.json({ ok: true })

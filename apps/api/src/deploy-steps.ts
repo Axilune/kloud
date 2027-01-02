@@ -72,9 +72,17 @@ export function describeSteps(
   ]
 }
 
-/** Somebody stopped it on purpose, which is nothing to fix. */
 export const cancelledLog = 'Cancelled explicitly before execution'
-export const wasCancelled = (log: string | null) => log === cancelledLog
+/**
+ * The status that people see. One that somebody stopped on purpose is stored as
+ * failed, but is nothing to fix.
+ */
+export const runStatus = (run: string) =>
+  `CASE WHEN ${run}.status='failed' AND ${run}.cancel_requested IS NOT NULL THEN 'cancelled' ELSE ${run}.status END`
+/** Whether it can still be stopped, and whether that was asked for already. */
+export const runCancelling = (run: string, connector: string) =>
+  `(${run}.status='queued' OR (${run}.status='running' AND ${run}.applying IS NULL AND ${run}.cancel_requested IS NULL AND 'cancel-v1'=ANY(${connector}.capabilities))) IS TRUE AS cancellable,
+   (${run}.status='running' AND ${run}.cancel_requested IS NOT NULL) AS cancelling`
 
 /** Why a deployment failed, or why a push did not become one. */
 export const runReason = (run: {

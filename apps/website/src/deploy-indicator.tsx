@@ -21,8 +21,10 @@ import { useAction } from './use-action'
 import { duration, useWorkspace } from './workspace'
 
 const stepOf = (row: DeploymentNow) =>
-  shownSteps(row.steps).find((step) => step.state === 'active')?.title ??
-  (row.status === 'queued' ? 'Waiting for the server' : 'Deploying')
+  row.cancelling
+    ? 'Cancelling'
+    : (shownSteps(row.steps).find((step) => step.state === 'active')?.title ??
+      (row.status === 'queued' ? 'Waiting for the server' : 'Deploying'))
 
 /** What to say about all of them together. Nothing to say is undefined. */
 export function deploySummary(rows: DeploymentNow[]) {
@@ -166,7 +168,7 @@ function Item({ row, onDone }: { row: DeploymentNow; onDone: () => void }) {
             {busy ? 'Watch the log' : 'See the log'}
           </Link>
         </Button>
-        {row.status === 'queued' && row.kind === 'run' && row.can_deploy && (
+        {row.cancellable && row.can_deploy && (
           <Button
             variant="ghost"
             disabled={!!action.busy}

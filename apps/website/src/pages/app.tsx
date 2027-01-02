@@ -79,6 +79,8 @@ interface Run {
   artifacts: Record<string, string> | null
   steps: RunStep[]
   reason: string | null
+  cancellable: boolean
+  cancelling: boolean
 }
 interface History {
   can_reveal: boolean
@@ -178,6 +180,13 @@ export function AppPage({
   const live = runs.find((run) => run.status === 'succeeded')
   const newest = runs.find((run) => run.status !== 'skipped')
   const failed = !current && newest?.status === 'failed' ? newest : undefined
+  const cancel =
+    can && current?.cancellable
+      ? () =>
+          void action.run('cancel', () =>
+            api(`${base}/runs/${current.id}/cancel`, 'POST', {}),
+          )
+      : undefined
   const latest = history?.revisions[0]?.id
   const { data: routes } = useLive<{ config: Domain }[]>(
     tab === 'settings' && service.type ? `${base}/domains` : null,
@@ -321,14 +330,7 @@ export function AppPage({
               run={current}
               replaces={!!live}
               busy={!!action.busy}
-              onCancel={
-                can && current.status === 'queued'
-                  ? () =>
-                      void action.run('cancel', () =>
-                        api(`${base}/runs/${current.id}/cancel`, 'POST', {}),
-                      )
-                  : undefined
-              }
+              onCancel={cancel}
             />
           )}
           {failed && (
@@ -480,6 +482,7 @@ export function AppPage({
                 run={current}
                 replaces={!!live}
                 busy={!!action.busy}
+                onCancel={cancel}
               />
             )}
             <RunTable
@@ -812,7 +815,9 @@ function DeployCard({
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 aria-live="polite">{active?.title ?? 'Deploying'}</h2>
+          <h2 aria-live="polite">
+            {run.cancelling ? 'Cancelling' : (active?.title ?? 'Deploying')}
+          </h2>
           <p className="mt-1 text-[13px] text-muted-foreground">
             {run.commit && (
               <CommitMenu
@@ -821,8 +826,10 @@ function DeployCard({
                 className="mr-1 text-foreground"
               />
             )}
-            {replaces &&
-              'The current version is replaced once the new one is ready.'}
+            {run.cancelling
+              ? 'The server stops it and cleans up.'
+              : replaces &&
+                'The current version is replaced once the new one is ready.'}
           </p>
         </div>
         <div className="flex gap-2">
@@ -895,7 +902,10 @@ function RunTable({
                       Replaced
                     </span>
                   ) : (
-                    <StateMark state={result.state} label={result.label} />
+                    <StateMark
+                      state={result.state}
+                      label={run.cancelling ? 'Cancelling' : result.label}
+                    />
                   )}
                 </TableCell>
                 <TableCell className="text-muted-foreground max-sm:hidden">

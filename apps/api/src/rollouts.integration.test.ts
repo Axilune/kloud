@@ -180,6 +180,79 @@ test(
         ).rows[0].status,
         'running',
       )
+
+      // From here on: cancelling.
+      await pool.query(
+        "UPDATE service_runs SET status='failed',finished=now() WHERE id=$1",
+        [second],
+      )
+      await pool.query(
+        'UPDATE service_release_state SET paused=false,reason=NULL',
+      )
+      const statusOf = async (id: string) =>
+        ((await (await request('/configuration')).json()) as any).runs.find(
+          (run: any) => run.id === id,
+        )
+      const cancel = (id: string) => request(`/runs/${id}/cancel`, 'POST', {})
+      const end = (id: string, body: object) =>
+        machine(`${id}/result`, { log: 'end', artifacts: null, ...body })
+      const claim = async () =>
+        ((await (await machine('claim')).json()) as any).job
+
+      const waiting = await enqueue()
+      assert.equal((await statusOf(waiting)).cancellable, true)
+      assert.equal((await cancel(waiting)).status, 200)
+      assert.equal((await statusOf(waiting)).status, 'cancelled')
+      assert.equal((await cancel(waiting)).status, 409)
+      assert.equal(await claim(), null)
+
+      // An older connector cannot stop what it has begun.
+      const started = await enqueue()
+      const job = await claim()
+      assert.equal(job.id, started)
+      assert.equal(job.cancellable, true)
+      assert.equal((await statusOf(started)).cancellable, false)
+      assert.match(await (await cancel(started)).text(), /Update the connector/)
+      await pool.query(
+        "UPDATE connectors SET capabilities=capabilities||'cancel-v1'::text",
+      )
+      assert.equal((await statusOf(started)).cancellable, true)
+      const beat = async (id: string) =>
+        ((await (await machine(`${id}/heartbeat`)).json()) as any).cancel
+      assert.equal(await beat(started), false)
+      assert.deepEqual(await (await cancel(started)).json(), {
+        cancelled: false,
+        cancelling: true,
+      })
+      assert.equal(await beat(started), true)
+      const stopping = await statusOf(started)
+      assert.deepEqual(
+        [stopping.status, stopping.cancelling, stopping.cancellable],
+        ['running', true, false],
+      )
+      assert.deepEqual(await (await machine(`${started}/apply`)).json(), {
+        proceed: false,
+      })
+      await end(started, { status: 'failed', cancelled: true })
+      assert.equal((await statusOf(started)).status, 'cancelled')
+
+      // Once the running app changes it is too late.
+      const late = await enqueue()
+      assert.equal((await claim()).id, late)
+      assert.deepEqual(await (await machine(`${late}/apply`)).json(), {
+        proceed: true,
+      })
+      assert.match(await (await cancel(late)).text(), /too late/)
+      assert.equal(await beat(late), false)
+      await end(late, { status: 'failed' })
+      assert.equal((await statusOf(late)).status, 'failed')
+
+      // It broke by itself before the server heard of it.
+      const broken = await enqueue()
+      await claim()
+      await cancel(broken)
+      await end(broken, { status: 'failed' })
+      assert.equal((await statusOf(broken)).status, 'failed')
     } finally {
       await pool.end()
       await db.query(`DROP SCHEMA ${schema} CASCADE`)

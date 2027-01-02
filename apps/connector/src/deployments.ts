@@ -327,6 +327,7 @@ export async function replaceContainer(
     try {
       await engine(socket, 'POST', `/containers/${created.Id}/start`)
       await verifyStartup(socket, created.Id, signal)
+      await rollout.apply?.()
     } catch (error) {
       await engine(socket, 'DELETE', `/containers/${created.Id}?force=true`)
       throw error
@@ -406,8 +407,9 @@ export async function replaceContainer(
         throw new Error('Replacement health check timed out')
       await delay(1000, undefined, { signal })
     }
+    await rollout.apply?.()
   } catch (error) {
-    log('\nDeployment failed; restoring the previous container.\n')
+    log('\nRestoring the previous container.\n')
     if (created)
       await engine(socket, 'DELETE', `/containers/${created}?force=true`)
     if (renamed)
@@ -832,6 +834,7 @@ export async function deployArtifact(
     ]
     if (!job.config.managed)
       args.push('--no-deps', '--force-recreate', job.config.service)
+    await rollout.apply?.()
     await runCommand('docker', args, directory, signal, log)
   } finally {
     await rm(auth, { recursive: true, force: true })

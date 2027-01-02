@@ -25,6 +25,10 @@ export interface Deployment {
   manual: boolean
   actor: string | null
   can_deploy: boolean
+  /** It did not change the running app yet. */
+  cancellable: boolean
+  /** Somebody cancelled it, and the server is cleaning up. */
+  cancelling: boolean
 }
 export interface DeploymentNow extends Deployment {
   steps: RunStep[]

@@ -17,7 +17,12 @@ import {
   SkippedDeployment,
   reconcileComposeRelease,
 } from './compose-rollout.js'
-import { type RolloutContext, UncertainRolloutError } from './rollout.js'
+import {
+  CancelledDeployment,
+  endedByCancel,
+  type RolloutContext,
+  UncertainRolloutError,
+} from './rollout.js'
 import type { ConnectorConfig } from './config.js'
 import { formatComposeEnvironment } from './compose-environment.js'
 import {
@@ -129,6 +134,8 @@ export async function executeServiceRun(
   config: ConnectorConfig,
   signal: AbortSignal,
   log: (text: string) => void = () => {},
+  /** The same without cancelling, to clean up and report after that. */
+  steady = signal,
 ) {
   const desired = platformConfigSchema.parse(job.config)
   if (!desired.deployment)
@@ -142,7 +149,7 @@ export async function executeServiceRun(
     )
   )
     await ensureImage(config.dockerSocket, config.buildHelperImage, signal, log)
-  const rollout = rolloutContext(job, desired.deployment, config, signal)
+  const rollout = rolloutContext(job, desired.deployment, config, steady)
   if (job.reconcile)
     return reconcileServiceRun(job, config, rollout, signal, log)
   const guest = guestOf(job)
@@ -507,6 +514,7 @@ export async function executeServiceRun(
       })
       return artifacts
     }
+    await rollout.apply?.()
     log('Applying Compose stack and waiting for startup checks.\n')
     await runCommand(
       'docker',
@@ -560,11 +568,19 @@ export async function serviceWorker(
           output = (output + text).slice(-47000)
         }
         const lease = new AbortController()
-        const executionSignal = AbortSignal.any([
+        const steady = AbortSignal.any([
           signal,
           lease.signal,
           AbortSignal.timeout(30 * 60 * 1000),
         ])
+        const cancel = new AbortController()
+        const executionSignal = AbortSignal.any([steady, cancel.signal])
+        const listen = (answer: any) => {
+          if (job.cancellable && answer.cancel && !cancel.signal.aborted) {
+            log('\nCancelling this deployment.\n')
+            cancel.abort(new CancelledDeployment())
+          }
+        }
         // What a person sees while it runs. Losing one of these is harmless.
         const steps: DeployStep[] = []
         let shown = ''
@@ -573,26 +589,25 @@ export async function serviceWorker(
           const next = JSON.stringify(body)
           if (next === shown) return
           shown = next
-          await platformPost(
-            config,
-            `${job.id}/heartbeat`,
-            body,
-            executionSignal,
-          ).catch(() => {})
+          await platformPost(config, `${job.id}/heartbeat`, body, steady).then(
+            listen,
+            () => {},
+          )
         }
         const reporter = setInterval(report, 3000)
         let heartbeatBusy = false
         const heartbeat = setInterval(async () => {
-          if (heartbeatBusy || executionSignal.aborted) return
+          if (heartbeatBusy || steady.aborted) return
           heartbeatBusy = true
           try {
             const response = await platformPost(
               config,
               `${job.id}/heartbeat`,
               {},
-              executionSignal,
+              steady,
             )
             if (!response.ok) lease.abort()
+            listen(response)
           } catch {
             lease.abort()
           } finally {
@@ -608,7 +623,8 @@ export async function serviceWorker(
                 if (!steps.includes(name)) steps.push(name)
                 void report()
               },
-              () => executeServiceRun(job, config, executionSignal, log),
+              () =>
+                executeServiceRun(job, config, executionSignal, log, steady),
             ),
           }
           result.log = output + '\nDeployment completed.'
@@ -629,6 +645,13 @@ export async function serviceWorker(
               status: 'skipped',
               log:
                 output + '\nNo selected Compose service matched changed paths.',
+              artifacts: null,
+            }
+          if (job.cancellable && endedByCancel(error, cancel.signal))
+            result = {
+              status: 'failed',
+              cancelled: true,
+              log: output + '\nCancelled before the new version took over.',
               artifacts: null,
             }
           if (lease.signal.aborted) result.uncertain = true
@@ -702,6 +725,18 @@ function rolloutContext(
     policy,
     job,
     serving: job.serving ?? null,
+    steady: signal,
+    apply: async () => {
+      // An older API does not know this, and cannot cancel either.
+      if (!job.cancellable) return
+      const { proceed } = await platformPost(
+        config,
+        `${job.id}/apply`,
+        {},
+        signal,
+      )
+      if (!proceed) throw new CancelledDeployment()
+    },
     progress: (stage, candidate, previous) => {
       stepOfStage(stage)
       return platformPost(

@@ -37,11 +37,23 @@ Watch paths are case-sensitive repository-relative POSIX globs supporting `**`, 
 
 ## Durable queue and reconciliation
 
-Receipt sequence, shared across legacy/source deployment queues, determines FIFO order. Runs bind their exact commit and encrypted revision at enqueue time. Changing configuration or disabling future automatic deployment does not cancel accepted work. Queued cancellation is explicit via the app's queue controls. Provider delivery IDs remain deduplicated.
+Receipt sequence, shared across legacy/source deployment queues, determines FIFO order. Runs bind their exact commit and encrypted revision at enqueue time. Changing configuration or disabling future automatic deployment does not cancel accepted work. Cancellation is explicit, see below. Provider delivery IDs remain deduplicated.
 
 The API stores prepared/start/readiness/cutover/serving/retirement stages and stable app release state. The worker maintains a ten-second execution heartbeat, aborts on lease loss, and emits progress during readiness and cutover. Reconciliation waits for a ninety-second stale lease. A lost worker with a recorded rollout is claimed for reconciliation after its progress lease goes stale, rather than running the deployment again. It inspects owned candidate/prior containers, rechecks candidate readiness, confirms the proxy's applied revision, and finishes retirement or restores verified prior routes. Unknown cutover outcomes preserve both runtime sets and pause that app. An interruption before a recorded rollout requires operator inspection; it is never retried blindly. Other apps remain independent, subject to existing connector-level execution serialization.
 
-`GET /projects/:project/services/:service/queue` reports serving identity, pause reason, receipt order, and rollout stage. `POST .../runs/:id/cancel` cancels only a pending run. Mutations require current deployment permission. At dispatch, the API rechecks the active requester, app deployment permission, credential-owner membership, connection delegation, and revocation. Credential revocation blocks later claims while leaving the serving app running. Dispatch secrets are encrypted separately so final logs can still be redacted after a credential is removed.
+`GET /projects/:project/services/:service/queue` reports serving identity, pause reason, receipt order, and rollout stage. Mutations require current deployment permission. At dispatch, the API rechecks the active requester, app deployment permission, credential-owner membership, connection delegation, and revocation. Credential revocation blocks later claims while leaving the serving app running. Dispatch secrets are encrypted separately so final logs can still be redacted after a credential is removed.
+
+### Cancelling
+
+`POST .../runs/:id/cancel` ends a queued run at once. A running one gets `cancel_requested`, which its connector learns with the next heartbeat, within about ten seconds. It then stops the build, removes the build containers and the candidate, and reports the run as cancelled. The version that was running stays. When a stop-first deployment had already stopped it, the connector starts it again.
+
+Right before the running app changes for good, the connector asks `POST /connectors/platform/:id/apply`. The API answers under the same row lock that cancelling takes, so either the run is cancelled or it can no longer be. That moment is:
+
+- a single container: once the new one is ready
+- selected Compose services without downtime: once they are ready, or before a changed dependency is updated
+- any other Compose deployment: before `docker compose up`, which replaces containers in place
+
+Connectors advertise `cancel-v1` for this. With an older one only queued runs can be cancelled. Builds of the legacy queue cannot be cancelled.
 
 Compose runtime identity is stored as `service_release_state.compose_state.targets`, keyed by Compose service. The top-level `serving` value identifies the rollout unit and is not itself a Compose backend container. Routing/forwarding integrations must resolve the selected service through that map.
 

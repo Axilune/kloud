@@ -137,8 +137,9 @@ export async function applyComposeRelease(options: {
     '--file',
     file,
   ]
+  // Stopping Compose halfway could leave containers that nobody removes.
   const run = (args: string[]) =>
-    runCommand('docker', args, directory, signal, log)
+    runCommand('docker', args, directory, context.steady ?? signal, log)
   const inspect = async (name: string) => {
     try {
       const runtime = await engine(
@@ -274,9 +275,11 @@ export async function applyComposeRelease(options: {
         JSON.stringify(options.escaped ? model : escape(model)),
         { mode: 0o600 },
       )
+      await context.apply?.()
       switching = true
     }
     if (dependencies.length) {
+      await context.apply?.()
       await context.progress('dependency-restart', identity, previousIdentity)
       dependenciesInFlight = true
       log(
@@ -468,6 +471,7 @@ export async function applyComposeRelease(options: {
         signal,
       })
     }
+    await context.apply?.()
     await context.progress('ready', identity, previousIdentity)
     switching = true
     const cutoverDeadline =
