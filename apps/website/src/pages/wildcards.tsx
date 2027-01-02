@@ -1,5 +1,7 @@
-import { Plus, Trash2 } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { Layers, Plus, Users } from 'lucide-react'
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api'
 import { CertificateDialog, day } from '../certificate-dialog'
 import { matchingZone } from '../cloudflare-links'
@@ -7,6 +9,7 @@ import { ErrorMessage, useLive } from '../components'
 import { CopyButton } from '../components/copy-button'
 import { StateMark } from '../components/state-mark'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
+import { Card } from '../components/ui/card'
 import { useConfirmation } from '../components/ui/confirmation-dialog'
 import { Button, Checkbox, Input } from '../components/ui/controls'
 import {
@@ -19,8 +22,9 @@ import {
 import { Field, FieldDescription, FieldLabel } from '../components/ui/field'
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
-import { Nothing, Row, RowList } from '../page'
+import { Columns, Facts, Nothing, Row, RowList, Section } from '../page'
 import { useAction } from '../use-action'
+import { randomLabel } from '../wildcard-names'
 
 interface Wildcard {
   id: string
@@ -43,7 +47,7 @@ interface Answer {
   spaces: { id: string; name: string }[]
 }
 
-export function Wildcards() {
+export function Wildcards({ header }: { header: HTMLElement | null }) {
   const [turn, setTurn] = useState(0)
   const changed = () => setTurn((n) => n + 1)
   const { data, error } = useLive<Answer>('/wildcards', turn)
@@ -55,133 +59,95 @@ export function Wildcards() {
   }>()
   const shown = data?.wildcards.find((item) => item.id === open?.id)
   const close = () => setOpen(undefined)
+
+  async function remove(item: Wildcard) {
+    if (
+      await confirm({
+        title: `Remove *.${item.name}?`,
+        description:
+          'Kloud forgets it and its certificate. The DNS record stays, so remove it where your domain is managed.',
+        actionLabel: 'Remove',
+        variant: 'destructive',
+      })
+    )
+      void run('remove', () => api(`/wildcards/${item.id}`, 'DELETE'))
+  }
+  async function unshare(item: Wildcard, space: Answer['spaces'][number]) {
+    if (
+      await confirm({
+        title: `Stop sharing with ${space.name}?`,
+        description: `Its apps can no longer get names below ${item.name}.`,
+        actionLabel: 'Stop sharing',
+        variant: 'destructive',
+      })
+    )
+      void run('share', () =>
+        api(`/wildcards/${item.id}/spaces`, 'PUT', {
+          spaces: item.spaces.filter((id) => id !== space.id),
+        }),
+      )
+  }
   return (
     <>
       {confirmationDialog}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-          Point every name below a domain at one server once. Apps then get a
-          random name such as hq7mbk4t.apps.example.com with one click. All
-          names share one certificate, so none of them shows up in the public
-          lists of certificates that bots read.
-        </p>
-        <Button
-          variant="primary"
-          disabled={!data}
-          onClick={() => setOpen({ kind: 'add' })}
-        >
-          <Plus aria-hidden="true" />
-          Add wildcard domain
-        </Button>
-      </div>
+      {header &&
+        createPortal(
+          <Button
+            variant="primary"
+            disabled={!data}
+            onClick={() => setOpen({ kind: 'add' })}
+          >
+            <Plus aria-hidden="true" />
+            Add wildcard domain
+          </Button>,
+          header,
+        )}
       <ErrorMessage message={failed || error} />
-      {data?.wildcards.length ? (
-        <RowList>
-          {data.wildcards.map((item) => {
-            const server = data.servers.find((s) => s.id === item.connector_id)
-            const names = data.spaces
-              .filter((space) => item.spaces.includes(space.id))
-              .map((space) => space.name)
-            return (
-              <Row
-                key={item.id}
-                title={`*.${item.name}`}
-                detail={
-                  <>
-                    Leads to {item.server}
-                    {server?.address && ` (${server.address})`}.{' '}
-                    {item.used === 1
-                      ? 'One address uses it.'
-                      : `${item.used || 'No'} addresses use it.`}
-                    <span className="block">
-                      {item.expires
-                        ? `${item.uploaded ? 'Your certificate' : 'Free certificate'} from ${item.issuer}, valid until ${day(item.expires)}. ${item.uploaded ? 'Upload the next one before then.' : 'It renews itself.'}`
-                        : item.zone_id
-                          ? 'Kloud is getting the certificate. This takes a few minutes.'
-                          : 'Upload a certificate for it, because the domain is not connected.'}
-                    </span>
-                    {!!names.length && (
-                      <span className="block">
-                        Shared with {names.join(', ')}.
-                      </span>
-                    )}
-                    {item.error && (
-                      <span className="block text-status-danger">
-                        {item.error}
-                      </span>
-                    )}
-                  </>
-                }
-              >
-                <StateMark
-                  state={
-                    item.ready
-                      ? 'running'
-                      : item.error || !item.zone_id
-                        ? 'failed'
-                        : 'deploying'
-                  }
-                  label={
-                    item.ready
-                      ? 'Ready'
-                      : item.error || !item.zone_id
-                        ? 'No certificate'
-                        : 'Being set up'
-                  }
-                />
-                {item.error && item.zone_id && (
-                  <Button
-                    disabled={!!busy}
-                    onClick={() =>
-                      void run('renew', () =>
-                        api(`/wildcards/${item.id}/renew`, 'POST'),
-                      )
-                    }
-                  >
-                    Try again
-                  </Button>
-                )}
-                {!!data.spaces.length && (
-                  <Button
-                    onClick={() => setOpen({ kind: 'share', id: item.id })}
-                  >
-                    Share
-                  </Button>
-                )}
-                <Button
-                  onClick={() => setOpen({ kind: 'certificate', id: item.id })}
-                >
-                  Certificate
-                </Button>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  disabled={!!busy}
-                  aria-label={`Remove *.${item.name}`}
-                  title="Remove"
-                  onClick={async () => {
-                    if (
-                      await confirm({
-                        title: `Remove *.${item.name}?`,
-                        description:
-                          'Kloud forgets it and its certificate. The DNS record stays, so remove it where your domain is managed.',
-                        actionLabel: 'Remove',
-                        variant: 'destructive',
-                      })
-                    )
-                      void run('remove', () =>
-                        api(`/wildcards/${item.id}`, 'DELETE'),
-                      )
-                  }}
-                >
-                  <Trash2 aria-hidden="true" />
-                </Button>
-              </Row>
+      {data && !data.wildcards.length && (
+        <Nothing title="No wildcard domain yet">
+          <p className="max-w-[60ch] text-[13px] text-muted-foreground">
+            Point every name below a domain at one server once. Apps then get a
+            random name such as hq7mbk4t.apps.example.com with one click. All
+            names share one certificate, so none of them shows up in the public
+            lists of certificates that bots read.
+          </p>
+        </Nothing>
+      )}
+      {!!data?.wildcards.length && (
+        <Columns
+          side={
+            !!data.spaces.length && (
+              <Card className="gap-1">
+                <p className="font-semibold">
+                  For people you do not know well, use another domain
+                </p>
+                <p className="text-[13px] text-muted-foreground">
+                  Sites below one domain can set cookies for each other.
+                </p>
+              </Card>
             )
-          })}
-        </RowList>
-      ) : (
-        data && <Nothing title="No wildcard domain yet" />
+          }
+        >
+          {data.wildcards.map((item) => (
+            <WildcardCard
+              key={item.id}
+              item={item}
+              answer={data}
+              busy={!!busy}
+              onShare={() => setOpen({ kind: 'share', id: item.id })}
+              onUnshare={(space) => void unshare(item, space)}
+              onCertificate={() =>
+                setOpen({ kind: 'certificate', id: item.id })
+              }
+              onRenew={() =>
+                void run('renew', () =>
+                  api(`/wildcards/${item.id}/renew`, 'POST'),
+                )
+              }
+              onRemove={() => void remove(item)}
+            />
+          ))}
+        </Columns>
       )}
       {data && open?.kind === 'add' && (
         <AddWildcard answer={data} onClose={close} onSaved={changed} />
@@ -214,6 +180,153 @@ export function Wildcards() {
         />
       )}
     </>
+  )
+}
+
+/** One wildcard domain: where it leads, and who may use names below it. */
+function WildcardCard({
+  item,
+  answer,
+  busy,
+  onShare,
+  onUnshare,
+  onCertificate,
+  onRenew,
+  onRemove,
+}: {
+  item: Wildcard
+  answer: Answer
+  busy: boolean
+  onShare: () => void
+  onUnshare: (space: Answer['spaces'][number]) => void
+  onCertificate: () => void
+  onRenew: () => void
+  onRemove: () => void
+}) {
+  const [example] = useState(randomLabel)
+  const server = answer.servers.find((row) => row.id === item.connector_id)
+  const sharing = answer.spaces.filter((space) =>
+    item.spaces.includes(space.id),
+  )
+  const broken = !!item.error || !item.zone_id
+  return (
+    <section aria-label={`*.${item.name}`} className="flex flex-col gap-7">
+      <Section
+        title={`*.${item.name}`}
+        description="Any app can get a name below it at once, without waiting for DNS or a certificate."
+        action={
+          <StateMark
+            state={item.ready ? 'done' : broken ? 'failed' : 'deploying'}
+            label={
+              item.ready ? 'Works' : broken ? 'No certificate' : 'Being set up'
+            }
+          />
+        }
+      >
+        <Card>
+          {item.error && (
+            <p className="text-[13px] break-words text-status-danger">
+              {item.error}
+            </p>
+          )}
+          <Facts
+            items={[
+              [
+                'Visitors arrive at',
+                <>
+                  <Link
+                    to="/servers/$serverId"
+                    params={{ serverId: item.connector_id }}
+                    className="text-primary hover:underline"
+                  >
+                    {item.server}
+                  </Link>
+                  {server?.address && `, ${server.address}`}
+                </>,
+              ],
+              [
+                'DNS',
+                item.zone_id
+                  ? 'In Cloudflare, connected'
+                  : 'Managed somewhere else',
+              ],
+              [
+                'Certificate',
+                item.expires
+                  ? item.uploaded
+                    ? `Yours from ${item.issuer}, until ${day(item.expires)}. Upload the next one before then`
+                    : `One for all names, until ${day(item.expires)}. It renews itself`
+                  : item.zone_id
+                    ? 'Kloud is getting it. This takes a few minutes'
+                    : 'Upload one, because the domain is not connected',
+              ],
+              ['Addresses that use it', item.used],
+              [
+                'Names look like',
+                <span className="font-mono text-[12.5px] [overflow-wrap:anywhere]">
+                  {example}.{item.name}
+                </span>,
+              ],
+            ]}
+          />
+          <div className="flex flex-wrap gap-2">
+            {!!answer.spaces.length && (
+              <Button onClick={onShare}>Share with a space</Button>
+            )}
+            <Button onClick={onCertificate}>Certificate</Button>
+            {item.error && item.zone_id && (
+              <Button disabled={busy} onClick={onRenew}>
+                Try again
+              </Button>
+            )}
+            <Button
+              variant="destructive"
+              disabled={busy}
+              aria-label={`Remove *.${item.name}`}
+              onClick={onRemove}
+            >
+              Remove
+            </Button>
+          </div>
+        </Card>
+      </Section>
+      <Section title="Who can use it">
+        <RowList>
+          <Row
+            icon={
+              <Layers
+                className="size-4 shrink-0 self-center text-dim"
+                aria-hidden="true"
+              />
+            }
+            title="Your own projects"
+            detail="Always"
+          />
+          {sharing.map((space) => (
+            <Row
+              key={space.id}
+              icon={
+                <Users
+                  className="size-4 shrink-0 self-center text-dim"
+                  aria-hidden="true"
+                />
+              }
+              title={space.name}
+              detail="Can give their apps names below it"
+            >
+              <Button
+                size="sm"
+                disabled={busy}
+                aria-label={`Stop sharing with ${space.name}`}
+                onClick={() => onUnshare(space)}
+              >
+                Stop sharing
+              </Button>
+            </Row>
+          ))}
+        </RowList>
+      </Section>
+    </section>
   )
 }
 

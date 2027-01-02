@@ -3,10 +3,12 @@ import { defineConfig } from '@playwright/test'
 export default defineConfig({
   testDir: './tests',
   testMatch: [
+    'app.spec.ts',
+    'databases-backups.spec.ts',
+    'deploy-network.spec.ts',
     'enroll-login.spec.ts',
     'shadcn.spec.ts',
     'workspace.spec.ts',
-    'databases-backups.spec.ts',
   ],
   outputDir: '.cache/connector-workspace-e2e',
   workers: 1,
