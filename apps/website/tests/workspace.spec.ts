@@ -33,18 +33,44 @@ test('the whole connection address stays hidden, and can be copied that way', as
 })
 
 test('a dropdown is searched and used with the keyboard', async ({ page }) => {
-  const { calls } = await workspace(page)
-  await page.goto('/settings')
-  const width = page.getByRole('combobox', { name: 'Width of pages' })
-  await width.focus()
+  const project = (slug: string, name: string) => ({
+    slug,
+    name,
+    standalone: false,
+    space: null,
+    can_manage: true,
+    can_create: true,
+    owned: true,
+  })
+  await workspace(page, {
+    answers: {
+      'GET /apps': {
+        can_create_project: true,
+        spaces: [],
+        projects: [
+          'Shop',
+          'Notes',
+          'Wiki',
+          'Blog',
+          'Games',
+          'Mail',
+          'Music',
+          'Maps',
+          'Photos',
+        ].map((name) => project(name.toLowerCase(), name)),
+        apps: [],
+      },
+    },
+  })
+  await page.goto('/connect/cloudflare')
+  const choice = page.getByRole('combobox', { name: 'Project' })
+  await choice.focus()
   await page.keyboard.press('Enter')
-  await page.keyboard.type('whole')
+  await page.keyboard.type('note')
   await expect(page.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')
-  await expect
-    .poll(() => calls)
-    .toEqual([{ method: 'PUT', path: '/appearance', body: { width: 'full' } }])
-  await expect(width).toBeFocused()
+  await expect(choice).toContainText('Notes')
+  await expect(choice).toBeFocused()
 })
 
 test('a trusted friend gets a space without any limits to fill in', async ({
@@ -56,10 +82,10 @@ test('a trusted friend gets a space without any limits to fill in', async ({
   await page.goto('/people/new-space')
   await page.getByLabel('Name of the space').fill('Alex')
   await expect(page.getByLabel(/Memory for all their apps/)).toBeVisible()
-  await page.getByRole('radio', { name: /Trusted friend/ }).click()
+  await page.getByRole('radio', { name: /^Trusted/ }).click()
   await expect(page.getByLabel(/Memory for all their apps/)).toHaveCount(0)
   await page.getByLabel(/^All of them/).click()
-  await page.getByRole('button', { name: 'Create space' }).click()
+  await page.getByRole('button', { name: 'Create the space' }).click()
   await expect.poll(() => calls.length).toBeGreaterThan(0)
   expect(calls[0]).toMatchObject({
     method: 'POST',
@@ -85,12 +111,12 @@ test('making an invited person an administrator does not disable them', async ({
 }) => {
   const { calls, invited } = await workspace(page)
   await page.goto('/people?tab=accounts')
-  await page.getByRole('button', { name: 'Edit new' }).first().click()
+  await page.getByRole('button', { name: 'Change new' }).first().click()
   const dialog = page.getByRole('dialog')
   await expect(dialog).toContainText('Invited')
-  await expect(dialog.getByRole('checkbox', { name: /disabled/i })).toHaveCount(
-    0,
-  )
+  await expect(
+    dialog.getByRole('checkbox', { name: /turned off/i }),
+  ).toHaveCount(0)
   await dialog
     .getByRole('checkbox', { name: /Administrator/ })
     .first()

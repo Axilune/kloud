@@ -13,6 +13,7 @@ function Page() {
   return (
     <Frame
       title="Connect Cloudflare"
+      lead="Then Kloud can create the DNS records of your apps."
       crumbs={[{ label: 'Integrations', to: '/integrations' }]}
     >
       <CloudflareConnect

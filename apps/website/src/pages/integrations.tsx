@@ -1,5 +1,8 @@
-import { useEffect, useState } from 'react'
+import { Link } from '@tanstack/react-router'
+import { Plus } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useLive } from '../components'
+import { Callout } from '../components/callout'
 import { Button } from '../components/ui/controls'
 import {
   KindList,
@@ -17,9 +20,11 @@ import {
   type IntegrationList,
 } from '../integrations/types'
 import { Nothing, Page, RowList, Section } from '../page'
+import { useWorkspace } from '../workspace'
 import { GitExceptions } from './git-exceptions'
 
 export function IntegrationsPage() {
+  const databases = useWorkspace().apps.some((app) => app.type === 'database')
   const [turn, setTurn] = useState(0)
   const { data, error } = useLive<IntegrationList>('/integrations', turn)
   const [view, setView] = useState<View>()
@@ -34,11 +39,13 @@ export function IntegrationsPage() {
   return (
     <Page
       title="Integrations"
+      lead="Connect something once, and every app can use it."
       error={error}
       actions={
         some &&
         may && (
           <Button variant="primary" onClick={() => setView({ at: 'pick' })}>
+            <Plus aria-hidden="true" />
             Add connection
           </Button>
         )
@@ -55,8 +62,7 @@ export function IntegrationsPage() {
       {data && !some && may && (
         <div className="flex max-w-2xl flex-col gap-5">
           <p className="text-sm text-pretty text-muted-foreground">
-            Connect where your code and your domains are. You only do this once,
-            and every app can then use it.
+            Start with where your code and your domains are.
           </p>
           <KindList
             list={data}
@@ -127,6 +133,36 @@ export function IntegrationsPage() {
             </Section>
           )}
           <GitExceptions />
+          {data.can.connect && (
+            <Section title="More you can connect">
+              <ul className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-3.5 p-0">
+                <More
+                  title="Another Git server"
+                  detail="Gitea, or anything with SSH or HTTPS"
+                >
+                  <Button
+                    size="sm"
+                    aria-label="Connect another Git server"
+                    onClick={() => setView({ at: 'pick' })}
+                  >
+                    Connect
+                  </Button>
+                </More>
+                {databases && (
+                  <More
+                    title="S3 for backups"
+                    detail="Another place, outside your servers"
+                  >
+                    <Button asChild size="sm">
+                      <Link to="/backups" search={{ tab: 'places' }}>
+                        See backup places
+                      </Link>
+                    </Button>
+                  </More>
+                )}
+              </ul>
+            </Section>
+          )}
         </>
       )}
       {!data && !error && (
@@ -198,41 +234,33 @@ function Connection({
           ? // A key only has to be added at the server again.
             ([git?.public_key ? 'manage' : 'replace', 'Fix'] as const)
           : undefined
+  const count = number
+    ? `${number} ${word}${number === 1 ? '' : 's'}`
+    : git
+      ? 'No apps yet'
+      : ''
   return (
-    <li className="flex flex-col gap-3 px-4 py-3.5">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-        <div className="flex min-w-0 items-start gap-3">
+    <li className="flex flex-col gap-3 px-[18px] py-[13px]">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+        <div className="flex min-w-0 flex-[1_1_300px] items-start gap-3.5">
           <Icon
             aria-hidden="true"
             className="mt-0.5 size-[18px] shrink-0 text-muted-foreground"
           />
           <div className="min-w-0">
-            <div className="truncate font-semibold" title={row.name}>
-              {row.name}
-            </div>
-            <div
-              className="truncate text-[13px] text-muted-foreground"
-              title={where}
-            >
-              {row.name === text.label ? where : `${text.label} · ${where}`}
+            <div className="font-semibold break-words">{row.name}</div>
+            <div className="text-[13px] break-words text-muted-foreground">
+              {[row.name === text.label ? '' : text.label, where, count, who]
+                .filter(Boolean)
+                .join(', ')}
             </div>
           </div>
         </div>
-        <div className="col-span-2 row-start-2 lg:col-span-1 lg:row-start-auto">
+        <div className="w-[150px]">
           <Status row={row} />
         </div>
-        <div className="col-span-2 row-start-3 min-w-0 text-[13px] max-lg:flex max-lg:gap-2 lg:col-span-1 lg:row-start-auto">
-          <div className="shrink-0">
-            {number
-              ? `${number} ${word}${number === 1 ? '' : 's'}`
-              : `No ${word}s yet`}
-          </div>
-          <div className="truncate text-muted-foreground" title={who}>
-            {who}
-          </div>
-        </div>
         <Button
-          className="col-start-2 row-start-1 lg:col-start-4"
+          size="sm"
           aria-label={`Manage ${row.name}`}
           onClick={() => onOpen('manage')}
         >
@@ -240,17 +268,38 @@ function Connection({
         </Button>
       </div>
       {row.problem && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-attention px-3.5 py-3">
-          <p className="max-w-[80ch] min-w-0 flex-[1_1_300px] text-[13px]">
-            {explain(row, !git)}
-          </p>
-          {fix && (
-            <Button variant="primary" onClick={() => onOpen(fix[0])}>
-              {fix[1]}
-            </Button>
-          )}
-        </div>
+        <Callout
+          tone="warning"
+          title={explain(row, !git)}
+          action={
+            fix && (
+              <Button variant="primary" onClick={() => onOpen(fix[0])}>
+                {fix[1]}
+              </Button>
+            )
+          }
+        />
       )}
+    </li>
+  )
+}
+
+function More({
+  title,
+  detail,
+  children,
+}: {
+  title: string
+  detail: string
+  children: ReactNode
+}) {
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-control px-[18px] py-3.5">
+      <div className="min-w-0 flex-[1_1_160px]">
+        <div className="font-semibold">{title}</div>
+        <div className="text-[13px] text-muted-foreground">{detail}</div>
+      </div>
+      {children}
     </li>
   )
 }

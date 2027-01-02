@@ -1,15 +1,17 @@
-import { SearchSelect } from './components/ui/search-select'
 import { useEffect } from 'react'
 import { api, type User } from './api'
 import { ErrorMessage, useLive } from './components'
-import { Row, RowList, Section } from './page'
+import { Card } from './components/ui/card'
+import { Button } from './components/ui/controls'
+import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
+import { Section } from './page'
 import { useAction } from './use-action'
 
 type Width = 'comfortable' | 'wide' | 'full'
 const widths: Record<Width, string> = {
-  comfortable: 'Comfortable',
+  comfortable: 'Normal',
   wide: 'Wide',
-  full: 'The whole window',
+  full: 'Full',
 }
 interface Appearance {
   default_width: Width
@@ -42,6 +44,44 @@ export function useAppearance(active: boolean, turn = 0) {
   return data
 }
 
+function WidthChoice({
+  title,
+  detail,
+  value,
+  disabled,
+  onChange,
+}: {
+  title: string
+  detail: string
+  value: Width
+  disabled: boolean
+  onChange: (width: Width) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+      <div className="min-w-0 flex-[1_1_220px]">
+        <div className="font-medium">{title}</div>
+        <div className="text-[13px] leading-normal text-muted-foreground">
+          {detail}
+        </div>
+      </div>
+      <ToggleGroup
+        type="single"
+        aria-label={title}
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => next && onChange(next as Width)}
+      >
+        {Object.entries(widths).map(([id, label]) => (
+          <ToggleGroupItem key={id} value={id}>
+            {label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </div>
+  )
+}
+
 export function AppearanceSettings({
   user,
   onSaved,
@@ -52,61 +92,46 @@ export function AppearanceSettings({
   const action = useAction(onSaved)
   const data = useLive<Appearance>('/appearance', action.busy ? 1 : 0).data
   if (!data) return null
-  const options = Object.entries(widths).map(([value, label]) => (
-    <option key={value} value={value}>
-      {label}
-    </option>
-  ))
+  const own = (width: Width | null) =>
+    void action.run('own', () => api('/appearance', 'PUT', { width }))
   return (
-    <Section title="Appearance">
+    <Section title="How Kloud looks" description="Only for you.">
       <ErrorMessage message={action.error} />
-      <RowList>
-        <Row
+      <Card>
+        <WidthChoice
           title="Width of pages"
-          detail="How much of a large screen Kloud uses. Only for you."
-        >
-          <SearchSelect
-            aria-label="Width of pages"
-            className="w-72 max-w-full"
-            value={data.own_width ?? ''}
+          detail="How much of a large screen Kloud uses."
+          value={data.own_width ?? data.default_width}
+          disabled={!!action.busy}
+          onChange={own}
+        />
+        {data.own_width && (
+          <Button
+            variant="link"
+            className="self-start text-[13px] font-normal"
             disabled={!!action.busy}
-            onChange={(event) =>
-              void action.run('own', () =>
-                api('/appearance', 'PUT', {
-                  width: event.target.value || null,
-                }),
-              )
-            }
+            onClick={() => own(null)}
           >
-            <option value="">
-              Same as everyone ({widths[data.default_width].toLowerCase()})
-            </option>
-            {options}
-          </SearchSelect>
-        </Row>
+            Use the same as everyone ({widths[data.default_width].toLowerCase()}
+            )
+          </Button>
+        )}
         {user.admin && (
-          <Row
-            title="Width for everyone"
-            detail="Used by people who did not choose their own."
-          >
-            <SearchSelect
-              aria-label="Width for everyone"
-              className="w-60"
+          <div className="border-t border-border pt-4">
+            <WidthChoice
+              title="Width for everyone"
+              detail="For people who did not choose their own."
               value={data.default_width}
               disabled={!!action.busy}
-              onChange={(event) =>
+              onChange={(width) =>
                 void action.run('default', () =>
-                  api('/appearance/default', 'PUT', {
-                    width: event.target.value,
-                  }),
+                  api('/appearance/default', 'PUT', { width }),
                 )
               }
-            >
-              {options}
-            </SearchSelect>
-          </Row>
+            />
+          </div>
         )}
-      </RowList>
+      </Card>
     </Section>
   )
 }
