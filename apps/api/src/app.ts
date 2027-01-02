@@ -94,7 +94,7 @@ app.use('*', async (c, next) => {
       c.req.method === 'POST'
     ) &&
     !(
-      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare|ship|ended)\/(claim|proxy|certificate|sync|report|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|parts\/\d+))$/.test(
+      /^\/connectors\/(?:deployments|platform|recovery|forwarding|mesh|cloudflare|ship|ended)\/(claim|proxy|certificate|sync|report|[0-9a-f-]+\/(?:result|rollout|reconcile|heartbeat|apply|parts\/\d+))$/.test(
         c.req.path,
       ) && c.req.method === 'POST'
     )
