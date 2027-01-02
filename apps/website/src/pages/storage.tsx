@@ -85,8 +85,8 @@ function ServerBars({
   volumes: Item[]
 }) {
   const parts = [
-    { name: 'Used by apps', color: 'bg-primary' },
-    { name: 'Used by nothing', color: 'bg-status-warning' },
+    { name: 'Volumes in use', color: 'bg-primary' },
+    { name: 'Volumes used by nothing', color: 'bg-status-warning' },
     { name: 'Docker images and the system', color: 'bg-dim' },
   ]
   return (
