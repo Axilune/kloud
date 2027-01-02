@@ -113,9 +113,9 @@ test(
         pruned: [],
       })
       // The log arrives by itself, without the password, and only for readers.
-      const shown = async () =>
+      const readDetail = async () =>
         (await (await request(`/${data.resource}`)).json()) as any
-      assert.equal((await shown()).live_logs, false)
+      assert.equal((await readDetail()).live_logs, false)
       await pool.query(
         "UPDATE connectors SET capabilities=capabilities||'runtime'::text,docker_seen=now()",
       )
@@ -127,7 +127,7 @@ test(
           { name: `kloud-postgres-${data.resource}`, state: 'running' },
         ],
       )
-      const live = await shown()
+      const live = await readDetail()
       assert.equal(live.live_logs, true)
       assert.equal(live.runtime.state, 'running')
       assert.ok(!('encrypted_credentials' in live.runtime))
