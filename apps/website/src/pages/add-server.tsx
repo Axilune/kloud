@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Check, CircleAlert, ShieldCheck } from 'lucide-react'
+import { Check, CircleAlert, Lock, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, type Connector } from '../api'
 import { bytes, ErrorMessage, useLive } from '../components'
@@ -15,7 +15,7 @@ import {
 import { Form } from '../components/ui/form'
 import { SearchSelect } from '../components/ui/search-select'
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
-import { Facts, Page } from '../page'
+import { Columns, Facts, Page } from '../page'
 import { useAction } from '../use-action'
 import { cn } from '@/lib/utils'
 
@@ -273,34 +273,11 @@ export function AddServerPage({
       (!server || !['Docker', 'Install'].includes(item)),
   )
   const footer = (primary: ReactNode) => (
-    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-      <Button
-        type="button"
-        variant="ghost"
-        disabled={busy === 'cancel'}
-        onClick={() => void cancel()}
-      >
-        {busy === 'cancel'
-          ? 'One moment…'
-          : !server && setup?.connector?.connected
-            ? 'Finish'
-            : 'Cancel'}
-      </Button>
-      {!server && !setup?.connector?.connected && (
-        <Button
-          type="button"
-          disabled={busy === 'cancel'}
-          onClick={() => void byHand()}
-        >
-          I'll install it myself
-        </Button>
-      )}
-      <div className="ml-auto flex flex-wrap gap-2">{primary}</div>
-    </div>
+    <div className="flex flex-wrap items-center gap-2 pt-1">{primary}</div>
   )
   const title = server
     ? `Way in to ${known?.name ?? 'this server'}`
-    : 'Add a server over SSH'
+    : 'Connect a server'
   if (left)
     return (
       <Page title={title} crumbs={[{ label: 'Servers', to: '/servers' }]}>
@@ -329,178 +306,395 @@ export function AddServerPage({
       </Page>
     )
   const at = visible.indexOf(step)
+  const connected = !!setup?.connector?.connected
   return (
-    <Page title={title} crumbs={[{ label: 'Servers', to: '/servers' }]}>
-      <ol
-        aria-label="Steps"
-        className="flex flex-wrap gap-x-4 gap-y-2 text-[13px]"
-      >
-        {visible.map((item, index) => (
-          <li
-            key={item}
-            aria-current={item === step ? 'step' : undefined}
-            className={cn(
-              'flex items-center gap-1.5 whitespace-nowrap',
-              item === step
-                ? 'font-semibold text-foreground'
-                : 'text-muted-foreground',
-            )}
+    <Page
+      title={title}
+      crumbs={[{ label: 'Servers', to: '/servers' }]}
+      lead={
+        server
+          ? 'So that Kloud can log in when the connector does not answer.'
+          : 'Any Linux machine, in the cloud or at home. Kloud looks first, and asks before every step.'
+      }
+      actions={
+        !server &&
+        !connected && (
+          <Button
+            variant="ghost"
+            disabled={busy === 'cancel'}
+            onClick={() => void byHand()}
           >
-            {index < at ? (
-              <Check aria-label="Done" className="size-3.5" />
-            ) : (
-              <span className="tabular-nums">{index + 1}.</span>
-            )}
-            {item}
-          </li>
-        ))}
-      </ol>
-      <Card className="max-w-3xl">
-        {step === 'Address' && (
-          <AddressStep
-            busy={!!busy}
-            error={error}
-            footer={footer}
-            existing={!!server}
-            onSend={(host, port) =>
-              void run('send', async () => {
-                const next = await api<Setup>('/server-setups', 'POST', {
-                  host,
-                  port,
-                  ...(server ? { connector_id: server } : {}),
-                })
-                show(next)
-                setStep('Right server')
-                await navigate({
-                  to: '/servers/add',
-                  search: { setup: next.id, server } as never,
-                  replace: true,
-                })
-              })
-            }
-          />
-        )}
-        {!setup && step !== 'Address' && <ErrorMessage message={error} />}
-        {setup && step === 'Right server' && (
+            Run a command yourself instead
+          </Button>
+        )
+      }
+    >
+      <Columns
+        side={
           <>
-            <h2>Is this your server?</h2>
-            <p className="max-w-[72ch]">
-              {setup.host} answered with this fingerprint. Nothing secret was
-              sent yet.
-            </p>
-            <code className="rounded-lg border border-border bg-rail p-4 text-[13px] [overflow-wrap:anywhere]">
-              {setup.fingerprint}
-            </code>
-            <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-              Compare it with the one that your provider shows, or run this on
-              the server itself. If they differ, somebody may be in between.
-            </p>
-            <Commands
-              label="Show the fingerprint on the server"
-              text={`ssh-keygen -lf /etc/ssh/ssh_host_${/ed25519/.test(setup.key_kind) ? 'ed25519' : /ecdsa/.test(setup.key_kind) ? 'ecdsa' : 'rsa'}_key.pub`}
-            />
-            <PostQuantum setup={setup} />
-            <ErrorMessage message={error} />
-            {footer(
+            {setup && (
+              <Card>
+                <h2>What Kloud knows</h2>
+                <Facts items={knownFacts(setup)} />
+              </Card>
+            )}
+            <Card className="flex-row gap-3">
+              <Lock
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <p className="min-w-0 text-[13px] text-muted-foreground">
+                Kloud keeps your login only until you are done here. It never
+                ends up in a log, a file or a command.
+              </p>
+            </Card>
+            {step !== 'Way in' && (
               <Button
-                variant="primary"
-                disabled={!!busy}
-                onClick={() => setStep('Log in')}
+                type="button"
+                variant="ghost"
+                className="self-start"
+                disabled={busy === 'cancel'}
+                onClick={() => void cancel()}
               >
-                It is the right one
-              </Button>,
+                {busy === 'cancel'
+                  ? 'One moment…'
+                  : !server && connected
+                    ? 'Finish'
+                    : setup?.logged_in
+                      ? 'Cancel and forget the login'
+                      : 'Cancel'}
+              </Button>
             )}
           </>
-        )}
-        {setup && step === 'Log in' && (
-          <LoginStep
-            setup={setup}
-            busy={!!busy}
-            error={error}
-            footer={footer}
-            onSend={(body) =>
-              void send(
-                '/login',
-                { fingerprint: setup.fingerprint, ...body },
-                (next) => setStep(after(next)),
-              )
+        }
+      >
+        <ol aria-label="Steps" className="m-0 flex list-none flex-col p-0">
+          {visible.slice(0, at).map((item) => (
+            <TimelineStep key={item} state="done" {...finished(item, setup)} />
+          ))}
+          <TimelineStep key={step} state="now">
+            <Card>
+              {step === 'Address' && (
+                <AddressStep
+                  busy={!!busy}
+                  error={error}
+                  footer={footer}
+                  existing={!!server}
+                  onSend={(host, port) =>
+                    void run('send', async () => {
+                      const next = await api<Setup>('/server-setups', 'POST', {
+                        host,
+                        port,
+                        ...(server ? { connector_id: server } : {}),
+                      })
+                      show(next)
+                      setStep('Right server')
+                      await navigate({
+                        to: '/servers/add',
+                        search: { setup: next.id, server } as never,
+                        replace: true,
+                      })
+                    })
+                  }
+                />
+              )}
+              {!setup && step !== 'Address' && <ErrorMessage message={error} />}
+              {setup && step === 'Right server' && (
+                <>
+                  <h2>Is this your server?</h2>
+                  <p className="max-w-[72ch]">
+                    {setup.host} answered with this fingerprint. Nothing secret
+                    was sent yet.
+                  </p>
+                  <code className="rounded-lg border border-border bg-rail p-4 text-[13px] [overflow-wrap:anywhere]">
+                    {setup.fingerprint}
+                  </code>
+                  <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+                    Compare it with the one that your provider shows, or run
+                    this on the server itself. If they differ, somebody may be
+                    in between.
+                  </p>
+                  <Commands
+                    label="Show the fingerprint on the server"
+                    text={`ssh-keygen -lf /etc/ssh/ssh_host_${/ed25519/.test(setup.key_kind) ? 'ed25519' : /ecdsa/.test(setup.key_kind) ? 'ecdsa' : 'rsa'}_key.pub`}
+                  />
+                  <PostQuantum setup={setup} />
+                  <ErrorMessage message={error} />
+                  {footer(
+                    <Button
+                      variant="primary"
+                      disabled={!!busy}
+                      onClick={() => setStep('Log in')}
+                    >
+                      It is the right one
+                    </Button>,
+                  )}
+                </>
+              )}
+              {setup && step === 'Log in' && (
+                <LoginStep
+                  setup={setup}
+                  busy={!!busy}
+                  error={error}
+                  footer={footer}
+                  onSend={(body) =>
+                    void send(
+                      '/login',
+                      { fingerprint: setup.fingerprint, ...body },
+                      (next) => setStep(after(next)),
+                    )
+                  }
+                />
+              )}
+              {setup && step === 'Become root' && (
+                <RootStep
+                  setup={setup}
+                  busy={!!busy}
+                  error={error}
+                  footer={footer}
+                  onBack={() => setStep('Log in')}
+                  onSend={(body) =>
+                    void send('/root', body, () => setStep('What is there'))
+                  }
+                />
+              )}
+              {setup && look && step === 'What is there' && (
+                <LookStep
+                  key={`${setup.folder} ${setup.address}`}
+                  setup={setup}
+                  busy={!!busy}
+                  error={error}
+                  footer={footer}
+                  existing={!!server}
+                  onLook={(body) => void send('/look', body)}
+                  onNext={() =>
+                    setStep(
+                      server
+                        ? 'Way in'
+                        : look.docker.version && look.docker.compose_ok
+                          ? 'Install'
+                          : 'Docker',
+                    )
+                  }
+                />
+              )}
+              {setup && look && step === 'Docker' && (
+                <DockerStep
+                  setup={setup}
+                  busy={!!busy || working}
+                  error={error}
+                  footer={footer}
+                  onInstall={() => void send('/docker', {})}
+                  onLook={() => void send('/look', {})}
+                  onNext={() => setStep('Install')}
+                />
+              )}
+              {setup && step === 'Install' && (
+                <InstallStep
+                  setup={setup}
+                  busy={!!busy || working}
+                  error={error}
+                  footer={footer}
+                  onBack={() => setStep('What is there')}
+                  onInstall={(name) => void send('/install', { name })}
+                  onNext={() => setStep('Way in')}
+                />
+              )}
+              {setup && step === 'Way in' && (
+                <KeepStep
+                  setup={setup}
+                  busy={!!busy || working}
+                  error={error}
+                  onKeep={(how) => void send('/keep', { how })}
+                  onCheck={() => void send('/look', { reconnect: true })}
+                  onDone={() =>
+                    void run('cancel', async () => {
+                      await end()
+                      await navigate({
+                        to: '/servers/$serverId',
+                        params: { serverId: setup.connector!.id },
+                      })
+                    })
+                  }
+                />
+              )}
+            </Card>
+          </TimelineStep>
+          {visible.slice(at + 1).map((item) => (
+            <TimelineStep key={item} state="later" {...later[item]} />
+          ))}
+          <TimelineStep
+            state="later"
+            last
+            title="Done"
+            detail={
+              server
+                ? 'The settings of the server then show how Kloud gets in.'
+                : 'It shows up with your other servers.'
             }
           />
-        )}
-        {setup && step === 'Become root' && (
-          <RootStep
-            setup={setup}
-            busy={!!busy}
-            error={error}
-            footer={footer}
-            onBack={() => setStep('Log in')}
-            onSend={(body) =>
-              void send('/root', body, () => setStep('What is there'))
-            }
-          />
-        )}
-        {setup && look && step === 'What is there' && (
-          <LookStep
-            key={`${setup.folder} ${setup.address}`}
-            setup={setup}
-            busy={!!busy}
-            error={error}
-            footer={footer}
-            existing={!!server}
-            onLook={(body) => void send('/look', body)}
-            onNext={() =>
-              setStep(
-                server
-                  ? 'Way in'
-                  : look.docker.version && look.docker.compose_ok
-                    ? 'Install'
-                    : 'Docker',
-              )
-            }
-          />
-        )}
-        {setup && look && step === 'Docker' && (
-          <DockerStep
-            setup={setup}
-            busy={!!busy || working}
-            error={error}
-            footer={footer}
-            onInstall={() => void send('/docker', {})}
-            onLook={() => void send('/look', {})}
-            onNext={() => setStep('Install')}
-          />
-        )}
-        {setup && step === 'Install' && (
-          <InstallStep
-            setup={setup}
-            busy={!!busy || working}
-            error={error}
-            footer={footer}
-            onBack={() => setStep('What is there')}
-            onInstall={(name) => void send('/install', { name })}
-            onNext={() => setStep('Way in')}
-          />
-        )}
-        {setup && step === 'Way in' && (
-          <KeepStep
-            setup={setup}
-            busy={!!busy || working}
-            error={error}
-            onKeep={(how) => void send('/keep', { how })}
-            onCheck={() => void send('/look', { reconnect: true })}
-            onDone={() =>
-              void run('cancel', async () => {
-                await end()
-                await navigate({
-                  to: '/servers/$serverId',
-                  params: { serverId: setup.connector!.id },
-                })
-              })
-            }
-          />
-        )}
-      </Card>
+        </ol>
+      </Columns>
     </Page>
+  )
+}
+
+const later: Record<Step, { title: string; detail?: string }> = {
+  Address: { title: 'Find the server' },
+  'Right server': {
+    title: 'Is it the right one?',
+    detail: 'You compare its fingerprint before anything secret is sent.',
+  },
+  'Log in': {
+    title: 'Log in',
+    detail: 'With a password or an SSH key.',
+  },
+  'Become root': {
+    title: 'Become root',
+    detail: 'Only if you log in as somebody else.',
+  },
+  'What is there': {
+    title: 'Look at what it has',
+    detail: 'Nothing is changed by looking.',
+  },
+  Docker: {
+    title: 'Docker',
+    detail: 'Kloud can install it, if it is missing.',
+  },
+  Install: {
+    title: 'Install the connector',
+    detail:
+      'One container that talks to this dashboard. No port has to be opened.',
+  },
+  'Way in': {
+    title: 'Should Kloud be able to log in again?',
+    detail: 'Only for repairs. You can say no.',
+  },
+}
+/** What a step that is behind you has led to. */
+function finished(
+  step: Step,
+  setup?: Setup,
+): { title: string; detail?: string } {
+  const look = setup?.look
+  switch (step) {
+    case 'Address':
+      return { title: `Found ${setup?.host ?? 'the server'}` }
+    case 'Right server':
+      return { title: 'You confirmed its fingerprint' }
+    case 'Log in':
+      return { title: `Logged in as ${setup?.username ?? 'you'}` }
+    case 'Become root':
+      return {
+        title:
+          setup?.root === 'sudo' || setup?.root === 'su'
+            ? `Became root with ${setup.root}`
+            : 'Became root',
+      }
+    case 'What is there':
+      return {
+        title: 'Looked at what it has',
+        detail: look
+          ? `${look.os}, ${look.cpus ?? '?'} ${look.cpus === 1 ? 'core' : 'cores'}, ${bytes(look.memory)} of memory, ${bytes(look.disk.free)} free. Nothing was changed.`
+          : undefined,
+      }
+    case 'Docker':
+      return {
+        title: `Docker ${look?.docker.version ?? ''} is ready`,
+      }
+    case 'Install':
+      return {
+        title: 'Installed the connector',
+        detail: setup?.connector?.connected
+          ? `${setup.connector.name} is connected.`
+          : undefined,
+      }
+    case 'Way in':
+      return { title: 'Done' }
+  }
+}
+const knownFacts = (setup: Setup) => {
+  const look = setup.look
+  const ports = look && (look.ports['80'] ?? look.ports['443'])
+  return [
+    !!look && (['Server', look.name || setup.host] as const),
+    [
+      'Address',
+      `${setup.host}${setup.port === 22 ? '' : `, port ${setup.port}`}`,
+    ] as const,
+    setup.logged_in &&
+      !!setup.username &&
+      ([
+        'Logged in as',
+        `${setup.username}${setup.root === 'sudo' || setup.root === 'su' ? `, root with ${setup.root}` : ''}`,
+      ] as const),
+    !!look &&
+      (['Ports 80 and 443', ports ? `In use by ${ports}` : 'Free'] as const),
+    !!look &&
+      ([
+        'Dokploy or Coolify',
+        [look.dokploy && 'Dokploy', look.coolify && 'Coolify']
+          .filter(Boolean)
+          .join(' and ') || 'Not there',
+      ] as const),
+  ]
+}
+/** One step, with a line that leads to the next one. */
+function TimelineStep({
+  state,
+  title,
+  detail,
+  last = false,
+  children,
+}: {
+  state: 'done' | 'now' | 'later'
+  title?: string
+  detail?: string
+  last?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <li
+      aria-current={state === 'now' ? 'step' : undefined}
+      className="flex min-w-0 gap-3.5"
+    >
+      <div className="flex flex-col items-center">
+        <span
+          className={cn(
+            'mt-px flex size-[22px] shrink-0 items-center justify-center rounded-full border-[1.5px]',
+            state === 'done'
+              ? 'border-status-success text-status-success'
+              : state === 'now'
+                ? 'mt-[18px] border-status-warning'
+                : 'border-control',
+          )}
+        >
+          {state === 'done' && <Check aria-label="Done" className="size-3" />}
+          {state === 'now' && (
+            <span className="size-2 rounded-full bg-status-warning" />
+          )}
+        </span>
+        {!last && <span aria-hidden="true" className="w-px flex-1 bg-border" />}
+      </div>
+      <div className="min-w-0 flex-1 pb-5">
+        {title && (
+          <p
+            className={cn(
+              'font-semibold break-words',
+              state === 'later' && 'font-medium text-muted-foreground',
+            )}
+          >
+            {title}
+          </p>
+        )}
+        {detail && (
+          <p className="text-[13px] break-words text-muted-foreground">
+            {detail}
+          </p>
+        )}
+        {children}
+      </div>
+    </li>
   )
 }
 
@@ -618,8 +812,7 @@ function LoginStep({
     >
       <h2>Log in to {setup.host}</h2>
       <p className="max-w-[72ch] text-muted-foreground">
-        Kloud keeps this login only until you are done here. It never ends up in
-        a log, a file or a command.
+        The account you use on the server itself.
       </p>
       <Field>
         <FieldLabel htmlFor="ssh-user">Username</FieldLabel>
@@ -1270,13 +1463,13 @@ function KeepStep({
       <JobLog job={job} />
       <ErrorMessage message={error || (job?.error ?? '')} />
       {setup.kept || how === 'none' ? (
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+        <div className="flex flex-wrap gap-2 pt-1">
           <Button variant="primary" disabled={busy} onClick={onDone}>
             {setup.kept ? 'Done' : 'Forget it and finish'}
           </Button>
         </div>
       ) : (
-        <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
+        <div className="flex flex-wrap gap-2 pt-1">
           <Button
             type="button"
             variant="ghost"

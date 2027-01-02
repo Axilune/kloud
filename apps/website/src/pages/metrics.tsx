@@ -1,9 +1,11 @@
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { bytes, useLive } from '../components'
+import { Meter } from '../components/meter'
 import { StateMark } from '../components/state-mark'
-import { TimeChart } from '../components/time-chart'
-import { Card } from '../components/ui/card'
+import { TimeChart, type Line } from '../components/time-chart'
+import { Card, TableCard } from '../components/ui/card'
+import { SearchSelect } from '../components/ui/search-select'
 import {
   Table,
   TableBody,
@@ -13,212 +15,135 @@ import {
   TableRow,
 } from '../components/ui/table'
 import { ToggleGroup, ToggleGroupItem } from '../components/ui/toggle-group'
-import { Nothing, Page, Section } from '../page'
-import { appHref, ownSpace, useWorkspace } from '../workspace'
+import { Filters, Nothing, Page, Section } from '../page'
+import {
+  cores,
+  metricsPath,
+  part,
+  percent,
+  rangeNames,
+  spans,
+  speed,
+  type Metrics,
+  type Moment,
+  type Range,
+} from '../server-usage'
+import { appHref, useWorkspace } from '../workspace'
 import { NewButton } from './home'
-import { UsageBar } from './space-usage'
 
-interface Moment {
-  cpu: number | null
-  memory: number | null
-  disk: number | null
-  rx: number
-  tx: number
-}
-interface Metrics {
-  step: number
-  /** Null for people who do not manage the servers. */
-  servers:
-    | {
-        id: string
-        name: string
-        away: boolean
-        now:
-          | (Moment & {
-              cores: number
-              memory_total: number
-              disk_total: number
-            })
-          | null
-      }[]
-    | null
-  history: (Moment & { server: string | null; at: string })[]
-  apps: (Moment & {
-    id: string
-    name: string
-    kind: string
-    server: string
-    app: {
-      type: 'service' | 'database'
-      id?: string
-      project: string
-      slug: string
-    } | null
-  })[]
-}
-const spans = { hour: 3600, day: 86400, month: 30 * 86400 }
-const rangeNames = { hour: 'Hour', day: 'Day', month: 'Month' }
-const speed = (value: number) =>
-  value < 1000
-    ? '0 KB/s'
-    : value < 1e6
-      ? `${Math.round(value / 1000)} KB/s`
-      : `${(value / 1e6).toFixed(1)} MB/s`
-const percent = (value: number) => `${value.toFixed(value < 10 ? 1 : 0)}%`
-const cores = (value: number) => `${(value / 100).toFixed(2)} cores`
 const columns = {
   memory: 'Memory',
   cpu: 'Processor',
   network: 'Network',
-  disk: 'Disk',
+  disk: 'Storage',
 } as const
 type Column = keyof typeof columns
 const amount = (item: Moment, column: Column) =>
   column === 'network' ? item.rx + item.tx : (item[column] ?? -1)
+const written = (item: Moment, column: Column) =>
+  column === 'network'
+    ? speed(item.rx + item.tx)
+    : column === 'cpu'
+      ? cores(item.cpu ?? 0)
+      : bytes(item[column])
+
+export function RangeToggle({
+  value,
+  onChange,
+}: {
+  value: Range
+  onChange: (range: Range) => void
+}) {
+  return (
+    <ToggleGroup
+      type="single"
+      aria-label="How far back"
+      value={value}
+      onValueChange={(next) => next && onChange(next as Range)}
+    >
+      {Object.entries(rangeNames).map(([id, label]) => (
+        <ToggleGroupItem key={id} value={id}>
+          {label}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+}
 
 export function MetricsPage() {
   const { space } = useWorkspace()
-  const [range, setRange] = useState<keyof typeof spans>('hour')
-  const { data, error } = useLive<Metrics>(
-    `/metrics?range=${range}${space === ownSpace ? '' : `&space=${space}`}`,
-  )
-  const [sort, setSort] = useState<Column>('memory')
-  const servers = data?.servers
-  const measured = servers?.filter((item) => item.now) ?? []
-  const here = measured.filter((item) => !item.away)
-  const sum = (
-    pick: (now: NonNullable<(typeof here)[number]['now']>) => number,
-  ) => here.reduce((total, item) => total + pick(item.now!), 0)
-  const size = new Map(measured.map((item) => [item.id, item.now!.cores]))
-  const apps = [...(data?.apps ?? [])].sort(
-    (a, b) => amount(b, sort) - amount(a, sort),
-  )
+  const [range, setRange] = useState<Range>('hour')
+  const { data, error } = useLive<Metrics>(metricsPath(range, space))
+  const [sort, setSort] = useState<Column>('memory'),
+    [chosen, setChosen] = useState('')
+  const all = data?.servers
+  const only = all?.find((item) => item.id === chosen)
+  const servers = only ? [only] : all
+  const apps = (data?.apps ?? [])
+    .filter((item) => !only || item.server === only.name)
+    .sort((a, b) => amount(b, sort) - amount(a, sort))
   const most = apps.length ? amount(apps[0]!, sort) : 0
-  const all = !!here.length && {
-    cpu: sum((now) => (now.cpu ?? 0) * now.cores) / sum((now) => now.cores),
-    cores: sum((now) => now.cores),
-    memory: sum((now) => now.memory ?? 0),
-    memory_total: sum((now) => now.memory_total),
-    disk: sum((now) => now.disk ?? 0),
-    disk_total: sum((now) => now.disk_total),
-    rx: sum((now) => now.rx),
-    tx: sum((now) => now.tx),
-  }
-  /** Adds the servers up. A larger server counts for more of the processor. */
-  const together = (rows: Metrics['history']) => {
-    const moments = new Map<string, Metrics['history']>()
-    for (const row of rows)
-      moments.set(row.at, [...(moments.get(row.at) ?? []), row])
-    return [...moments].map(([at, list]) => {
-      const total = (field: 'memory' | 'disk' | 'rx' | 'tx') =>
-        list.some((row) => row[field] !== null)
-          ? list.reduce((value, row) => value + (row[field] ?? 0), 0)
-          : null
-      const weight = (row: Metrics['history'][number]) =>
-        size.get(row.server ?? '') ?? 1
-      const known = list.filter((row) => row.cpu !== null)
-      return {
-        server: null,
-        at,
-        cpu: known.length
-          ? known.reduce((value, row) => value + row.cpu! * weight(row), 0) /
-            known.reduce((value, row) => value + weight(row), 0)
-          : null,
-        memory: total('memory'),
-        disk: total('disk'),
-        rx: total('rx') ?? 0,
-        tx: total('tx') ?? 0,
-      }
-    })
-  }
+  const silent = servers?.filter((item) => item.away || !item.now) ?? []
   return (
     <Page
       title="Metrics"
-      error={error}
-      actions={
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          aria-label="How far back"
-          value={range}
-          onValueChange={(value) =>
-            value && setRange(value as keyof typeof spans)
-          }
-        >
-          {Object.entries(rangeNames).map(([id, label]) => (
-            <ToggleGroupItem key={id} value={id}>
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+      lead={
+        all
+          ? 'What your servers and apps use. Kept for 30 days.'
+          : 'What your apps use. Kept for 30 days.'
       }
+      error={error}
+      actions={<RangeToggle value={range} onChange={setRange} />}
     >
-      {data && !servers && !data.apps.length && (
+      {data && !all && !data.apps.length && (
         <Nothing title="Nothing is running yet">
           <NewButton />
         </Nothing>
       )}
-      {all && (
-        <Section
-          title={measured.length > 1 ? 'All servers together' : here[0]!.name}
-        >
-          <Charts
-            now={all}
-            rows={together(data!.history)}
-            step={data!.step}
-            span={spans[range]}
-          />
-        </Section>
+      {(all?.length ?? 0) > 1 && (
+        <Filters>
+          <div>
+            <SearchSelect
+              aria-label="Server"
+              value={only ? chosen : ''}
+              onChange={(event) => setChosen(event.target.value)}
+            >
+              <option value="">All servers</option>
+              {all!.map((server) => (
+                <option key={server.id} value={server.id}>
+                  {server.name}
+                </option>
+              ))}
+            </SearchSelect>
+          </div>
+        </Filters>
       )}
-      {data && !servers && !!data.apps.length && (
-        <Section title="This space">
-          <Charts
-            now={{
-              cpu: data.apps.reduce((total, app) => total + (app.cpu ?? 0), 0),
-              memory: data.apps.reduce(
-                (total, app) => total + (app.memory ?? 0),
-                0,
-              ),
-              rx: data.apps.reduce((total, app) => total + app.rx, 0),
-              tx: data.apps.reduce((total, app) => total + app.tx, 0),
-            }}
-            rows={data.history}
-            step={data.step}
-            span={spans[range]}
-          />
-        </Section>
-      )}
-      {(servers?.length ?? 0) > 1 &&
-        servers!.map((server) => (
-          <Section
-            key={server.id}
-            title={server.name}
-            beside={server.away && <StateMark state="unreachable" />}
-          >
-            {server.now ? (
-              <Charts
-                now={server.away ? null : server.now}
-                rows={data!.history.filter((row) => row.server === server.id)}
-                step={data!.step}
-                span={spans[range]}
+      {!!silent.length && (
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] text-muted-foreground">
+          {silent.map((server) => (
+            <li key={server.id} className="flex flex-wrap items-center gap-2">
+              <StateMark
+                state={server.away ? 'unreachable' : 'new'}
+                label={server.name}
               />
-            ) : (
-              <p className="text-[13px] text-dim">
-                {server.away
-                  ? 'Not connected.'
-                  : 'Update the connector on this server to measure it.'}
-              </p>
-            )}
-          </Section>
-        ))}
+              {server.away
+                ? 'Not connected.'
+                : 'Update the connector on this server to measure it.'}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data &&
+        (servers ? servers.some((item) => item.now) : !!data.apps.length) && (
+          <Charts data={data} servers={servers ?? null} range={range} />
+        )}
       {!!apps.length && (
         <Section
           title="What uses the most"
-          description="Right now. Disk is measured once an hour and counts the volumes of an app."
+          description="Right now. Storage is measured once an hour and counts the volumes of an app."
           action={
             <ToggleGroup
               type="single"
-              variant="outline"
               aria-label="Sort by"
               value={sort}
               onValueChange={(value) => value && setSort(value as Column)}
@@ -231,16 +156,17 @@ export function MetricsPage() {
             </ToggleGroup>
           }
         >
-          <div className="overflow-x-auto rounded-xl border border-border bg-card">
+          <TableCard>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-full">App</TableHead>
+                  <TableHead>App</TableHead>
+                  <TableHead>Server</TableHead>
                   {Object.entries(columns).map(([id, label]) => (
                     <TableHead
                       key={id}
                       aria-sort={id === sort ? 'descending' : undefined}
-                      className="min-w-[104px] text-right"
+                      className={id === sort ? 'text-foreground' : undefined}
                     >
                       {label}
                     </TableHead>
@@ -250,8 +176,8 @@ export function MetricsPage() {
               <TableBody>
                 {apps.slice(0, 50).map((item) => (
                   <TableRow key={item.id}>
-                    <TableCell className="min-w-[200px]">
-                      <div className="font-semibold">
+                    <TableCell className="min-w-[200px] whitespace-normal">
+                      <div className="font-semibold break-words">
                         {item.app ? (
                           <Link
                             to={appHref({ ...item.app, id: item.app.id })}
@@ -264,116 +190,162 @@ export function MetricsPage() {
                         )}
                       </div>
                       <div className="text-[13px] text-muted-foreground">
-                        {item.kind}, {item.server}
+                        {item.kind}
                       </div>
-                      <div
-                        aria-hidden="true"
-                        className="mt-2 h-1 rounded-full bg-primary"
-                        style={{
-                          width: `${most > 0 ? Math.max(0, (amount(item, sort) / most) * 100) : 0}%`,
-                        }}
-                      />
                     </TableCell>
-                    <TableCell className="text-right">
-                      {bytes(item.memory)}
+                    <TableCell className="text-muted-foreground">
+                      {item.server}
                     </TableCell>
-                    <TableCell className="text-right">
-                      {cores(item.cpu ?? 0)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {speed(item.rx + item.tx)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {item.disk === null ? '—' : bytes(item.disk)}
-                    </TableCell>
+                    {(Object.keys(columns) as Column[]).map((column) => (
+                      <TableCell key={column} className="min-w-[110px]">
+                        {written(item, column)}
+                        {column === sort && (
+                          // The share of the largest, not of a limit.
+                          <div
+                            aria-hidden="true"
+                            className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-border"
+                          >
+                            <div
+                              className="h-full rounded-full bg-primary"
+                              style={{
+                                width: `${most > 0 ? Math.max(0, (amount(item, sort) / most) * 100) : 0}%`,
+                              }}
+                            />
+                          </div>
+                        )}
+                      </TableCell>
+                    ))}
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </TableCard>
         </Section>
       )}
     </Page>
   )
 }
 
+/** Each chart has a line for every server, or one for the whole space. */
 function Charts({
-  now,
-  rows,
-  step,
-  span,
+  data,
+  servers,
+  range,
 }: {
-  now:
-    | (Partial<Moment> & {
-        cores?: number
-        memory_total?: number
-        disk_total?: number
-      })
-    | null
-  rows: Metrics['history']
-  step: number
-  span: number
+  data: Metrics
+  servers: Metrics['servers']
+  range: Range
 }) {
   const to = Date.now()
-  const shared = { from: to - span * 1000, to, step }
-  // Without the size of the server, the processor is counted in cores.
-  const used = now?.cores ? percent : cores
+  const shared = {
+    from: to - spans[range] * 1000,
+    to,
+    step: data.step,
+    className: 'h-[150px]',
+  }
+  const shown = servers?.filter((item) => item.now) ?? []
+  const here = shown.filter((item) => !item.away).map((item) => item.now!)
+  const sum = <T,>(list: T[], pick: (item: T) => number) =>
+    list.reduce((total, item) => total + pick(item), 0)
+  const now: Moment[] = servers ? here : data.apps
+  const size = sum(here, (item) => item.cores)
+  const memory = sum(now, (item) => item.memory ?? 0)
+  const disk = sum(now, (item) => item.disk ?? 0)
+  const diskTotal = sum(here, (item) => item.disk_total)
+  const offline = !!servers && !here.length
+  const lines = (pick: (row: Moment) => number | null): Line[] =>
+    (servers ? shown : [{ id: null, name: 'This space' }]).map((item) => ({
+      name: item.name,
+      points: data.history
+        .filter((row) => row.server === item.id)
+        .map((row) => ({ at: row.at, value: pick(row) })),
+    }))
   return (
-    <div className="grid gap-4 desk:grid-cols-2">
-      <Chart
-        title="Memory"
-        value={
-          now &&
-          `${bytes(now.memory ?? 0)}${now.memory_total ? ` of ${bytes(now.memory_total)}` : ''}`
-        }
-      >
-        <TimeChart
-          {...shared}
-          label="Memory"
-          limit={now?.memory_total}
-          format={bytes}
-          points={rows.map((row) => ({ at: row.at, value: row.memory }))}
-        />
-      </Chart>
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(420px,100%),1fr))] gap-5">
       <Chart
         title="Processor"
         value={
-          now &&
-          `${used(now.cpu ?? 0)}${now.cores ? ` of ${now.cores} cores` : ''}`
+          offline
+            ? null
+            : servers
+              ? // A larger server counts for more.
+                `${percent(size ? sum(here, (item) => (item.cpu ?? 0) * item.cores) / size : 0)} of ${size} cores`
+              : cores(sum(now, (item) => item.cpu ?? 0))
         }
       >
         <TimeChart
           {...shared}
           label="Processor"
-          limit={now?.cores ? 100 : null}
-          format={used}
-          points={rows.map((row) => ({ at: row.at, value: row.cpu }))}
+          limit={servers ? 100 : null}
+          format={servers ? percent : cores}
+          lines={lines((row) => row.cpu)}
+        />
+      </Chart>
+      <Chart
+        title="Memory"
+        value={
+          offline
+            ? null
+            : servers
+              ? part(
+                  memory,
+                  sum(here, (item) => item.memory_total),
+                )
+              : bytes(memory)
+        }
+      >
+        <TimeChart
+          {...shared}
+          label="Memory"
+          limit={
+            shown.length === 1 && servers ? shown[0]!.now!.memory_total : null
+          }
+          format={bytes}
+          lines={lines((row) => row.memory)}
         />
       </Chart>
       <Chart
         title="Network of your apps"
-        value={now && `${speed(now.rx ?? 0)} in, ${speed(now.tx ?? 0)} out`}
+        value={
+          offline
+            ? null
+            : `${speed(sum(now, (item) => item.rx))} in, ${speed(sum(now, (item) => item.tx))} out`
+        }
       >
         <TimeChart
           {...shared}
           label="Network"
           format={speed}
-          detail={(index) =>
-            `${speed(rows[index]!.rx)} in and ${speed(rows[index]!.tx)} out`
-          }
-          points={rows.map((row) => ({ at: row.at, value: row.rx + row.tx }))}
+          detail={(index) => {
+            const id = servers ? shown[0]?.id : null
+            const row = data.history.filter((item) => item.server === id)[index]
+            return row ? `${speed(row.rx)} in and ${speed(row.tx)} out` : ''
+          }}
+          lines={lines((row) => row.rx + row.tx)}
         />
       </Chart>
-      {!!now?.disk_total && (
-        <Card className="justify-center">
-          <UsageBar
-            label="Disk"
-            value={now.disk ?? 0}
-            limit={now.disk_total}
-            text={`${bytes(now.disk ?? 0)} of ${bytes(now.disk_total)}, ${bytes(now.disk_total - (now.disk ?? 0))} free`}
+      <Chart
+        title="Storage"
+        value={offline ? null : servers ? part(disk, diskTotal) : bytes(disk)}
+      >
+        {!!servers && !offline && (
+          <Meter
+            label="Storage"
+            text={part(disk, diskTotal)}
+            value={disk}
+            limit={diskTotal}
           />
-        </Card>
-      )}
+        )}
+        <TimeChart
+          {...shared}
+          label="Storage"
+          limit={
+            shown.length === 1 && servers ? shown[0]!.now!.disk_total : null
+          }
+          format={bytes}
+          lines={lines((row) => row.disk)}
+        />
+      </Chart>
     </div>
   )
 }
@@ -384,13 +356,13 @@ function Chart({
 }: {
   title: string
   value: string | null
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
     <Card className="gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-[13px] text-muted-foreground">{title}</h3>
-        <span className="text-[15px] font-semibold">
+        <h2>{title}</h2>
+        <span className="text-[13px] text-muted-foreground">
           {value ?? 'Not connected'}
         </span>
       </div>

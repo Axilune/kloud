@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { connectorSession } from '../api'
-import { ServerPage } from '../pages/servers'
+import { ServerPage } from '../pages/server'
 
 export const Route = createFileRoute('/_app/servers/$serverId')({
   remountDeps: ({ params }) => params,
