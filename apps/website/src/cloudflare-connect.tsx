@@ -198,8 +198,7 @@ export function CloudflareConnect({
                         required
                       />
                       <FieldDescription>
-                        Stored encrypted, used only for this project, and never
-                        shown again.
+                        Stored encrypted and used only for this project.
                       </FieldDescription>
                     </Field>
                   )}

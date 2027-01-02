@@ -6,12 +6,21 @@ import {
   FieldLabel,
 } from '@/components/ui/field'
 import { RepositorySource } from './pages/repository-source'
-import { BuildInputsFields } from './build-inputs-fields'
+import { BuildInputsFields, type SavedSecrets } from './build-inputs-fields'
+import { ErrorMessage } from './components'
+import { useAction } from './use-action'
+import { Eye } from 'lucide-react'
 import { newServicePolicy } from './deployment-policy-fields'
 import type { ServerAddresses } from './server-addresses'
 import { Children, isValidElement, useState, type ReactNode } from 'react'
 import type { PlatformConfig, RuntimeConfig } from '@kloud/protocol/platform'
-import { Button, Checkbox, Input, Textarea } from './components/ui/controls'
+import {
+  Button,
+  Checkbox,
+  Input,
+  savedMask,
+  Textarea,
+} from './components/ui/controls'
 import { Card, CardHeader, CardTitle, CardContent } from './components/ui/card'
 import { CollapsibleSection } from './components/ui/collapsible'
 
@@ -58,6 +67,32 @@ export function newGitSource(
     },
   }
 }
+function ShowSaved({
+  load,
+  onLoad,
+  children,
+}: {
+  load: () => Promise<string>
+  onLoad: (value: string) => void
+  children: ReactNode
+}) {
+  const action = useAction()
+  return (
+    <div>
+      <Button
+        type="button"
+        disabled={!!action.busy}
+        onClick={() =>
+          void action.run('show', async () => onLoad(await load()))
+        }
+      >
+        <Eye aria-hidden="true" />
+        {children}
+      </Button>
+      <ErrorMessage message={action.error} />
+    </div>
+  )
+}
 const defaultFiles = {
   dockerfile: 'Dockerfile',
   compose: 'compose.yaml',
@@ -70,12 +105,14 @@ export function SourceFields({
   mode,
   project,
   service,
+  saved,
 }: {
   config: PlatformConfig
   onChange: (config: PlatformConfig) => void
   serviceType?: 'application' | 'compose'
   project?: string
   service?: string
+  saved?: SavedSecrets
   mode?: 'create'
 }) {
   const [provider, setProvider] = useState<string>()
@@ -188,6 +225,11 @@ export function SourceFields({
                     autoComplete="new-password"
                     required
                     value={source.registry.password}
+                    saved={
+                      saved && source.registry.password === savedMask
+                        ? async () => (await saved()).registry ?? ''
+                        : undefined
+                    }
                     onChange={(e) =>
                       onChange({
                         ...config,
@@ -210,6 +252,16 @@ export function SourceFields({
       {source.type === 'compose' && (
         <Field>
           <FieldLabel>Compose definition</FieldLabel>
+          {saved && source.content === savedMask && (
+            <ShowSaved
+              load={async () => (await saved()).content ?? ''}
+              onLoad={(content) =>
+                onChange({ ...config, source: { ...source, content } })
+              }
+            >
+              Show the saved file
+            </ShowSaved>
+          )}
           <Textarea
             data-source-input
             required
@@ -504,6 +556,7 @@ export function SourceFields({
             project={project}
             service={service}
             value={config.build_inputs}
+            saved={saved}
             onChange={(build_inputs) => onChange({ ...config, build_inputs })}
           />
         </CollapsibleSection>

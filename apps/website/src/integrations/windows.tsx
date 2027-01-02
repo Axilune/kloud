@@ -903,6 +903,12 @@ export function IntegrationWindow({
                 : undefined,
             }}
             value={secret}
+            saved={
+              ssh
+                ? undefined
+                : async () =>
+                    (await api<{ token: string }>(`${base}/secret`)).token
+            }
             error={errors.token}
             onChange={(value) => {
               setSecret(value)

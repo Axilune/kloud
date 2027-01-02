@@ -225,6 +225,55 @@ registryConnections.put(`${base}/:id/delegation`, async (c) => {
   })
   return c.json({ saved: true })
 })
+/** Someone else's password can be used, but not seen or replaced. */
+async function ownRegistry(
+  db: Database,
+  actor: User,
+  project: string,
+  id: string,
+) {
+  await projectAccess(actor, project, db)
+  const row = (
+    await db.query<Connection>(
+      'SELECT * FROM registry_connections WHERE id=$1 AND NOT revoked AND (owner=$2 OR (owner IS NULL AND $3::boolean))',
+      [uuid.parse(id), actor.id, actor.admin],
+    )
+  ).rows[0]
+  if (!row) throw new HTTPException(404)
+  return row
+}
+registryConnections.get(`${base}/:id/secret`, async (c) => {
+  const row = await ownRegistry(
+    pool,
+    c.get('user'),
+    c.req.param('project'),
+    c.req.param('id'),
+  )
+  c.header('Cache-Control', 'no-store')
+  return c.json(unseal(row.encrypted_credentials))
+})
+registryConnections.put(`${base}/:id/secret`, async (c) => {
+  const body = z
+    .object({
+      username: z.string().min(1).max(256),
+      password: z.string().min(1).max(4096),
+    })
+    .strict()
+    .parse(await c.req.json())
+  await permissionTransaction(c.get('user'), async (db, actor) => {
+    const row = await ownRegistry(
+      db,
+      actor,
+      c.req.param('project'),
+      c.req.param('id'),
+    )
+    await db.query(
+      'UPDATE registry_connections SET encrypted_credentials=$2 WHERE id=$1',
+      [row.id, seal(body)],
+    )
+  })
+  return c.json({ saved: true })
+})
 registryConnections.delete(`${base}/:id`, async (c) => {
   await permissionTransaction(c.get('user'), async (db, actor) => {
     await projectAccess(actor, c.req.param('project'), db)

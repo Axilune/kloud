@@ -156,6 +156,7 @@ export function DatabaseBackups({
   const [dialog, setDialog] = useState<
     'backup' | 'schedule' | 'place' | 'upload' | Archive
   >()
+  const [place, setPlace] = useState<Place>()
   const [fetching, setFetching] = useState('')
   const abort = useRef<AbortController>(undefined)
   useEffect(() => () => abort.current?.abort(), [])
@@ -319,6 +320,34 @@ export function DatabaseBackups({
           </p>
         )}
       </Section>
+      {list?.can_destinations && places.some((item) => item.kind === 's3') && (
+        <Section title="Places for backups">
+          <RowList>
+            {places
+              .filter((item) => item.kind === 's3')
+              .map((item) => (
+                <Row key={item.id} title={item.name}>
+                  <Button
+                    disabled={!!action.busy}
+                    onClick={() =>
+                      void action.run('place', async () => {
+                        setPlace({
+                          id: item.id,
+                          ...(await api<Omit<Place, 'id'>>(
+                            `${base}/destinations/${item.id}`,
+                          )),
+                        })
+                        setDialog('place')
+                      })
+                    }
+                  >
+                    Change
+                  </Button>
+                </Row>
+              ))}
+          </RowList>
+        </Section>
+      )}
       <Section
         title="Backups"
         action={
@@ -427,12 +456,16 @@ export function DatabaseBackups({
       {dialog === 'place' && (
         <PlaceDialog
           base={base}
+          place={place}
           connector={resource.connector_id}
           server={
             hosts.find((item) => item.id === resource.connector_id)?.name ??
             'the server'
           }
-          onClose={close}
+          onClose={() => {
+            setPlace(undefined)
+            close()
+          }}
         />
       )}
       {dialog && (dialog === 'upload' || typeof dialog === 'object') && (
@@ -1163,49 +1196,71 @@ export const storageFields = [
   ['accessKey', 'Access key', ''],
   ['secretKey', 'Secret key', ''],
 ] as const
+interface Place {
+  id: string
+  name: string
+  config: Record<string, string>
+}
 function PlaceDialog({
   base,
+  place,
   connector,
   server,
   onClose,
 }: {
   base: string
+  /** One that exists, to change it. */
+  place?: Place
   connector: string
   server: string
   onClose: () => void
 }) {
   const [kind, setKind] = useState<'disk' | 's3'>('s3'),
-    [name, setName] = useState(''),
+    [name, setName] = useState(place?.name ?? ''),
     [values, setValues] = useState<Record<string, string>>({
       prefix: 'kloud',
       root: '',
+      ...place?.config,
     })
   const { busy, error, run } = useAction(onClose)
   const set = (key: string, value: string) =>
     setValues((old) => ({ ...old, [key]: value }))
   return (
     <Modal
-      title="Add a place for backups"
-      description={`Databases on ${server} can keep their backups there. Keys are stored encrypted and never shown again.`}
+      title={place ? `Change ${place.name}` : 'Add a place for backups'}
+      description={
+        place
+          ? 'Kloud looks for the backups you already have at the new address and folder too, so only change those if the files moved there.'
+          : `Databases on ${server} can keep their backups there. Keys are stored encrypted.`
+      }
       onClose={onClose}
     >
       <Form
         onSubmit={(event) => {
           event.preventDefault()
           void run('save', () =>
-            api(`${base}/destinations`, 'POST', {
-              name: name.trim(),
-              connector_id: connector,
-              config:
-                kind === 'disk'
-                  ? { kind, root: values.root }
-                  : {
-                      kind,
-                      ...Object.fromEntries(
-                        storageFields.map(([key]) => [key, values[key] ?? '']),
-                      ),
-                    },
-            }),
+            api(
+              place
+                ? `${base}/destinations/${place.id}`
+                : `${base}/destinations`,
+              place ? 'PUT' : 'POST',
+              {
+                name: name.trim(),
+                ...(place ? {} : { connector_id: connector }),
+                config:
+                  kind === 'disk'
+                    ? { kind, root: values.root }
+                    : {
+                        kind,
+                        ...Object.fromEntries(
+                          storageFields.map(([key]) => [
+                            key,
+                            values[key] ?? '',
+                          ]),
+                        ),
+                      },
+              },
+            ),
           )
         }}
       >
@@ -1222,6 +1277,7 @@ function PlaceDialog({
           <Field>
             <FieldLabel>Kind</FieldLabel>
             <SearchSelect
+              disabled={!!place}
               value={kind}
               onChange={(event) => setKind(event.target.value as 'disk' | 's3')}
             >
@@ -1267,7 +1323,7 @@ function PlaceDialog({
             Cancel
           </Button>
           <Button variant="primary" disabled={!!busy}>
-            Add
+            {place ? 'Save' : 'Add'}
           </Button>
         </DialogFooter>
       </Form>

@@ -485,6 +485,13 @@ kloudBackup.get('/kloud-backup', async (c) => {
     ).rows,
   })
 })
+kloudBackup.get('/kloud-backup/s3', async (c) => {
+  demandOperator(c.get('user'))
+  const plan = await settings()
+  if (!plan?.encrypted_s3) throw new HTTPException(404)
+  c.header('Cache-Control', 'no-store')
+  return c.json(unseal(plan.encrypted_s3))
+})
 kloudBackup.post('/kloud-backup/code', async (c) => {
   demandOperator(c.get('user'))
   // Shown once. Kloud only saves it after the person typed it back.

@@ -71,10 +71,13 @@ export function TextField({
   value,
   error = '',
   onChange,
+  saved,
   children,
 }: {
   text: FieldText
   value: string
+  /** Fetches the saved secret. */
+  saved?: () => Promise<string>
   error?: string
   onChange: (value: string) => void
   children?: ReactNode
@@ -111,6 +114,7 @@ export function TextField({
         <Input
           {...shared}
           type={text.secret ? 'password' : 'text'}
+          saved={saved}
           autoComplete={text.secret ? 'new-password' : 'off'}
           autoCapitalize="off"
           onChange={(event) => onChange(event.target.value)}

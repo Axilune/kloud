@@ -2,17 +2,27 @@ import { CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { FieldGroup, Field, FieldLabel } from '@/components/ui/field'
 import { RegistryConnectionsFields } from './registry-connections-fields'
 import type { BuildInputs } from '@kloud/protocol/platform'
-import { Button, Input } from './components/ui/controls'
+import { Button, Input, savedMask } from './components/ui/controls'
 import { Card } from './components/ui/card'
+
+/** Fetches the secrets of an app that are saved, for who may see them. */
+export type SavedSecrets = () => Promise<{
+  content: string | null
+  registry: string | null
+  registries: { server: string; username: string; password: string }[]
+  secrets: Record<string, string>
+}>
 
 export function BuildInputsFields({
   value,
   onChange,
+  saved,
   project,
   service,
 }: {
   value?: BuildInputs
   onChange: (value: BuildInputs) => void
+  saved?: SavedSecrets
   project?: string
   service?: string
 }) {
@@ -51,6 +61,9 @@ export function BuildInputsFields({
                 type="password"
                 autoComplete="new-password"
                 value={secret}
+                saved={
+                  saved && (async () => (await saved()).secrets[key] ?? '')
+                }
                 onChange={(e) =>
                   onChange({
                     ...inputs,
@@ -114,6 +127,22 @@ export function BuildInputsFields({
                 type="password"
                 autoComplete="new-password"
                 value={registry.password}
+                saved={
+                  saved && registry.password === savedMask
+                    ? async () => {
+                        const found = (await saved()).registries.find(
+                          (item) =>
+                            item.server === registry.server &&
+                            item.username === registry.username,
+                        )
+                        if (!found)
+                          throw new Error(
+                            'No password is saved for this server and username.',
+                          )
+                        return found.password
+                      }
+                    : undefined
+                }
                 required
                 onChange={(e) =>
                   onChange({

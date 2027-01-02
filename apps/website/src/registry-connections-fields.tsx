@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/field'
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import { useWorkspace } from './workspace'
 import { ErrorMessage } from './components'
 import { Button, Input, Checkbox } from './components/ui/controls'
 
@@ -30,10 +31,17 @@ export function RegistryConnectionsFields({
   value: string[]
   onChange: (ids: string[]) => void
 }) {
+  const { user } = useWorkspace()
   const { confirm, confirmationDialog } = useConfirmation()
   const base = `/projects/${project}/registry-connections`
   const [registries, setRegistries] = useState<Registry[]>([]),
     [adding, setAdding] = useState(false),
+    [editing, setEditing] = useState<{
+      id: string
+      name: string
+      username: string
+      password: string
+    }>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   async function refresh() {
@@ -84,6 +92,25 @@ export function RegistryConnectionsFields({
               ? 'personal, reusable'
               : 'shared across authorized teams'}
           </FieldLabel>
+          {(registry.owner ? registry.owner === user.id : user.admin) && (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async () =>
+                  setEditing({
+                    id: registry.id,
+                    name: registry.name,
+                    ...(await api<{ username: string; password: string }>(
+                      `${base}/${registry.id}/secret`,
+                    )),
+                  }),
+                )
+              }
+            >
+              Change
+            </Button>
+          )}
           <Button
             type="button"
             disabled={busy}
@@ -122,6 +149,52 @@ export function RegistryConnectionsFields({
             </Button>
           </p>
         ))}
+      {editing && (
+        <CardFieldset className="grid gap-4 md:grid-cols-2">
+          <FieldLegend>Change {editing.name}</FieldLegend>
+          <Field>
+            <FieldLabel>Username</FieldLabel>
+            <Input
+              value={editing.username}
+              onChange={(event) =>
+                setEditing({ ...editing, username: event.target.value })
+              }
+            />
+          </Field>
+          <Field>
+            <FieldLabel>Password / token</FieldLabel>
+            <Input
+              type="password"
+              autoComplete="new-password"
+              value={editing.password}
+              onChange={(event) =>
+                setEditing({ ...editing, password: event.target.value })
+              }
+            />
+          </Field>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              disabled={busy || !editing.username || !editing.password}
+              onClick={() =>
+                void run(async () => {
+                  const { id, username, password } = editing
+                  await api(`${base}/${id}/secret`, 'PUT', {
+                    username,
+                    password,
+                  })
+                  setEditing(undefined)
+                })
+              }
+            >
+              Save
+            </Button>
+            <Button type="button" onClick={() => setEditing(undefined)}>
+              Cancel
+            </Button>
+          </div>
+        </CardFieldset>
+      )}
       <Button type="button" onClick={() => setAdding(!adding)}>
         {adding ? 'Cancel' : 'Add reusable registry'}
       </Button>

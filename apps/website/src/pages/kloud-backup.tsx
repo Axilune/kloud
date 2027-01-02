@@ -527,12 +527,21 @@ function Setup({
           ) : (
             <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
               {plan?.s3?.bucket} at {plan?.s3?.endpoint}
-              <Button type="button" onClick={() => setNewS3(true)}>
-                Enter another one
+              <Button
+                type="button"
+                disabled={!!start.busy}
+                onClick={() =>
+                  void start.run('s3', async () => {
+                    setValues(await api('/kloud-backup/s3'))
+                    setNewS3(true)
+                  })
+                }
+              >
+                Change
               </Button>
             </div>
           ))}
-        <ErrorMessage message={error} />
+        <ErrorMessage message={start.error || error} />
         <DialogFooter>
           <Button type="button" onClick={onClose}>
             Cancel

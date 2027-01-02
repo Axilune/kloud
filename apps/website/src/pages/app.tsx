@@ -647,6 +647,11 @@ export function AppPage({
                   project={project}
                   service={slug}
                   onChange={draft.setConfig}
+                  saved={
+                    history?.can_reveal && latest
+                      ? () => api(`${base}/secrets/${latest}`)
+                      : undefined
+                  }
                   serviceType={service.type}
                 />
                 <HostField

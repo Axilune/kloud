@@ -313,6 +313,23 @@ test(
         await registryCreated.clone().text(),
       )
       const registryId = ((await registryCreated.json()) as any).id
+      // The owner sees and changes it. Nobody else does, not even an admin.
+      const registrySecret = (actor: number, body?: unknown) =>
+        registryRequest(
+          `/${registryId}/secret`,
+          body ? 'PUT' : 'GET',
+          body,
+          actor,
+        )
+      const account = { username: 'user', password: 'registry-password' }
+      for (const actor of [0, 2]) {
+        assert.ok([403, 404].includes((await registrySecret(actor)).status))
+        assert.ok(
+          [403, 404].includes((await registrySecret(actor, account)).status),
+        )
+      }
+      assert.deepEqual(await (await registrySecret(1)).json(), account)
+      assert.equal((await registrySecret(1, account)).status, 200)
       const inputs = {
         secrets: {},
         registries: [],

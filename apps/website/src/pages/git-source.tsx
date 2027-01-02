@@ -467,9 +467,7 @@ function PasswordAccess({
             value={secret}
             onChange={(event) => onSecret(event.target.value)}
           />
-          <FieldDescription>
-            Stored encrypted and never shown again.
-          </FieldDescription>
+          <FieldDescription>Stored encrypted.</FieldDescription>
         </Field>
       </div>
       {help?.approval && <Muted>{help.approval}</Muted>}

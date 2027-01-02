@@ -176,6 +176,34 @@ test(
         tables: ['x'],
         destinations: [{ destination: 'server', keep: 7 }],
       })
+      // Keys of a storage can be seen and changed later, but lists hide them.
+      const storage = {
+        kind: 's3',
+        endpoint: 'https://s3.example.test',
+        region: 'us-east-1',
+        bucket: 'backups',
+        prefix: 'kloud',
+        accessKey: 'access',
+        secretKey: 'storage-secret',
+      }
+      const place = await ok('/destinations', 'POST', {
+        name: 'Storage',
+        connector_id: hosts.now,
+        config: storage,
+      })
+      await ok(`/destinations/${place.id}`, 'PUT', {
+        name: 'Storage',
+        config: { ...storage, secretKey: 'storage-secret-2' },
+      })
+      assert.equal(
+        (await ok(`/destinations/${place.id}`)).config.secretKey,
+        'storage-secret-2',
+      )
+      assert.ok(
+        !JSON.stringify(await ok('/destinations/list')).includes(
+          'storage-secret',
+        ),
+      )
       const policy = await ok(`/${mongo}/policies`, 'POST', {
         name: 'Daily',
         cron: '0 2 * * *',

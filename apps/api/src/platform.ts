@@ -476,6 +476,33 @@ platform.get(`${base}/variables/:revision`, async (c) => {
   c.header('Cache-Control', 'no-store')
   return c.json({ text })
 })
+/** The other secrets that the configuration above hides. */
+platform.get(`${base}/secrets/:revision`, async (c) => {
+  const { project, service, revision } = c.req.param()
+  const config = await permissionTransaction(
+    c.get('user'),
+    async (db, actor) => {
+      await demandService(actor, project, 'reveal', service, db)
+      const row = (
+        await db.query(
+          'SELECT encrypted_config FROM service_revisions WHERE id=$1 AND project=$2 AND service=$3',
+          [uuid.parse(revision), project, service],
+        )
+      ).rows[0]
+      if (!row) throw new HTTPException(404)
+      return liftBuildValues(unseal(row.encrypted_config)) as PlatformConfig
+    },
+  )
+  const { source, build_inputs } = config
+  c.header('Cache-Control', 'no-store')
+  return c.json({
+    content: source.type === 'compose' ? source.content : null,
+    registry:
+      source.type === 'image' ? (source.registry?.password ?? null) : null,
+    registries: build_inputs?.registries ?? [],
+    secrets: build_inputs?.secrets ?? {},
+  })
+})
 platform.put(`${base}/variables`, async (c) => {
   const body = z
     .object({

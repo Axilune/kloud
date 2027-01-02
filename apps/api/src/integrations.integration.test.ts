@@ -44,8 +44,9 @@ test(
         body: body === undefined ? undefined : JSON.stringify(body),
       })
       const text = await response.text()
+      const shown = method === 'GET' && path.endsWith('/secret') && response.ok
       assert.ok(
-        !text.includes('top-secret'),
+        shown || !text.includes('top-secret'),
         `${method} ${path} shows a secret`,
       )
       return { status: response.status, body: text ? JSON.parse(text) : null }
@@ -125,6 +126,16 @@ test(
       })
       assert.equal(fixed.body.tested, true)
       assert.equal((await request(1, '')).body.git[0].problem, null)
+
+      // Only the person who added it sees it again.
+      const seen = await request(1, `/git/${id}/secret`)
+      assert.deepEqual(seen.body, { token: 'top-secret' })
+      for (const actor of [0, 2])
+        assert.ok(
+          [403, 404].includes(
+            (await request(actor, `/git/${id}/secret`)).status,
+          ),
+        )
 
       // Admins can rename and remove what others made, not take it over.
       const taken = await request(0, `/git/${id}/secret`, 'PUT', { token: 'x' })

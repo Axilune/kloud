@@ -46,7 +46,8 @@ switch turns them off: Kloud then neither writes nor reads them.
 
 Normal editing is available with service deployment/configuration authority. Existing
 values appear masked; keeping a mask preserves its saved value, and removing a row
-removes the key only after the save review. Developer mode first loads complete
+removes the key only after the save review. **Show** fetches one saved value, so a part
+of it can be changed, and needs the same permission as developer mode. Developer mode first loads complete
 plaintext and requires the separate **Reveal service secrets** permission. Project
 and organization administrators can delegate that capability through service grants.
 Ordinary app deployment access does not grant reveal. Loading plaintext is explicit;

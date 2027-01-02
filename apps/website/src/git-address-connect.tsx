@@ -93,7 +93,7 @@ export function GitAddressConnect({
         <FieldDescription>
           SSH, or HTTPS such as
           https://username:token@github.com/owner/repo.git. A token in the
-          address is stored encrypted and never shown again.
+          address is stored encrypted.
         </FieldDescription>
       </Field>
       {ssh && (

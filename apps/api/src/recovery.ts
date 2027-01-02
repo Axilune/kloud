@@ -630,6 +630,48 @@ recovery.post(`${base}/destinations`, async (c) => {
   })
   return c.json({ id }, 201)
 })
+/** A storage of this project, for someone who may change it. */
+async function ownPlace(db: DB, user: User, project: string, id: string) {
+  await demandOutsideSpace(db, user, project)
+  await demandDatabase(user, project, 'destinations', null, db)
+  const row = (
+    await db.query(
+      "SELECT id,name,encrypted_config FROM backup_destinations WHERE id=$1 AND project=$2 AND kind='s3' AND NOT built_in",
+      [uuid.parse(id), project],
+    )
+  ).rows[0]
+  if (!row) throw new HTTPException(404)
+  return { ...row, config: unseal(row.encrypted_config) }
+}
+recovery.get(`${base}/destinations/:destination`, async (c) => {
+  const { name, config } = await permissionTransaction(
+    c.get('user'),
+    (db, user) =>
+      ownPlace(db, user, c.req.param('project'), c.req.param('destination')),
+  )
+  c.header('Cache-Control', 'no-store')
+  return c.json({ name, config })
+})
+recovery.put(`${base}/destinations/:destination`, async (c) => {
+  const body = destinationBody
+    .omit({ connector_id: true })
+    .parse(await c.req.json())
+  if (body.config.kind !== 's3')
+    throw new HTTPException(400, { message: 'Only S3 storage can be changed' })
+  await permissionTransaction(c.get('user'), async (db, user) => {
+    const { id } = await ownPlace(
+      db,
+      user,
+      c.req.param('project'),
+      c.req.param('destination'),
+    )
+    await db.query(
+      'UPDATE backup_destinations SET name=$2,encrypted_config=$3 WHERE id=$1',
+      [id, body.name, seal(body.config)],
+    )
+  })
+  return c.json({ saved: true })
+})
 recovery.post(`${base}/destinations/:destination/test`, async (c) => {
   const destination = uuid.parse(c.req.param('destination')),
     body = z

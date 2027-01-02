@@ -396,6 +396,18 @@ integrations.put('/integrations/git/:id', async (c) => {
   return c.json({ saved: true })
 })
 
+integrations.get('/integrations/git/:id/secret', async (c) => {
+  const user = c.get('user')
+  const row = await ownGit(pool, user, c.req.param('id'))
+  demandHolder(user, row)
+  // A private key signs in as someone. It can be replaced, but not copied.
+  if (row.provider === 'github_app' || row.origin.startsWith('ssh://'))
+    throw refuse(403, 'Kloud never shows a private key.')
+  c.header('Cache-Control', 'no-store')
+  return c.json({
+    token: (unseal(row.encrypted_credentials) as Credentials).token ?? '',
+  })
+})
 integrations.put('/integrations/git/:id/secret', async (c) => {
   const user = c.get('user')
   const body = z
@@ -685,6 +697,11 @@ integrations.get('/integrations/cloudflare/:id/domains', async (c) => {
       .filter((item) => !found.some((zone) => zone.id === item.id))
       .map((item) => ({ ...item, used: true, gone: true })),
   ])
+})
+integrations.get('/integrations/cloudflare/:id/secret', async (c) => {
+  const row = await ownDns(pool, c.get('user'), c.req.param('id'))
+  c.header('Cache-Control', 'no-store')
+  return c.json({ token: decryptDnsToken(row.encrypted_token) })
 })
 integrations.put('/integrations/cloudflare/:id', async (c) => {
   const user = c.get('user')

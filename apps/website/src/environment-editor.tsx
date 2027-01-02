@@ -16,7 +16,7 @@ import type { VariableType } from '@kloud/protocol/platform'
 import { api } from './api'
 import { ErrorMessage } from './components'
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
-import { Button, Input, Textarea } from './components/ui/controls'
+import { Button, Input, savedMask, Textarea } from './components/ui/controls'
 import { SearchSelect } from './components/ui/search-select'
 import { Switch } from './components/ui/switch'
 
@@ -123,6 +123,13 @@ export function EnvironmentEditor({
       ),
       toTypes(next.map(([key, , type]) => [key, type])),
     )
+  }
+  async function savedValue(key: string) {
+    const { text } = await api<{ text: string }>(revealUrl!)
+    const values = parseEnvironment(text)
+    if (!Object.hasOwn(values, key))
+      throw new Error('No value is saved under this name yet.')
+    return values[key]!
   }
   async function developer() {
     setError('')
@@ -290,6 +297,11 @@ export function EnvironmentEditor({
                   type="password"
                   autoComplete="new-password"
                   value={v}
+                  saved={
+                    revealUrl && v === savedMask
+                      ? () => savedValue(key)
+                      : undefined
+                  }
                   onChange={(e) =>
                     update(
                       rows.map((row, i) =>

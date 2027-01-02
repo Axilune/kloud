@@ -78,6 +78,11 @@ test(
         403,
       )
       assert.equal(
+        (await request(`/secrets/${revision}`, 'GET', undefined, true)).status,
+        403,
+      )
+      assert.equal((await request(`/secrets/${revision}`)).status, 200)
+      assert.equal(
         (await request('/configuration', 'PUT', { config }, true)).status,
         409,
       )

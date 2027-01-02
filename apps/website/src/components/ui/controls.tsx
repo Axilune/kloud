@@ -1,4 +1,11 @@
-import { useImperativeHandle, useContext, type ComponentProps } from 'react'
+import {
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import {
   useFieldControl,
   FieldContext,
@@ -8,7 +15,7 @@ import { Slot } from '@radix-ui/react-slot'
 import * as CheckboxPrimitive from '@radix-ui/react-checkbox'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
-import { Check, Minus } from 'lucide-react'
+import { Check, Eye, EyeOff, Minus } from 'lucide-react'
 
 // shadcn/ui's Radix composition, adapted to the dashboard's CSS theme.
 // https://ui.shadcn.com/docs/components/radix/button
@@ -64,13 +71,104 @@ export function Button({
     />
   )
 }
-export function Input({
+/** What the server sends in place of a secret that is saved. */
+export const savedMask = '********'
+
+type InputProps = ComponentProps<'input'> & {
+  validationMessage?: string
+  /** Fetches the saved secret, for someone who may see it. */
+  saved?: () => Promise<string>
+}
+/** A field of the type password can always be shown while typing. */
+export function Input({ saved, ...props }: InputProps) {
+  return props.type === 'password' ? (
+    <SecretInput saved={saved} {...props} />
+  ) : (
+    <TextInput {...props} />
+  )
+}
+function SecretInput({
+  className,
+  saved,
+  value,
+  onChange,
+  ...props
+}: InputProps) {
+  const [shown, setShown] = useState(false),
+    [loaded, setLoaded] = useState<string>(),
+    [busy, setBusy] = useState(false),
+    [problem, setProblem] = useState('')
+  const masked = value === savedMask
+  // Whatever was typed meanwhile wins from a saved value that comes in late.
+  const current = useRef(value)
+  current.current = value
+  useEffect(() => setLoaded(undefined), [value])
+  async function toggle() {
+    setProblem('')
+    if (shown || !saved || !(masked || value === '')) {
+      setLoaded(undefined)
+      setShown(!shown)
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await saved()
+      if (current.current === value) setLoaded(result)
+      setShown(true)
+    } catch (error) {
+      setProblem(
+        error instanceof Error ? error.message : 'It could not be shown',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  const text = shown ? 'Hide' : 'Show'
+  return (
+    <div className={cn('w-full min-w-0', className)}>
+      <div className="relative">
+        <TextInput
+          {...props}
+          {...(value === undefined ? {} : { value: loaded ?? value })}
+          type={shown ? 'text' : 'password'}
+          spellCheck={false}
+          autoCapitalize="none"
+          className="pr-10 pointer-coarse:pr-12"
+          onChange={(event) => {
+            setLoaded(undefined)
+            onChange?.(event)
+          }}
+        />
+        {(!masked || saved) && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="absolute top-0 right-0"
+            type="button"
+            disabled={busy}
+            aria-label={text}
+            title={text}
+            onClick={() => void toggle()}
+          >
+            {shown ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+          </Button>
+        )}
+      </div>
+      {problem && (
+        <p role="alert" className="mt-2 text-[13px] text-status-danger">
+          {problem}
+        </p>
+      )}
+    </div>
+  )
+}
+function TextInput({
   className,
   type,
   ref,
   validationMessage,
   ...props
-}: ComponentProps<'input'> & { validationMessage?: string }) {
+}: Omit<InputProps, 'saved'>) {
   const field = useFieldControl<HTMLInputElement>({
     ...props,
     validationMessage,
