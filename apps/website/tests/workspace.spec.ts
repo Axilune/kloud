@@ -1609,6 +1609,7 @@ test('a server says how it connects before it joins the private network', async 
     },
   })
   await page.goto('/private-network?tab=servers')
+  await page.getByRole('button', { name: 'Add Second to network' }).click()
   const how = page.getByLabel('How Second connects')
   // Another one is open already, so this one need not be.
   await expect(

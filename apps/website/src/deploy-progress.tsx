@@ -36,7 +36,7 @@ export function DeploySteps({ steps }: { steps: RunStep[] }) {
       case 'done':
         return time ?? 'Done'
       case 'failed':
-        return time ? `Failed after ${time}` : 'Failed'
+        return time ? `Stopped after ${time}` : 'Failed'
       case 'skipped':
         return 'Skipped'
       case 'waiting':

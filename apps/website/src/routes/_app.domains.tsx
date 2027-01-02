@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { DomainsPage } from '../pages/network'
+import { DomainsPage } from '../pages/domains'
 
 export const Route = createFileRoute('/_app/domains')({
   component: Page,

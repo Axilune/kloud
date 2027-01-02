@@ -1,8 +1,8 @@
 import { SearchSelect } from './components/ui/search-select'
 import { useState, type FormEvent } from 'react'
-import { Plus } from 'lucide-react'
-import { type MeshSharedTarget, type MeshTarget } from '@kloud/protocol/mesh'
-import { Badge } from './components/ui/badge'
+import { Server } from 'lucide-react'
+import { type MeshSharedTarget } from '@kloud/protocol/mesh'
+import { StateMark, type State } from './components/state-mark'
 import { Button, Input } from './components/ui/controls'
 import {
   Field,
@@ -14,6 +14,7 @@ import {
 import { Form } from './components/ui/form'
 import { Switch } from './components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from './components/ui/toggle-group'
+import { Row } from './page'
 
 export interface MeshServer {
   id: string
@@ -66,7 +67,81 @@ function adviceFor(node: MeshServer, others: MeshServer[]) {
   return `This can take a minute. If nothing changes, check that the firewall of your provider lets other servers in on ${ports}, and that each address belongs to the server it is filled in for.`
 }
 
+function stateOf(node: MeshServer): { state: State; label: string } {
+  if (!node.supported)
+    return { state: 'warning', label: 'Connector update needed' }
+  if (!node.enabled) return { state: 'new', label: 'Not in the network' }
+  if (node.error) return { state: 'failed', label: 'Not working' }
+  if (!node.reporting)
+    return { state: 'unreachable', label: 'Waiting for the server' }
+  return node.connected.length
+    ? { state: 'running', label: 'Connected' }
+    : { state: 'deploying', label: 'No other server yet' }
+}
+
+/** One server, and the way to its settings in the network. */
 export function MeshServerRow({
+  node,
+  others,
+  onOpen,
+}: {
+  node: MeshServer
+  /** The other servers in the network. */
+  others: MeshServer[]
+  onOpen: () => void
+}) {
+  const advice = adviceFor(node, others)
+  const { state, label } = stateOf(node)
+  return (
+    <Row
+      icon={
+        <Server className="size-4 self-center text-dim" aria-hidden="true" />
+      }
+      title={node.name}
+      detail={
+        <>
+          {[
+            node.address,
+            node.enabled &&
+              (node.endpoint
+                ? `others connect to it at ${node.endpoint}`
+                : 'it connects to the others'),
+            !!node.connected.length &&
+              `connected to ${node.connected.join(', ')}`,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          {!!node.connected.length && (
+            <span className="block">
+              {node.post_quantum
+                ? 'Protected against future quantum computers as well.'
+                : 'Encrypted. Post-quantum protection starts once every connected server runs the newest connector.'}
+            </span>
+          )}
+          {advice && <span className="block">{advice}</span>}
+          {node.error && (
+            <span className="block text-status-danger">{node.error}</span>
+          )}
+        </>
+      }
+    >
+      <StateMark state={state} label={label} />
+      {node.supported && (
+        <Button
+          size="sm"
+          aria-label={
+            node.enabled ? `Change ${node.name}` : `Add ${node.name} to network`
+          }
+          onClick={onOpen}
+        >
+          {node.enabled ? 'Change' : 'Add to network'}
+        </Button>
+      )}
+    </Row>
+  )
+}
+
+export function MeshServerForm({
   node,
   others,
   busy,
@@ -88,20 +163,10 @@ export function MeshServerRow({
     node.endpoint ?? node.suggested ?? '',
   )
   const [visitors, setVisitors] = useState(!!node.visitors)
-  const advice = adviceFor(node, others)
   const path = `/mesh/nodes/${node.id}`
-  const state = !node.supported
-    ? 'Connector update needed'
-    : !node.enabled
-      ? 'Not in the network'
-      : !node.reporting
-        ? 'Waiting for the server'
-        : node.connected.length
-          ? `Connected to ${node.connected.join(', ')}`
-          : 'No other server connected yet'
   return (
     <Form
-      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-4"
+      className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault()
         void act(path, 'PUT', {
@@ -110,30 +175,6 @@ export function MeshServerRow({
         })
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium">
-          {node.name}
-          {node.address && (
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              {node.address}
-            </span>
-          )}
-        </p>
-        <Badge variant="outline">{state}</Badge>
-      </div>
-      {!!node.connected.length && (
-        <p className="text-[13px] text-muted-foreground">
-          {node.post_quantum
-            ? 'Protected against future quantum computers as well.'
-            : 'Encrypted. Post-quantum protection starts once every connected server runs the newest connector.'}
-        </p>
-      )}
-      {advice && (
-        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
-          {advice}
-        </p>
-      )}
-      {node.error && <p className="text-sm text-destructive">{node.error}</p>}
       <ToggleGroup
         type="single"
         spacing={2}
@@ -160,8 +201,7 @@ export function MeshServerRow({
           <ToggleGroupItem
             key={value}
             value={value}
-            variant="outline"
-            className="h-full flex-col items-start justify-start gap-1 rounded-lg px-4 py-3 text-left whitespace-normal data-[state=on]:border-primary"
+            className="h-full flex-col items-start gap-1 text-left"
           >
             <span className="font-medium">{title}</span>
             <span className="text-[13px] font-normal text-muted-foreground">
@@ -205,13 +245,13 @@ export function MeshServerRow({
         </Field>
       )}
       <div className="flex gap-2">
-        <Button disabled={busy || !node.supported}>
+        <Button variant="primary" disabled={busy || !node.supported}>
           {node.enabled ? 'Save' : 'Add to network'}
         </Button>
         {node.enabled && (
           <Button
             type="button"
-            variant="outline"
+            variant="destructive"
             disabled={busy}
             onClick={() => void act(path, 'DELETE')}
           >
@@ -223,20 +263,34 @@ export function MeshServerRow({
   )
 }
 
+/** Kloud itself always answers at this port. */
+const dashboardPort = 8080
 export function ShareService({
   members,
+  dashboard,
   busy,
   act,
 }: {
   members: MeshServer[]
+  /** Whether the dashboard can still be shared. */
+  dashboard: boolean
   busy: boolean
   act: Act
 }) {
-  const [kind, setKind] = useState<MeshTarget['kind']>('address')
+  const [kind, setKind] = useState<MeshSharedTarget['kind']>('address')
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const element = e.currentTarget
     const form = new FormData(element)
+    if (kind === 'dashboard') {
+      await act('/mesh/services', 'POST', {
+        name: 'Kloud dashboard',
+        connector_id: form.get('server'),
+        port: dashboardPort,
+        target: { kind, port: dashboardPort },
+      })
+      return
+    }
     const host = String(form.get('host')).trim(),
       port = Number(form.get('target_port'))
     if (
@@ -259,17 +313,24 @@ export function ShareService({
       <FieldSet disabled={busy} className="flex flex-col gap-4">
         <FieldGroup className="grid gap-4 md:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="mesh-name">Name</FieldLabel>
-            <Input
-              id="mesh-name"
-              name="name"
-              required
-              maxLength={100}
-              placeholder="Home storage"
-            />
+            <FieldLabel htmlFor="mesh-kind">What to share</FieldLabel>
+            <SearchSelect
+              id="mesh-kind"
+              value={kind}
+              onChange={(e) =>
+                setKind(e.target.value as MeshSharedTarget['kind'])
+              }
+            >
+              <option value="address">Device on that server's network</option>
+              <option value="container">Docker container</option>
+              <option value="server">Program directly on that server</option>
+              {dashboard && <option value="dashboard">This dashboard</option>}
+            </SearchSelect>
           </Field>
           <Field>
-            <FieldLabel htmlFor="mesh-server">Runs on</FieldLabel>
+            <FieldLabel htmlFor="mesh-server">
+              {kind === 'dashboard' ? 'Kloud itself runs on' : 'Runs on'}
+            </FieldLabel>
             <SearchSelect id="mesh-server" name="server" required>
               {members.map((node) => (
                 <option key={node.id} value={node.id}>
@@ -278,19 +339,19 @@ export function ShareService({
               ))}
             </SearchSelect>
           </Field>
-          <Field>
-            <FieldLabel htmlFor="mesh-kind">Type</FieldLabel>
-            <SearchSelect
-              id="mesh-kind"
-              value={kind}
-              onChange={(e) => setKind(e.target.value as MeshTarget['kind'])}
-            >
-              <option value="address">Device on that server's network</option>
-              <option value="container">Docker container</option>
-              <option value="server">Program directly on that server</option>
-            </SearchSelect>
-          </Field>
-          {kind !== 'server' && (
+          {kind !== 'dashboard' && (
+            <Field>
+              <FieldLabel htmlFor="mesh-name">Name</FieldLabel>
+              <Input
+                id="mesh-name"
+                name="name"
+                required
+                maxLength={100}
+                placeholder="Home storage"
+              />
+            </Field>
+          )}
+          {(kind === 'address' || kind === 'container') && (
             <Field>
               <FieldLabel htmlFor="mesh-host">
                 {kind === 'address' ? 'Address' : 'Container name'}
@@ -303,34 +364,37 @@ export function ShareService({
               />
             </Field>
           )}
-          <Field>
-            <FieldLabel htmlFor="mesh-target-port">Service port</FieldLabel>
-            <Input
-              id="mesh-target-port"
-              name="target_port"
-              type="number"
-              min={1}
-              max={65535}
-              required
-              placeholder="9000"
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="mesh-port">Port in the network</FieldLabel>
-            <Input
-              id="mesh-port"
-              name="port"
-              type="number"
-              min={1024}
-              max={29999}
-              required
-              placeholder="9000"
-            />
-          </Field>
+          {kind !== 'dashboard' && (
+            <>
+              <Field>
+                <FieldLabel htmlFor="mesh-target-port">Service port</FieldLabel>
+                <Input
+                  id="mesh-target-port"
+                  name="target_port"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  required
+                  placeholder="9000"
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="mesh-port">Port in the network</FieldLabel>
+                <Input
+                  id="mesh-port"
+                  name="port"
+                  type="number"
+                  min={1024}
+                  max={29999}
+                  required
+                  placeholder="9000"
+                />
+              </Field>
+            </>
+          )}
         </FieldGroup>
-        <Button>
-          <Plus data-icon="inline-start" />
-          Share service
+        <Button variant="primary" className="self-start">
+          {kind === 'dashboard' ? 'Share the dashboard' : 'Share service'}
         </Button>
       </FieldSet>
     </Form>
