@@ -32,7 +32,7 @@ Each variable of an app that Kloud builds has a type, under **Used for**:
   `RUN --mount=type=secret,id=NAME ...` finds it in `/run/secrets/NAME`.
 - In a Compose app, every service that is built gets the build arguments, and the
   file can use them as `${NAME}` under `build`. This needs an updated connector.
-- A changed build value needs a new deployment. A restart is not enough.
+- A changed build value needs a new deployment. See [below](#restarting-with-new-variables).
 - Build arguments and build secrets from before this existed are shown here too.
 
 In developer mode, a comment right above a variable says its type, so that a pasted
@@ -49,6 +49,24 @@ The words are `automatic`, `runtime`, `build`, `build, runtime`, `build secret` 
 `build secret, runtime`. A variable without such a comment keeps the type it has, and
 a new one is automatic. Other comments mean nothing to Kloud. The **Type comments**
 switch turns them off: Kloud then neither writes nor reads them.
+
+## Restarting with new variables
+
+**Save and restart** in the **Variables** tab uses the new values without building again.
+The app keeps the version that is running, and starts anew the same way as with a
+deployment. After **Only save**, the **Overview** has a button for it too.
+
+It is offered if all of this is true:
+
+- No variable of the app is used while building. That means the types with **Build**, and
+  automatic ones that the Dockerfile asked for. If Kloud does not know what it asked for,
+  such as after an older deployment, automatic ones count as used. Choose Runtime for them,
+  or deploy once.
+- Only variables changed since the running version. Anything else needs a deployment.
+- In a pasted Compose file, no variable is part of an `image:` line.
+- No deployment of the app is waiting or running.
+
+The plain **Restart** of an app keeps the variables that it was started with.
 
 ## Editing
 

@@ -12,6 +12,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { dockerfileArguments } from '@kloud/protocol/dockerfiles'
 import { environmentChanges } from '@kloud/protocol/environment'
 import {
+  buildVariables,
   platformConfigSchema,
   type PlatformConfig,
 } from '@kloud/protocol/platform'
@@ -82,12 +83,22 @@ interface Run {
   cancellable: boolean
   cancelling: boolean
 }
+interface VariableRestart {
+  /** Whether the saved variables only need a restart. */
+  possible: boolean
+  /** Variables that the running version was built with. */
+  used: string[]
+  /** Names that the build asks for. Null if that is not known. */
+  fixed: string[] | null
+}
 interface History {
   can_reveal: boolean
   needs_deployment: boolean
   compose_targets?: Record<string, string>
   /** What the Dockerfile asked for with ARG when it was last built. */
   build_arguments?: string[] | null
+  /** Missing if more than variables changed since the running version. */
+  restart?: VariableRestart | null
   /** What the server calls it, which stays when the app moves. */
   container?: string
   revisions: { id: string; created: string }[]
@@ -369,10 +380,21 @@ export function AppPage({
             history?.needs_deployment &&
             !current &&
             !failed && (
-              <p role="status" className="text-[13px] text-muted-foreground">
-                There are saved changes that are not live yet. Deploy to use
-                them.
-              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <p role="status" className="text-[13px] text-muted-foreground">
+                  {history.restart?.possible
+                    ? 'The saved variables are not live yet. They only need a restart, not a new build.'
+                    : 'There are saved changes that are not live yet. Deploy to use them.'}
+                </p>
+                {history.restart?.possible && (
+                  <Button
+                    disabled={!!action.busy}
+                    onClick={() => void deploy(latest, { restart: true })}
+                  >
+                    Restart with new variables
+                  </Button>
+                )}
+              </div>
             )}
           <div className="grid gap-4 desk:grid-cols-[2fr_3fr]">
             <Card>
@@ -592,6 +614,7 @@ export function AppPage({
           latest={latest}
           confirm={confirm}
           onSaved={refresh}
+          restart={current ? undefined : history?.restart}
         >
           <p className="max-w-[72ch] text-[13px] text-muted-foreground">
             {config.source.type === 'github'
@@ -982,6 +1005,7 @@ function DeployCommit({
 function useDraft(base: string, history: History | undefined, can: boolean) {
   const latest = history?.revisions[0]?.id
   const [config, setValue] = useState<PlatformConfig>(),
+    [saved, setSaved] = useState<PlatformConfig>(),
     [loaded, setLoaded] = useState<string>(),
     [original, setOriginal] = useState<Record<string, string>>({}),
     [plaintext, setPlaintext] = useState(false),
@@ -999,6 +1023,7 @@ function useDraft(base: string, history: History | undefined, can: boolean) {
       .then((value) => {
         if (cancelled) return
         setValue(value)
+        setSaved(value)
         setOriginal(value.runtime.environment)
         setPlaintext(false)
         setChanged(false)
@@ -1011,6 +1036,7 @@ function useDraft(base: string, history: History | undefined, can: boolean) {
   }, [can, base, latest, !!history, loaded])
   return {
     config,
+    saved,
     original,
     plaintext,
     changed,
@@ -1048,6 +1074,18 @@ function Runtime({
   )
 }
 
+/** Whether the draft changes nothing but variables. */
+function onlyVariables({ config, saved }: Draft) {
+  const rest = (value?: PlatformConfig) =>
+    value &&
+    JSON.stringify({
+      ...value,
+      variable_types: undefined,
+      runtime: { ...value.runtime, environment: undefined },
+    })
+  return rest(config) === rest(saved)
+}
+
 /** Saving keeps the running version, so deploying is offered beside it. */
 function DraftForm({
   base,
@@ -1055,6 +1093,7 @@ function DraftForm({
   latest,
   confirm,
   onSaved,
+  restart,
   children,
 }: {
   base: string
@@ -1062,18 +1101,30 @@ function DraftForm({
   latest?: string
   confirm: ReturnType<typeof useConfirmation>['confirm']
   onSaved: () => void
+  /** For variables, which can be used without a new build. */
+  restart?: VariableRestart | null
   children: React.ReactNode
 }) {
   const { busy, error, run } = useAction(onSaved)
   const [message, setMessage] = useState('')
+  const built =
+    restart && draft.changed && draft.config && onlyVariables(draft)
+      ? [
+          ...new Set([
+            ...restart.used,
+            ...buildVariables(draft.config, restart.fixed),
+          ]),
+        ]
+      : undefined
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const submitter = (event.nativeEvent as SubmitEvent)
       .submitter as HTMLButtonElement | null
+    const restarts = submitter?.value === 'restart'
     const deploy = submitter?.value !== 'save'
     setMessage('')
     const parsed = platformConfigSchema.safeParse(draft.config)
-    const done = await run(deploy ? 'deploy' : 'save', async () => {
+    const done = await run(submitter?.value || 'deploy', async () => {
       if (!parsed.success)
         throw new Error(
           parsed.error.issues
@@ -1104,13 +1155,16 @@ function DraftForm({
         await api(`${base}/deploy`, 'POST', {
           revision: id,
           request_key: crypto.randomUUID(),
+          ...(restarts && { restart: true }),
         })
     })
     if (done)
       setMessage(
-        deploy
-          ? 'Saved. The new version is being deployed.'
-          : 'Saved. It is used from the next deployment on.',
+        restarts
+          ? 'Saved. The app restarts with the new variables.'
+          : deploy
+            ? 'Saved. The new version is being deployed.'
+            : 'Saved. It is used from the next deployment on.',
       )
   }
   return (
@@ -1123,6 +1177,11 @@ function DraftForm({
         <Button value="deploy" variant="primary" disabled={!!busy}>
           {busy === 'deploy' ? 'Saving…' : 'Save and deploy'}
         </Button>
+        {built && !built.length && (
+          <Button value="restart" disabled={!!busy}>
+            {busy === 'restart' ? 'Saving…' : 'Save and restart'}
+          </Button>
+        )}
         <Button value="save" disabled={!!busy || !draft.changed}>
           {busy === 'save' ? 'Saving…' : 'Only save'}
         </Button>
@@ -1130,6 +1189,13 @@ function DraftForm({
           {message}
         </p>
       </div>
+      {!!built?.length && restart?.fixed && (
+        <p className="max-w-[72ch] text-[13px] text-muted-foreground">
+          {built.join(', ')} {built.length === 1 ? 'is' : 'are'} used while
+          building, so changes need a deployment. If all variables are only for
+          the running app, a restart is enough.
+        </p>
+      )}
     </Form>
   )
 }

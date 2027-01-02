@@ -1,6 +1,12 @@
-import type { PlatformConfig } from '@kloud/protocol/platform'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  buildVariables,
+  platformConfigSchema,
+  type PlatformConfig,
+} from '@kloud/protocol/platform'
 import { HTTPException } from 'hono/http-exception'
 import type { PoolClient } from 'pg'
+import { unseal } from './platform-secrets.js'
 
 const argument = (type?: string) => type === 'build' || type === 'both'
 
@@ -111,6 +117,121 @@ export function demandVariableTypes(
       message:
         'Update the connector on this server first. This one cannot use variables while building a Compose app.',
     })
+}
+
+/** Everything about an app except its variables. */
+function besidesVariables(config: PlatformConfig) {
+  const { variable_types: _types, build_inputs, runtime, ...rest } = config
+  const { environment: _environment, ...others } = runtime
+  return {
+    ...rest,
+    runtime: others,
+    registries: build_inputs?.registries ?? [],
+    connections: build_inputs?.registry_connection_ids ?? [],
+  }
+}
+/** Names in the lines of a Compose file that choose an image. */
+const imageVariables = (content: string) =>
+  content
+    .split('\n')
+    .filter((line) => /\bimage["']?\s*:/.test(line))
+    .flatMap((line) =>
+      [
+        ...line.replaceAll('$$', '').matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g),
+      ].map((match) => match[1]!),
+    )
+
+export interface VariableRestart {
+  /** Whether the saved variables can be used without a new build. */
+  possible: boolean
+  /** Variables that what runs now was built with. */
+  used: string[]
+  fixed: string[] | null
+}
+/**
+ * Compares the saved settings with those of the running version. Undefined if
+ * more than variables changed, because only a deployment applies the rest.
+ */
+export function variableRestart(
+  running: PlatformConfig,
+  saved: PlatformConfig,
+  asked: string[] | null,
+): VariableRestart | undefined {
+  const parsed = [running, saved].map((config) =>
+    platformConfigSchema.safeParse(config),
+  )
+  if (!parsed[0]!.success || !parsed[1]!.success) return
+  const before = liftBuildValues(parsed[0]!.data)
+  const after = liftBuildValues(parsed[1]!.data)
+  if (!isDeepStrictEqual(besidesVariables(before), besidesVariables(after)))
+    return
+  const { source } = after
+  const fixed =
+    source.type === 'compose'
+      ? imageVariables(source.content)
+      : source.type === 'github' && source.config.kind !== 'static'
+        ? asked
+        : []
+  const used = (config: PlatformConfig) => [
+    ...buildVariables(config, fixed),
+    // Values that differ from those of the running app stay apart.
+    ...(config.source.type === 'github'
+      ? [
+          ...Object.keys(config.source.config.build_arguments ?? {}),
+          ...Object.keys(config.build_inputs?.secrets ?? {}),
+        ]
+      : []),
+  ]
+  return {
+    possible: !used(before).length && !used(after).length,
+    used: [...new Set(used(before))],
+    fixed,
+  }
+}
+
+/** The running version of an app, and whether its variables can change alone. */
+export async function restartOf(
+  db: Pick<PoolClient, 'query'>,
+  project: string,
+  service: string,
+) {
+  const saved = (
+    await db.query(
+      'SELECT id,connector_id,encrypted_config FROM service_revisions WHERE project=$1 AND service=$2 ORDER BY revision_number DESC LIMIT 1',
+      [project, service],
+    )
+  ).rows[0]
+  const live = (
+    await db.query(
+      `SELECT r.commit,r.artifacts,r.connector_id,v.encrypted_config FROM service_runs r JOIN service_revisions v ON v.id=r.revision
+       WHERE v.project=$1 AND v.service=$2 AND r.status='succeeded' ORDER BY r.receipt_order DESC LIMIT 1`,
+      [project, service],
+    )
+  ).rows[0]
+  // Its images are only on the server that it was deployed to.
+  if (!saved || !live?.artifacts || live.connector_id !== saved.connector_id)
+    return
+  // A rollback or restart builds nothing, so the one that did knows.
+  const built = (
+    await db.query(
+      `SELECT r.build_arguments FROM service_runs r JOIN service_revisions v ON v.id=r.revision
+       WHERE v.project=$1 AND v.service=$2 AND r.artifacts=$3 AND r.build_arguments IS NOT NULL ORDER BY r.receipt_order DESC LIMIT 1`,
+      [project, service, live.artifacts],
+    )
+  ).rows[0]
+  const restart = variableRestart(
+    unseal(live.encrypted_config),
+    unseal(saved.encrypted_config),
+    built?.build_arguments ?? null,
+  )
+  return (
+    restart && {
+      restart,
+      revision: saved.id as string,
+      commit: live.commit as string | null,
+      artifacts: live.artifacts as Record<string, string>,
+    }
+  )
 }
 
 /** What the Dockerfile of a deployment asked for, to show it to people. */

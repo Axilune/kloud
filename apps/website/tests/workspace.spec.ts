@@ -1796,6 +1796,81 @@ test('a push that never arrives is explained, and an older GitHub App can be cha
   ).toHaveAttribute('href', 'https://github.com/settings/apps/kloud')
 })
 
+test('new variables only need a restart if the build uses none', async ({
+  page,
+}) => {
+  const service = '/projects/shop/services/web'
+  const history = (fixed: string[], needs_deployment = false) => ({
+    compose_targets: {},
+    revisions: [{ id: revision, created: new Date().toISOString() }],
+    runs: [],
+    can_reveal: true,
+    needs_deployment,
+    restart: { possible: true, used: [], fixed },
+  })
+  const git = {
+    connector_id: cloud,
+    source: {
+      type: 'github',
+      config: {
+        connector_id: cloud,
+        container_name: 'web',
+        repository: 'team/web',
+        branch: 'main',
+        kind: 'dockerfile',
+        build_file: 'Dockerfile',
+        context: '.',
+      },
+    },
+    runtime: {
+      environment: { KEY: 'old' },
+      ports: [],
+      volumes: [],
+      networks: [],
+      restart: 'unless-stopped',
+    },
+  }
+  const answers = (fixed: string[], waiting?: boolean) => ({
+    [`GET ${service}/configuration`]: history(fixed, waiting),
+    [`GET ${service}/configuration/${revision}`]: git,
+  })
+  const { calls } = await workspace(page, { answers: answers([]) })
+  await page.goto('/projects/shop/applications/web?tab=variables')
+  const restart = page.getByRole('button', { name: 'Save and restart' })
+  await expect(
+    page.getByRole('button', { name: 'Save and deploy' }),
+  ).toBeVisible()
+  await expect(restart).toHaveCount(0)
+  await page
+    .getByLabel(/^Value/)
+    .first()
+    .fill('new')
+  await restart.click()
+  await expect
+    .poll(() => calls.find((call) => call.path === `${service}/deploy`)?.body)
+    .toMatchObject({ revision, restart: true })
+
+  // The Dockerfile asks for it.
+  await page.unrouteAll()
+  await workspace(page, { answers: answers(['KEY']) })
+  await page.reload()
+  await page
+    .getByLabel(/^Value/)
+    .first()
+    .fill('new')
+  await expect(page.getByText(/KEY is used while building/)).toBeVisible()
+  await expect(restart).toHaveCount(0)
+
+  // Saved earlier, and not live yet.
+  await page.unrouteAll()
+  const saved = await workspace(page, { answers: answers([], true) })
+  await page.goto('/projects/shop/applications/web')
+  await page.getByRole('button', { name: 'Restart with new variables' }).click()
+  await expect
+    .poll(() => saved.calls[0]?.body)
+    .toMatchObject({ revision, restart: true })
+})
+
 test('a running deployment can be cancelled, and then shows that it stops', async ({
   page,
 }) => {

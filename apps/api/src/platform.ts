@@ -58,6 +58,7 @@ import {
   demandVariableTypes,
   liftBuildValues,
   pruneTypes,
+  restartOf,
 } from './variable-types.js'
 import { digest, token } from './security.js'
 import { resolveRegistryInputs } from './registry-connections.js'
@@ -220,6 +221,11 @@ platform.get(`${base}/configuration`, async (c) => {
       reason: runReason(run),
     })),
     can_reveal: access.allows('reveal', c.req.param('service')),
+    // Whether saved variables only need a restart.
+    restart: access.allows('deploy', c.req.param('service'))
+      ? ((await restartOf(pool, c.req.param('project'), c.req.param('service')))
+          ?.restart ?? null)
+      : null,
     needs_deployment:
       !!rows[0] &&
       !runs.some(
@@ -698,8 +704,14 @@ platform.post(`${base}/deploy`, async (c) => {
         .regex(/^[a-f0-9]{40}$/)
         .optional(),
       rollback: uuid.optional(),
+      // Only new variables, for what was built before.
+      restart: z.literal(true).optional(),
     })
     .strict()
+    .refine(
+      (value) => !value.restart || (!value.commit && !value.rollback),
+      'A restart keeps the version that is running',
+    )
     .parse(await c.req.json())
   const id = await permissionTransaction(c.get('user'), async (db, actor) => {
     await demandService(
@@ -771,7 +783,7 @@ platform.post(`${base}/deploy`, async (c) => {
       })
     demandCommand(config, activeHost.capabilities)
     demandVariableTypes(config, activeHost.capabilities)
-    if (config.source.type === 'static' && !body.rollback)
+    if (config.source.type === 'static' && !body.rollback && !body.restart)
       await requireSiteRelease(
         db,
         c.req.param('project'),
@@ -798,6 +810,31 @@ platform.post(`${base}/deploy`, async (c) => {
       )
     ).rows[0]
     if (existing) return existing.id
+    let live: Awaited<ReturnType<typeof restartOf>>
+    if (body.restart) {
+      // A push takes this lock too. One that is waiting brings newer code,
+      // which a restart after it would undo.
+      await db.query(
+        'SELECT 1 FROM deployments WHERE project=$1 AND application=$2 FOR UPDATE',
+        [c.req.param('project'), c.req.param('service')],
+      )
+      const busy = await db.query(
+        `SELECT 1 FROM service_runs r JOIN service_revisions v ON v.id=r.revision WHERE v.project=$1 AND v.service=$2 AND r.status IN ('queued','running')
+         UNION ALL SELECT 1 FROM deployment_builds b JOIN deployments d ON d.id=b.deployment_id WHERE d.project=$1 AND d.application=$2 AND b.status IN ('queued','running') LIMIT 1`,
+        [c.req.param('project'), c.req.param('service')],
+      )
+      if (busy.rowCount)
+        throw new HTTPException(409, {
+          message:
+            'This app is being deployed. Restart it with the new variables after that.',
+        })
+      live = await restartOf(db, c.req.param('project'), c.req.param('service'))
+      if (!live?.restart.possible || live.revision !== row.id)
+        throw new HTTPException(409, {
+          message:
+            'This needs a deployment, because more than variables of the running app changed or the build uses them',
+        })
+    }
     if (config.source.type === 'github') {
       await ensureWebhook(
         db,
@@ -840,6 +877,7 @@ platform.post(`${base}/deploy`, async (c) => {
     }
     const commit =
       body.commit ??
+      live?.commit ??
       (config.source.type === 'github' && !body.rollback
         ? await latestCommit(
             db,
@@ -861,7 +899,7 @@ platform.post(`${base}/deploy`, async (c) => {
             body.rollback,
           ])
         ).rows[0].artifacts
-      : null
+      : (live?.artifacts ?? null)
     await db.query(
       'INSERT INTO service_runs(id,revision,connector_id,request_key,artifacts,commit,requested_by,manual) VALUES($1,$2,$3,$4,$5,$6,$7,true)',
       [

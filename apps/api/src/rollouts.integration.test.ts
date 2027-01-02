@@ -253,6 +253,48 @@ test(
       await cancel(broken)
       await end(broken, { status: 'failed' })
       assert.equal((await statusOf(broken)).status, 'failed')
+
+      // From here on: new variables without a new build.
+      const save = async (changed: object, previous: string) => {
+        const response = await request('/configuration', 'PUT', {
+          config: { ...config, ...changed },
+          previous,
+        })
+        assert.equal(response.status, 201, await response.clone().text())
+        return ((await response.json()) as any).id as string
+      }
+      const restart = (id: string) =>
+        request('/deploy', 'POST', {
+          revision: id,
+          request_key: randomUUID(),
+          restart: true,
+        })
+      const possible = async () =>
+        ((await (await request('/configuration')).json()) as any).restart
+          ?.possible
+      const variables = await save(
+        { runtime: { environment: { KEY: 'new' } } },
+        revision,
+      )
+      assert.equal(await possible(), true)
+      assert.equal((await restart(revision)).status, 409)
+      const restarted = await restart(variables)
+      assert.equal(restarted.status, 202, await restarted.clone().text())
+      const { id: again } = (await restarted.json()) as any
+      assert.match(await (await restart(variables)).text(), /being deployed/)
+      const restartJob = await claim()
+      assert.equal(restartJob.id, again)
+      assert.deepEqual(restartJob.artifacts, { image: 'sha256:abc' })
+      await end(again, { status: 'failed' })
+      const image = await save(
+        {
+          source: { type: 'image', image: 'nginx:latest' },
+          runtime: { environment: { KEY: 'new' } },
+        },
+        variables,
+      )
+      assert.equal(await possible(), undefined)
+      assert.equal((await restart(image)).status, 409)
     } finally {
       await pool.end()
       await db.query(`DROP SCHEMA ${schema} CASCADE`)

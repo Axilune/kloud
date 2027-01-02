@@ -344,3 +344,18 @@ export const deployStepSchema = z.enum([
   'check',
   'switch',
 ])
+
+/**
+ * The variables that are part of what was built. Only a new build changes them.
+ * `fixed` are the names that the Dockerfile asked for, or that choose the image
+ * of a Compose service. Null if nobody knows.
+ */
+export function buildVariables(config, fixed) {
+  const types =
+    config.source.type === 'github' ? (config.variable_types ?? {}) : {}
+  return Object.keys(config.runtime.environment).filter((name) =>
+    Object.hasOwn(types, name)
+      ? types[name] !== 'runtime'
+      : !fixed || fixed.includes(name),
+  )
+}

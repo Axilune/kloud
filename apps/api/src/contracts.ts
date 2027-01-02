@@ -991,13 +991,14 @@ export function registerContracts(registry: OpenAPIHono['openAPIRegistry']) {
   route(
     'post',
     `${platformPath}/deploy`,
-    'Deploy saved revision or roll back a successful run',
+    'Deploy saved revision, restart with new runtime variables, or roll back a successful run',
     flexible,
     z.object({
       revision: z.string().uuid(),
       request_key: z.string().uuid(),
       commit: z.string().optional(),
       rollback: z.string().uuid().optional(),
+      restart: z.literal(true).optional(),
     }),
     true,
     202,

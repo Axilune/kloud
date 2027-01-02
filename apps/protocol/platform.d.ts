@@ -68,6 +68,10 @@ export interface PlatformConfig {
    */
   variable_types?: Record<string, VariableType>
 }
+export function buildVariables(
+  config: Pick<PlatformConfig, 'source' | 'runtime' | 'variable_types'>,
+  fixed: string[] | null,
+): string[]
 export interface Domain {
   hostname: string
   path: string
